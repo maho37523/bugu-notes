@@ -1,8 +1,12 @@
 package com.dspro.android.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -16,16 +20,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -33,10 +42,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -47,11 +54,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dspro.android.ui.components.SujianBrandMark
 import com.dspro.android.data.Source
 
 @Composable
@@ -65,19 +74,41 @@ fun DshHairline(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun DshWordmark(modifier: Modifier = Modifier) {
+internal fun DshTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Dsh.colors
     Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(c.surface)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
+        modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Image(
-            painter = painterResource(com.dspro.android.R.drawable.bugu_title),
-            contentDescription = "布谷笔记",
-            modifier = Modifier.height(28.dp),
-            contentScale = ContentScale.Fit,
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) c.accent else c.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (selected) Box(
+            Modifier.align(Alignment.BottomCenter).width(18.dp).height(2.dp)
+                .clip(RoundedCornerShape(1.dp)).background(c.accent),
+        )
+    }
+}
+
+@Composable
+fun DshWordmark(modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SujianBrandMark(Modifier.size(24.dp))
+        Text(
+            androidx.compose.ui.res.stringResource(com.dspro.android.R.string.app_name),
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = 1.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            maxLines = 1,
         )
     }
 }
@@ -91,9 +122,23 @@ fun DshIconButton(
     size: Dp = 32.dp,
     iconSize: Dp = 19.dp,
     tint: Color = Dsh.colors.muted,
+    paperPress: Boolean = false,
 ) {
-    IconButton(onClick = onClick, modifier = modifier.size(size)) {
-        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(iconSize), tint = tint)
+    if (paperPress) {
+        val pressSource = androidx.compose.runtime.remember {
+            androidx.compose.foundation.interaction.MutableInteractionSource()
+        }
+        IconButton(
+            onClick = onClick,
+            interactionSource = pressSource,
+            modifier = modifier.size(size).paperPressable(interactionSource = pressSource),
+        ) {
+            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(iconSize), tint = tint)
+        }
+    } else {
+        IconButton(onClick = onClick, modifier = modifier.size(size)) {
+            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(iconSize), tint = tint)
+        }
     }
 }
 
@@ -106,7 +151,6 @@ fun DshPill(
     onClick: (() -> Unit)? = null,
     background: Color = Dsh.colors.chipBg,
     contentColor: Color = Dsh.colors.muted,
-    borderColor: Color = Dsh.colors.hairline,
 ) {
     val shape = RoundedCornerShape(8.dp)
     Surface(
@@ -115,7 +159,6 @@ fun DshPill(
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         color = background,
         shape = shape,
-        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
     ) {
         Row(
             Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -135,10 +178,10 @@ fun Avatar(name: String, size: Dp = 30.dp) {
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Color(0xFF9BD5B2), Color(0xFF557A60)))),
+            .background(Dsh.colors.primaryContainer),
         contentAlignment = Alignment.Center
     ) {
-        Text(name.take(1), color = Color.White, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.SemiBold)
+        Text(name.take(1), color = Dsh.colors.onSurface, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -184,15 +227,20 @@ fun ActionIcon(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val c = Dsh.colors
-    IconButton(onClick = onClick, modifier = Modifier.size(29.dp)) {
+    IconButton(onClick = onClick, enabled = enabled) {
         Icon(
             icon,
             contentDescription,
-            Modifier.size(15.5.dp),
-            tint = if (active) c.accent else c.subtle,
+            Modifier.size(17.dp),
+            tint = when {
+                !enabled -> c.subtle.copy(alpha = 0.4f)
+                active -> c.accent
+                else -> c.subtle
+            },
         )
     }
 }
@@ -233,13 +281,19 @@ fun MarkdownText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-    baseSize: TextUnit = 15.sp,
+    baseSize: TextUnit = MaterialTheme.typography.bodyLarge.fontSize,
     onWikiLink: ((String) -> Unit)? = null,
+    onNoteCitation: ((String) -> Unit)? = null,
+    noteCitationAccessible: (String) -> Boolean = { true },
     preserveLineBreaks: Boolean = false,
     compact: Boolean = false,
     lazy: Boolean = false,
+    paragraphBottomPadding: Boolean = true,
 ) {
     val c = Dsh.colors
+    val typography = MaterialTheme.typography
+    val bodyLineHeight = if (baseSize == typography.bodyLarge.fontSize) typography.bodyLarge.lineHeight
+        else (baseSize.value * if (compact) 1.45f else 1.7f).sp
     val blocks = remember(text, preserveLineBreaks) { MarkdownParser.blocks(text, preserveLineBreaks) }
     val renderBlock: @Composable (Int, MdBlock) -> Unit = { index, block ->
         when (block) {
@@ -247,15 +301,14 @@ fun MarkdownText(
                 val size = when (block.level) {
                     1 -> if (compact) 23.sp else 26.sp
                     2 -> if (compact) 20.sp else 22.sp
-                    else -> 17.sp
+                    else -> 18.sp
                 }
                 Text(
-                    rememberInlineMarkdown(block.text, c.accent, c.codeBg, onWikiLink),
+                    rememberInlineMarkdown(block.text, c.accent, c.codeBg, onWikiLink, onNoteCitation, noteCitationAccessible),
                     color = color,
                     fontSize = size,
-                    lineHeight = (size.value * 1.35f).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
+                    lineHeight = if (block.level == 1 && !compact) 34.sp else (size.value * 1.3f).sp,
+                    style = typography.titleLarge,
                     modifier = Modifier.padding(top = if (index == 0) 0.dp else if (compact) 9.dp else 18.dp, bottom = if (compact) 4.dp else 8.dp),
                 )
             }
@@ -266,19 +319,22 @@ fun MarkdownText(
                     codeBg = c.codeBg,
                     color = color,
                     fontSize = baseSize,
-                    lineHeight = (baseSize.value * if (compact) 1.45f else 1.72f).sp,
+                    lineHeight = bodyLineHeight,
                     onWikiLink = onWikiLink,
-                    modifier = Modifier.padding(bottom = if (compact) 5.dp else 11.dp),
+                    onNoteCitation = onNoteCitation,
+                    noteCitationAccessible = noteCitationAccessible,
+                    modifier = Modifier.padding(bottom = if (!paragraphBottomPadding && index == blocks.lastIndex) 0.dp else if (compact) 5.dp else 11.dp),
                 )
             }
             is MdBlock.Bullet -> {
-                val listLineHeight = (baseSize.value * if (compact) 1.40f else 1.62f).sp
+                val listLineHeight = bodyLineHeight
                 Row(Modifier.padding(bottom = 5.dp)) {
                     Text(
                         block.marker,
                         color = color,
                         fontSize = baseSize,
                         lineHeight = listLineHeight,
+                        style = typography.bodyLarge,
                         modifier = Modifier.alignByBaseline().padding(end = 8.dp),
                     )
                     InlineMarkdown(
@@ -289,7 +345,9 @@ fun MarkdownText(
                         fontSize = baseSize,
                         lineHeight = listLineHeight,
                         onWikiLink = onWikiLink,
-                        modifier = Modifier.alignByBaseline(),
+                        onNoteCitation = onNoteCitation,
+                        noteCitationAccessible = noteCitationAccessible,
+                        modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                     )
                 }
             }
@@ -300,32 +358,32 @@ fun MarkdownText(
                             .width(2.dp)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(2.dp))
-                            .background(c.hairlineStrong)
+                            .background(MaterialTheme.colorScheme.primary)
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        rememberInlineMarkdown(block.text, c.accent, c.codeBg, onWikiLink),
+                        rememberInlineMarkdown(block.text, c.accent, c.codeBg, onWikiLink, onNoteCitation, noteCitationAccessible),
                         color = c.muted,
-                        fontSize = (baseSize.value - 2).sp,
-                        lineHeight = (baseSize.value * 1.6f).sp,
+                        fontSize = baseSize,
+                        lineHeight = bodyLineHeight,
+                        style = typography.bodyLarge,
                     )
                 }
             }
-            is MdBlock.Code -> {
-                Surface(
-                    color = c.codeBg,
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Text(
-                        block.text,
-                        color = color,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(12.dp),
-                    )
+            is MdBlock.Code -> MarkdownCodeBlock(block)
+            is MdBlock.Rule -> HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = c.hairlineStrong)
+            is MdBlock.Table -> {
+                Column(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                    (listOf(block.header) + block.rows).forEachIndexed { rowIndex, cells ->
+                        Row {
+                            cells.forEachIndexed { column, cell ->
+                                Text(rememberInlineMarkdown(cell, c.accent, c.codeBg, onWikiLink, onNoteCitation, noteCitationAccessible), color = color,
+                                    fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    textAlign = when (block.alignments[column]) { "center" -> androidx.compose.ui.text.style.TextAlign.Center; "right" -> androidx.compose.ui.text.style.TextAlign.Right; else -> androidx.compose.ui.text.style.TextAlign.Left },
+                                    modifier = Modifier.width(160.dp).border(1.dp, c.hairline).padding(8.dp))
+                            }
+                        }
+                    }
                 }
             }
             is MdBlock.Gap -> Spacer(Modifier.height((block.count * 7).coerceAtMost(42).dp))
@@ -339,6 +397,37 @@ fun MarkdownText(
 }
 
 @Composable
+private fun MarkdownCodeBlock(block: MdBlock.Code) {
+    val colors = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    Surface(
+        color = colors.surfaceContainer,
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().background(colors.surfaceContainerHigh).padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(block.language ?: "纯文本", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ActionIcon(Icons.Outlined.ContentCopy, "复制代码") { clipboard.setText(AnnotatedString(block.text)) }
+            }
+            Text(
+                block.text,
+                color = colors.onSurface,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun InlineMarkdown(
     text: String,
     accent: Color,
@@ -347,13 +436,16 @@ private fun InlineMarkdown(
     fontSize: TextUnit,
     lineHeight: TextUnit,
     onWikiLink: ((String) -> Unit)?,
+    onNoteCitation: ((String) -> Unit)? = null,
+    noteCitationAccessible: (String) -> Boolean = { true },
     modifier: Modifier = Modifier,
 ) {
     Text(
-        rememberInlineMarkdown(text, accent, codeBg, onWikiLink),
+        rememberInlineMarkdown(text, accent, codeBg, onWikiLink, onNoteCitation, noteCitationAccessible),
         color = color,
         fontSize = fontSize,
         lineHeight = lineHeight,
+        style = MaterialTheme.typography.bodyLarge.copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Simple, hyphens = androidx.compose.ui.text.style.Hyphens.None),
         modifier = modifier,
     )
 }
@@ -364,19 +456,28 @@ private fun rememberInlineMarkdown(
     accent: Color,
     codeBg: Color,
     onWikiLink: ((String) -> Unit)?,
+    onNoteCitation: ((String) -> Unit)? = null,
+    noteCitationAccessible: (String) -> Boolean = { true },
 ): AnnotatedString {
-    val currentHandler = rememberUpdatedState(onWikiLink)
-    return remember(text, accent, codeBg, onWikiLink != null) {
-        inlineMarkdown(text, accent, codeBg, if (onWikiLink == null) null else { target ->
-            currentHandler.value?.invoke(target)
-        })
+    val wikiHandler = rememberUpdatedState(onWikiLink)
+    val citationHandler = rememberUpdatedState(onNoteCitation)
+    val accessible = rememberUpdatedState(noteCitationAccessible)
+    return remember(text, accent, codeBg, onWikiLink != null, onNoteCitation != null) {
+        inlineMarkdown(
+            text,
+            accent,
+            codeBg,
+            if (onWikiLink == null) null else { target -> wikiHandler.value?.invoke(target) },
+            if (onNoteCitation == null) null else { noteId -> citationHandler.value?.invoke(noteId) },
+            { noteId -> accessible.value(noteId) },
+        )
     }
 }
 
 private val inlineTokens = Regex(
-    """\\([\\`*_\[\]])|(`+)([^`\n]+)\2(?!`)|\[\[([^\]\n]+)\]\]|\[([^\]\n]+)\]\(([^\s()]+)\)|""" +
-        """(?<!\*)(\*{1,3})(?!\*)(?=\S)([^\n]+?)(?<=\S)\7(?!\*)|""" +
-        """(?<![\p{L}\p{N}_])(_{1,3})(?!_)(?=\S)([^\n]+?)(?<=\S)\9(?![\p{L}\p{N}_])|\[(\d+)\]"""
+    """\\([\\`*_\[\]])|(`+)([^`\n]+)\2(?!`)|\[\[note:([^|\]\n]+)\|([^\]\n]*)\]\]|\[\[([^\]\n]+)\]\]|\[([^\]\n]+)\]\(([^\s()]+)\)|""" +
+        """(?<!\*)(\*{1,3})(?!\*)(?=\S)([^\n]+?)(?<=\S)\9(?!\*)|""" +
+        """(?<![\p{L}\p{N}_])(_{1,3})(?!_)(?=\S)([^\n]+?)(?<=\S)\11(?![\p{L}\p{N}_])|\[(\d+)\]|(~~)(?=\S)([^\n]+?)(?<=\S)~~"""
 )
 
 internal fun inlineMarkdown(
@@ -384,11 +485,15 @@ internal fun inlineMarkdown(
     accent: Color,
     codeBg: Color,
     onWikiLink: ((String) -> Unit)? = null,
+    onNoteCitation: ((String) -> Unit)? = null,
+    noteCitationAccessible: (String) -> Boolean = { true },
     showSyntax: Boolean = false,
     hideMarkers: Boolean = false,
 ): AnnotatedString = buildAnnotatedString {
     val linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
     val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)
+    val chipStyle = SpanStyle(background = codeBg, color = accent)
+    val staleStyle = SpanStyle(background = codeBg.copy(alpha = 0.35f), color = accent.copy(alpha = 0.5f))
 
     fun appendMarker(text: String) {
         // Keep one UTF-16 code unit per source unit so TextField offsets remain reversible.
@@ -406,11 +511,25 @@ internal fun inlineMarkdown(
             append(text.substring(offset, token.range.first))
             val escaped = token.groups[1]
             val code = token.groups[3]
-            val wiki = token.groups[4]
-            val link = token.groups[5]
-            val marker = token.groups[7] ?: token.groups[9]
-            val citation = token.groups[11]
+            val noteId = token.groups[4]
+            val noteTitle = token.groups[5]
+            val wiki = token.groups[6]
+            val link = token.groups[7]
+            val marker = token.groups[9] ?: token.groups[11]
+            val citation = token.groups[13]
+            val strikeOpen = token.groups[14]
             when {
+                noteId != null -> {
+                    val id = noteId.value.trim()
+                    val title = noteTitle?.value?.trim().orEmpty()
+                    val accessible = noteCitationAccessible(id)
+                    val label = if (accessible) title.ifBlank { "笔记" } else "已失效笔记"
+                    val start = length
+                    withStyle(if (accessible) chipStyle else staleStyle) { append(label) }
+                    if (!showSyntax && accessible && onNoteCitation != null) {
+                        addLink(LinkAnnotation.Clickable(id) { onNoteCitation(id) }, start, length)
+                    }
+                }
                 escaped != null -> {
                     if (showSyntax && hideMarkers) { appendMarker("\\"); append(escaped.value) }
                     else append(if (showSyntax) token.value else escaped.value)
@@ -437,7 +556,7 @@ internal fun inlineMarkdown(
                     }
                 }
                 link != null -> {
-                    val url = token.groupValues[6]
+                    val url = token.groupValues[8]
                     val start = length
                     withStyle(linkStyle) {
                         if (showSyntax && hideMarkers) {
@@ -463,6 +582,13 @@ internal fun inlineMarkdown(
                         if (showSyntax) appendMarker(marker.value)
                     }
                 }
+                strikeOpen != null -> {
+                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
+                        if (showSyntax) appendMarker("~~")
+                        render(token.groupValues[15], depth + 1)
+                        if (showSyntax) appendMarker("~~")
+                    }
+                }
                 citation != null -> withStyle(SpanStyle(color = accent)) {
                     append(if (showSyntax) token.value else citation.value)
                 }
@@ -473,3 +599,9 @@ internal fun inlineMarkdown(
     }
     render(source, 0)
 }
+
+internal val ColorScheme.paperSecondaryText: Color
+    get() = androidx.compose.ui.graphics.lerp(onSurfaceVariant, onSurface, 0.28f)
+
+internal val ColorScheme.paperAccentText: Color
+    get() = androidx.compose.ui.graphics.lerp(primary, onSurface, 0.22f)

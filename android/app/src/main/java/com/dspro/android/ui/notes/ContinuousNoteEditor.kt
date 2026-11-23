@@ -1,52 +1,89 @@
 package com.dspro.android.ui.notes
 
+import com.dspro.android.ui.PaperDivider
+import com.dspro.android.ui.paperBackground
+
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.dspro.android.ui.paperFastVerticalExpandFromBottom
+import com.dspro.android.ui.paperFastVerticalShrinkToBottom
+import com.dspro.android.ui.paperPressable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
+import com.dspro.android.ui.paperSecondaryText
+import com.dspro.android.ui.paperAccentText
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import com.dspro.android.ai.GhostTriggerGuard
+import com.dspro.android.ai.InlineBusParser
+import com.dspro.android.ui.chaos.insertCalendarEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.LayoutDirection
+import com.dspro.android.data.notes.AttachmentAlignment
+import com.dspro.android.data.notes.ImageLayoutMath
+import com.dspro.android.data.notes.AttachmentWidthPreset
+import com.dspro.android.data.notes.NoteAttachmentBlockParser
+import com.dspro.android.data.notes.NoteAttachmentMarkdown
+import com.dspro.android.data.notes.NoteAttachmentReference
 import com.dspro.android.ui.Dsh
-import com.dspro.android.ui.DshHairline
 import com.dspro.android.ui.MarkdownText
 import com.dspro.android.ui.MarkdownParser
 import com.dspro.android.ui.inlineMarkdown
+import kotlin.math.roundToInt
 
 @Stable
 internal class NoteDocument(markdown: String) {
     var value by mutableStateOf(TextFieldValue(markdown))
         private set
+    val markdown by derivedStateOf { value.text }
+    var scrollY by mutableIntStateOf(0)
     var revision by mutableIntStateOf(0)
         private set
     private val undoHistory = mutableStateListOf<TextFieldValue>()
@@ -83,7 +120,137 @@ internal class NoteDocument(markdown: String) {
         revision++
     }
 
+    fun resizeImage(start: Int, original: String, percent: Int, expectedRevision: Int): Boolean {
+        if (revision != expectedRevision || value.composition != null ||
+            !value.text.regionMatches(start, original, 0, original.length)) return false
+        val reference = NoteAttachmentMarkdown.inlineReferences(original).singleOrNull()
+            ?.takeIf { it.image && it.start == 0 && it.end == original.length } ?: return false
+        if (reference.widthPercent == percent) return false
+        return applyAttachmentReplacement(start, original, reference.markdown("attachment:${reference.id}", percent, reference.alignment))
+    }
+
+    fun cycleImageWidth(start: Int, original: String, expectedRevision: Int): Boolean {
+        val reference = validatedReference(start, original, expectedRevision, imageOnly = true) ?: return false
+        val next = AttachmentWidthPreset.cycle(reference.widthPercent).percent
+        if (next == reference.widthPercent) return false
+        return applyAttachmentReplacement(start, original, reference.markdown("attachment:${reference.id}", next, reference.alignment))
+    }
+
+    fun setImageWidth(start: Int, original: String, percent: Int, expectedRevision: Int): Boolean {
+        val reference = validatedReference(start, original, expectedRevision, imageOnly = true) ?: return false
+        if (reference.widthPercent == percent) return false
+        return applyAttachmentReplacement(start, original, reference.markdown("attachment:${reference.id}", percent, reference.alignment))
+    }
+
+    fun cycleImageAlignment(start: Int, original: String, expectedRevision: Int): Boolean {
+        val reference = validatedReference(start, original, expectedRevision, imageOnly = true) ?: return false
+        if (reference.widthPercent >= 100) return false
+        val next = AttachmentAlignment.cycle(reference.alignment)
+        if (next == reference.alignment) return false
+        return applyAttachmentReplacement(start, original, reference.markdown("attachment:${reference.id}", reference.widthPercent, next))
+    }
+
+    fun setImageAlignment(start: Int, original: String, alignment: AttachmentAlignment, expectedRevision: Int): Boolean {
+        val reference = validatedReference(start, original, expectedRevision, imageOnly = true) ?: return false
+        if (reference.widthPercent >= 100) return false
+        val bias = ImageLayoutMath.alignmentToBias(alignment)
+        if (reference.resolvedHorizontalBias() == bias &&
+            reference.horizontalBias == null &&
+            reference.alignment == alignment
+        ) {
+            return false
+        }
+        return applyAttachmentReplacement(
+            start,
+            original,
+            reference.markdown(
+                "attachment:${reference.id}",
+                reference.widthPercent,
+                alignment,
+                bias = null,
+            ),
+        )
+    }
+
+    fun setImageLayout(
+        start: Int,
+        original: String,
+        widthPercent: Int,
+        horizontalBias: Float?,
+        expectedRevision: Int,
+    ): Boolean {
+        val reference = validatedReference(start, original, expectedRevision, imageOnly = true) ?: return false
+        val fraction = ImageLayoutMath.widthPercentToFraction(widthPercent)
+        val resolved = ImageLayoutMath.resolvedBias(fraction, reference.alignment, horizontalBias)
+        val layout = ImageLayoutMath.serializeLayout(fraction, resolved)
+        if (reference.widthPercent == layout.widthPercent &&
+            reference.alignment == layout.alignment &&
+            reference.horizontalBias == layout.horizontalBias
+        ) {
+            return false
+        }
+        return applyAttachmentReplacement(
+            start,
+            original,
+            reference.markdown(
+                "attachment:${reference.id}",
+                layout.widthPercent,
+                layout.alignment,
+                bias = layout.horizontalBias,
+            ),
+        )
+    }
+
+    fun moveAttachmentBlock(start: Int, original: String, up: Boolean, expectedRevision: Int): Boolean {
+        if (revision != expectedRevision || value.composition != null ||
+            !value.text.regionMatches(start, original, 0, original.length)) return false
+        val updated = NoteAttachmentBlockParser.moveBlock(value.text, start, up) ?: return false
+        if (updated == value.text) return false
+        edit(TextFieldValue(updated, value.selection))
+        return true
+    }
+
+    fun detachAttachment(start: Int, original: String, expectedRevision: Int): Boolean {
+        if (revision != expectedRevision || value.composition != null ||
+            !value.text.regionMatches(start, original, 0, original.length)) return false
+        val updated = NoteAttachmentBlockParser.removeBlock(value.text, start) ?: return false
+        fun map(offset: Int): Int = when {
+            offset <= start -> offset.coerceAtMost(updated.length)
+            offset >= start + original.length -> (offset - original.length).coerceAtMost(updated.length)
+            else -> start.coerceAtMost(updated.length)
+        }
+        edit(TextFieldValue(updated, TextRange(map(value.selection.start), map(value.selection.end))))
+        return true
+    }
+
+    private fun validatedReference(
+        start: Int,
+        original: String,
+        expectedRevision: Int,
+        imageOnly: Boolean,
+    ): NoteAttachmentReference? {
+        if (revision != expectedRevision || value.composition != null ||
+            !value.text.regionMatches(start, original, 0, original.length)) return null
+        return NoteAttachmentMarkdown.inlineReferences(original).singleOrNull()
+            ?.takeIf { it.start == 0 && it.end == original.length && (!imageOnly || it.image) }
+    }
+
+    private fun applyAttachmentReplacement(start: Int, original: String, updated: String): Boolean {
+        if (updated == original) return false
+        val end = start + original.length
+        val text = value.text.replaceRange(start, end, updated)
+        fun map(offset: Int): Int = when {
+            offset <= start -> offset
+            offset >= end -> offset + updated.length - original.length
+            else -> start + updated.length
+        }
+        edit(TextFieldValue(text, TextRange(map(value.selection.start), map(value.selection.end))))
+        return true
+    }
+
     fun readMarkdown(): String = value.text
+
+    fun captureAttachment() = AttachmentInsertion(this, revision, value.selection)
 
     fun matches(query: String, caseSensitive: Boolean = false): List<Int> {
         if (query.isEmpty()) return emptyList()
@@ -120,109 +287,373 @@ internal class NoteDocument(markdown: String) {
     }
 }
 
+internal class AttachmentInsertion(
+    private val document: NoteDocument,
+    private val revision: Int,
+    private val selection: TextRange,
+) {
+    fun matches(current: NoteDocument?): Boolean =
+        current === document && document.revision == revision && document.value.composition == null
+
+    fun insert(reference: String): Boolean {
+        if (!matches(document)) return false
+        val source = document.readMarkdown()
+        val before = if (selection.min == 0 || source[selection.min - 1] == '\n') "" else "\n"
+        val followingBreak = when {
+            source.startsWith("\r\n", selection.max) -> 2
+            source.getOrNull(selection.max) == '\n' -> 1
+            else -> 0
+        }
+        val after = if (followingBreak == 0) "\n" else ""
+        val text = source.replaceRange(selection.min, selection.max, before + reference + after)
+        val caret = selection.min + before.length + reference.length + maxOf(1, followingBreak)
+        // Record the captured selection in the undo entry even if focus moved in the picker.
+        document.edit(document.value.copy(selection = selection))
+        document.edit(TextFieldValue(text, TextRange(caret)))
+        return true
+    }
+}
+
+private enum class EditorToolPanel { NONE, FORMAT, INSERT }
+
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 internal fun ContinuousNoteEditor(
     document: NoteDocument,
+    isEditing: Boolean,
+    focusBody: Boolean,
+    onFocusApplied: () -> Unit,
+    onEditBody: (Int?) -> Unit,
+    dismissInput: () -> Unit,
+    header: @Composable () -> Unit,
     onWikiLink: (String) -> Unit,
     modifier: Modifier = Modifier,
+    attachments: List<com.dspro.android.data.notes.AttachmentEntity> = emptyList(),
+    attachmentFiles: com.dspro.android.data.notes.NoteAttachmentFiles? = null,
+    attachmentBusy: Boolean = false,
+    attachmentMenuOpen: Boolean = false,
+    onAttachmentAnchor: (IntRect) -> Unit = {},
+    onAttachmentMenu: (AttachmentInsertion) -> Unit = {},
+    onCollaborate: (TextFieldValue) -> Unit,
+    onMarkdownGuide: () -> Unit = {},
+    onDerived: () -> Unit = {},
+    ghostRequest: (suspend (String, String) -> String?)? = null,
+    undoOverlay: @Composable () -> Unit = {},
+    onImageExport: (com.dspro.android.data.notes.AttachmentEntity) -> Unit = {},
+    onImageReplace: (AttachmentInsertion) -> Unit = {},
 ) {
     val c = Dsh.colors
+    var activeToolPanel by remember(document) { mutableStateOf(EditorToolPanel.NONE) }
+    var lastToolPanel by remember(document) { mutableStateOf(EditorToolPanel.FORMAT) }
+    fun togglePanel(panel: EditorToolPanel) {
+        lastToolPanel = panel
+        activeToolPanel = if (activeToolPanel == panel) EditorToolPanel.NONE else panel
+    }
     var showFind by remember(document) { mutableStateOf(false) }
     var showWikiLinks by remember(document) { mutableStateOf(false) }
     var query by remember(document) { mutableStateOf("") }
     var replacement by remember(document) { mutableStateOf("") }
     var activeMatch by remember(document) { mutableIntStateOf(0) }
-    val matches = remember(document.value.text, query) { document.matches(query) }
+    val markdown = document.markdown
+    val matches = remember(markdown, query) { document.matches(query) }
     var editorFocused by remember(document) { mutableStateOf(false) }
-    val wikiLinks = remember(document.value.text) {
-        Regex("\\[\\[([^\\]]+)\\]\\]").findAll(document.value.text).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().toList()
+    val wikiLinks = remember(markdown) {
+        Regex("\\[\\[([^\\]]+)\\]\\]").findAll(markdown).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().toList()
     }
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val imeVisible = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val latestImeVisible by rememberUpdatedState(imeVisible)
-    val latestEditorFocused by rememberUpdatedState(editorFocused)
-    val modalOpen by rememberUpdatedState(showFind || showWikiLinks)
-    var imeWasVisible by remember(document) { mutableStateOf(false) }
-    LaunchedEffect(imeVisible) {
-        if (imeVisible) {
-            imeWasVisible = true
-        } else if (imeWasVisible) {
-            delay(150)
-            if (!latestImeVisible && latestEditorFocused && !modalOpen) focusManager.clearFocus()
-            imeWasVisible = false
-        }
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    val scroll = rememberScrollState(Snapshot.withoutReadObservation { document.scrollY })
+    LaunchedEffect(document, scroll) {
+        snapshotFlow { scroll.value }.collect { document.scrollY = it }
     }
-    BackHandler(enabled = imeVisible) {
-        keyboard?.hide()
-        focusManager.clearFocus()
+    val scrolling by remember(scroll) { derivedStateOf { scroll.isScrollInProgress } }
+    val latestScrolling by rememberUpdatedState(scrolling)
+    val rendersRichContent = remember(markdown) {
+        "](attachment:" in markdown ||
+            '|' in markdown && MarkdownParser.blocks(markdown).any { it is com.dspro.android.ui.MdBlock.Table }
     }
+    // Keep the native widget mounted while an attachment or table is edited.
+    var editingRichContent by remember(document, isEditing) { mutableStateOf(rendersRichContent) }
+    SideEffect { if (isEditing && rendersRichContent) editingRichContent = true }
 
     fun format(prefix: String, suffix: String? = null) {
         val value = document.value
+        if (value.composition != null) return
         document.edit(if (suffix == null) formatLine(value, prefix) else formatInline(value, prefix, suffix))
+    }
+
+    fun formatLinePrefix(prefix: String, existingLength: Int?) {
+        val value = document.value
+        if (value.composition == null) document.edit(formatLine(value, prefix, existingLength))
+    }
+
+    val field = document.value
+    val lineStart = field.text.lastIndexOf('\n', field.selection.min - 1) + 1
+    val lineEnd = field.text.indexOf('\n', lineStart).takeIf { it >= 0 } ?: field.text.length
+    val line = field.text.substring(lineStart, lineEnd)
+    val latestGhostRequest by rememberUpdatedState(ghostRequest)
+    val latestEditorFocused by rememberUpdatedState(editorFocused)
+    val ink = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.38f)
+    val scope = rememberCoroutineScope()
+    var suggestion by remember(document) { mutableStateOf<PaperSuggestion?>(null) }
+    var pendingGhost by remember(document) { mutableStateOf<Job?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    fun invalidateSuggestion() {
+        pendingGhost?.cancel()
+        pendingGhost = null
+        suggestion = null
+    }
+
+    fun acceptSuggestion(phraseOnly: Boolean = false) {
+        val ready = suggestion ?: return
+        invalidateSuggestion()
+        if (document.value != ready.snapshot) return
+        val insertion = if (phraseOnly) GhostTriggerGuard.phrase(ready.text) else ready.text
+        document.insertAt(ready.snapshot.selection.start, insertion)
+    }
+
+    LaunchedEffect(document, field, isEditing, editorFocused, scrolling, ghostRequest != null, ink) {
+        invalidateSuggestion()
+        if (!isEditing || !editorFocused || scrolling || !field.selection.collapsed || field.composition != null || latestGhostRequest == null) {
+            return@LaunchedEffect
+        }
+        val at = field.selection.start
+        val prefix = field.text.substring(0, at)
+        val suffix = field.text.substring(at)
+        if (!GhostTriggerGuard.shouldTrigger(prefix, suffix)) return@LaunchedEffect
+        pendingGhost = scope.launch {
+            delay(900)
+            if (latestScrolling) return@launch
+            val result = latestGhostRequest?.invoke(prefix, suffix)
+            if (!result.isNullOrBlank() && document.value == field && !latestScrolling && latestEditorFocused && latestGhostRequest != null) {
+                suggestion = PaperSuggestion(field, result, ink)
+            }
+        }
+    }
+
+    var imageSelection by remember(document) { mutableStateOf<ImageSpanSelection?>(null) }
+    val selectedAttachment = remember(imageSelection, attachments) {
+        imageSelection?.let { selection ->
+            NoteAttachmentMarkdown.inlineReferences(selection.source).singleOrNull()
+                ?.let { reference -> attachments.firstOrNull { it.id == reference.id } }
+        }
+    }
+
+    val inlineAction = remember(line, lineStart, lineEnd, field.selection.collapsed, field.composition != null, editorFocused) {
+        if (!editorFocused || !field.selection.collapsed || field.composition != null || line.length > 2000) null
+        else InlineBusParser.calculation(line)?.let { result ->
+            PaperInlineAction(lineEnd, "= ${result.result}") {
+                if (document.value.text.regionMatches(lineStart, line, 0, line.length)) {
+                    document.insertAt(lineStart + result.end, " = ${result.result}")
+                }
+            }
+        } ?: InlineBusParser.calendarTime(line)?.let { start ->
+            PaperInlineAction(lineEnd, "+ 日历") { insertCalendarEvent(context, line, start) }
+        }
     }
 
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth()) {
-            run {
-                val value = document.value
-                val cursor = value.selection.end
-                val activeLineStart = if (editorFocused) value.text.lastIndexOf('\n', cursor - 1) + 1 else -1
-                val renderer = remember(c.accent, c.codeBg) { NoteLineRenderer(c.accent, c.codeBg) }
-                val transformation = remember(renderer, activeLineStart) {
-                    VisualTransformation { source ->
-                        TransformedText(renderer.render(source.text, activeLineStart), OffsetMapping.Identity)
+            Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                header()
+                val showSuggestion = suggestion?.takeIf { it.snapshot == field && !scrolling && isEditing }
+                val updateFocus: (Boolean) -> Unit = { editorFocused = it; if (!it) invalidateSuggestion() }
+                if (rendersRichContent || isEditing && editingRichContent) {
+                    LiveMarkdownBody(
+                        document, attachments, attachmentFiles,
+                        isEditing = isEditing, focusBody = focusBody, onFocusApplied = onFocusApplied,
+                        onEditAt = onEditBody, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                        onFocus = updateFocus, suggestion = showSuggestion, paperInlineAction = inlineAction,
+                        onInteraction = ::invalidateSuggestion, onAcceptSuggestion = { acceptSuggestion() },
+                        imageSelection = imageSelection,
+                        onImageSelection = { imageSelection = it },
+                        imageToolbar = { selection, barModifier ->
+                            NoteImageAttachmentToolbar(
+                                selection = selection,
+                                document = document,
+                                row = selectedAttachment,
+                                onDismiss = { imageSelection = null },
+                                onReplace = {
+                                    imageSelection = null
+                                    onImageReplace(document.captureAttachment())
+                                },
+                                onExport = {
+                                    selectedAttachment?.let(onImageExport)
+                                    imageSelection = null
+                                },
+                                modifier = barModifier,
+                            )
+                        },
+                    )
+                } else {
+                    ComposeNoteBody(document, isEditing, focusBody, onFocusApplied, onEditBody, updateFocus,
+                        showSuggestion, inlineAction, onAcceptSuggestion = { acceptSuggestion() })
+                }
+                Spacer(Modifier.height(96.dp))
+            }
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) { undoOverlay() }
+        }
+        val inline = remember(line, c) {
+            inlineMarkdown(line, c.primary, c.codeBg, showSyntax = true).spanStyles
+        }
+        val selectionStart = field.selection.min - lineStart
+        val selectionEnd = field.selection.max - lineStart
+        val activeSpans = if (editorFocused) inline.filter { it.start <= selectionStart && it.end >= selectionEnd } else emptyList()
+        val pendingEmphasis = if (editorFocused && field.selection.collapsed) {
+            val before = line.take(selectionStart).takeLastWhile { it == '*' }.length
+            val after = line.drop(selectionStart).takeWhile { it == '*' }.length
+            before.takeIf { it == after && it in 1..3 } ?: 0
+        } else 0
+        val toolbarColors = IconButtonDefaults.iconButtonColors(
+            contentColor = MaterialTheme.colorScheme.paperSecondaryText,
+            disabledContentColor = c.onSurfaceVariant.copy(alpha = 0.35f),
+        )
+        Surface(
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+            color = MaterialTheme.colorScheme.paperBackground,
+        ) {
+            Column {
+                PaperDivider()
+                AnimatedVisibility(
+                    visible = activeToolPanel != EditorToolPanel.NONE,
+                    enter = paperFastVerticalExpandFromBottom(),
+                    exit = paperFastVerticalShrinkToBottom(),
+                ) {
+                    val panel = if (activeToolPanel == EditorToolPanel.NONE) lastToolPanel else activeToolPanel
+                    key(panel) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (panel == EditorToolPanel.FORMAT) {
+                                        val heading = MarkdownParser.headingLevel(line)
+                                        for (level in 1..3) {
+                                            EditorTool("H$level", "$level 级标题", editorFocused && heading == level) {
+                                                val prefix = "#".repeat(level) + " "
+                                                val existingLength = heading?.let {
+                                                    val markerEnd = line.indexOf('#') + it
+                                                    markerEnd + line.drop(markerEnd).takeWhile(Char::isWhitespace).length
+                                                }
+                                                formatLinePrefix(if (heading == level) "" else prefix, existingLength)
+                                            }
+                                        }
+                                        EditorTool("B", "粗体", pendingEmphasis >= 2 || activeSpans.any { it.item.fontWeight == FontWeight.Bold }) {
+                                            format("**", "**")
+                                        }
+                                        EditorTool("I", "斜体", pendingEmphasis % 2 != 0 || activeSpans.any { it.item.fontStyle == FontStyle.Italic }) {
+                                            format("*", "*")
+                                        }
+                                        EditorTool("S", "删除线", activeSpans.any { it.item.textDecoration == TextDecoration.LineThrough }) { format("~~", "~~") }
+                                        val taskLine = line.startsWith("- [ ] ") || line.startsWith("- [x] ", ignoreCase = true)
+                                        EditorTool("☐", "任务列表", editorFocused && taskLine) { format("- [ ] ") }
+                                        val unordered = MarkdownParser.unorderedPrefix(line)
+                                        val ordered = MarkdownParser.orderedPrefix(line)
+                                        EditorTool("•", "无序列表", editorFocused && unordered != null && !taskLine) { format("- ") }
+                                        EditorTool("1.", "有序列表", editorFocused && ordered != null) {
+                                            formatLinePrefix(if (ordered == null) "1. " else "", ordered)
+                                        }
+                                        EditorTool("缩进 →", "增加缩进") { document.edit(indentLines(document.value, false)) }
+                                        EditorTool("← 退格", "减少缩进") { document.edit(indentLines(document.value, true)) }
+                                        EditorTool("❝", "引用", editorFocused && MarkdownParser.quotePrefix(line) != null) { format("> ") }
+                                        EditorTool("</>", "行内代码", activeSpans.any { it.item.fontFamily == FontFamily.Monospace }) { format("`", "`") }
+                                        EditorTool("```", "代码块") { insertMarkdownExample(document, "```\n\n```", block = true, caretOffset = 4) }
+                                        IconButton(onClick = { showFind = true }, colors = toolbarColors) {
+                                            Icon(Icons.Outlined.Search, "在笔记中查找和替换", Modifier.size(20.dp))
+                                        }
+                                    } else {
+                                        IconButton(
+                                            onClick = {
+                                                (hostView.findFocus() as? MarkdownInput)?.finishComposition()
+                                                onAttachmentMenu(document.captureAttachment())
+                                            },
+                                            enabled = !attachmentBusy,
+                                            colors = if (attachmentMenuOpen) IconButtonDefaults.iconButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = c.onSurfaceVariant,
+                                            ) else toolbarColors,
+                                            modifier = Modifier.size(48.dp).onGloballyPositioned {
+                                                val position = it.positionInRoot()
+                                                onAttachmentAnchor(IntRect(IntOffset(position.x.roundToInt(), position.y.roundToInt()), it.size))
+                                            },
+                                        ) { Icon(Icons.Outlined.Add, "添加附件", Modifier.size(20.dp)) }
+                                        EditorTool("—", "分隔线") { insertMarkdownExample(document, "---", block = true) }
+                                        EditorTool("[[ ]]", "插入笔记双链") { format("[[", "]]") }
+                                        EditorTool("链接", "插入链接") { format("[", "](url)") }
+                                        if (wikiLinks.isNotEmpty()) {
+                                            EditorTool("打开双链", "打开笔记双链", showWikiLinks) { showWikiLinks = true }
+                                        }
+                                    }
+                                }
+                                if (panel == EditorToolPanel.FORMAT) TextButton(onClick = onMarkdownGuide) {
+                                    Text("? 语法", maxLines = 1)
+                                }
+                            }
+                            PaperDivider()
+                        }
                     }
                 }
-                val editorTextStyle = TextStyle(
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                )
-                BasicTextField(
-                    value = value,
-                    onValueChange = { document.edit(pairedDelete(document.value, it), typing = true) },
-                    visualTransformation = transformation,
-                    textStyle = editorTextStyle,
-                    cursorBrush = SolidColor(c.accent),
-                    modifier = Modifier.fillMaxSize()
-                        .onFocusChanged { editorFocused = it.isFocused }
-                        .semantics { contentDescription = "笔记正文" }
-                        .padding(horizontal = 22.dp, vertical = 14.dp),
-                    decorationBox = { inner ->
-                        Box {
-                            if (value.text.isEmpty()) Text("写下你的想法…", style = editorTextStyle.copy(color = c.muted))
-                            inner()
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isEditing) {
+                        IconButton(onClick = dismissInput, colors = toolbarColors, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Outlined.KeyboardHide, "收起键盘", Modifier.size(19.dp))
                         }
-                    },
-                )
+                        IconButton(
+                            onClick = { document.undo() }, enabled = document.canUndo && field.composition == null,
+                            colors = toolbarColors, modifier = Modifier.size(38.dp),
+                        ) { Icon(Icons.AutoMirrored.Outlined.Undo, "撤销", Modifier.size(18.dp)) }
+                        IconButton(
+                            onClick = { document.redo() }, enabled = document.canRedo && field.composition == null,
+                            colors = toolbarColors, modifier = Modifier.size(38.dp),
+                        ) { Icon(Icons.AutoMirrored.Outlined.Redo, "重做", Modifier.size(18.dp)) }
+                    } else {
+                        IconButton(onClick = { onEditBody(null) }, colors = toolbarColors, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Outlined.Edit, "编辑", Modifier.size(19.dp))
+                        }
+                    }
+                    EditorPanelIcon("格式", activeToolPanel == EditorToolPanel.FORMAT,
+                        onClick = { togglePanel(EditorToolPanel.FORMAT) }) {
+                        Text("Aa", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    EditorPanelIcon("插入", activeToolPanel == EditorToolPanel.INSERT,
+                        onClick = { togglePanel(EditorToolPanel.INSERT) }) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    val derivedSource = remember { MutableInteractionSource() }
+                    TextButton(
+                        onClick = { dismissInput(); onDerived() },
+                        interactionSource = derivedSource,
+                        modifier = Modifier.paperPressable(interactionSource = derivedSource),
+                        contentPadding = PaddingValues(horizontal = 5.dp),
+                    ) {
+                        Text("AI 视图", maxLines = 1, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.paperSecondaryText)
+                    }
+                    val aiSource = remember { MutableInteractionSource() }
+                    Button(
+                        onClick = { onCollaborate(document.value); dismissInput() },
+                        interactionSource = aiSource,
+                        modifier = Modifier.paperPressable(interactionSource = aiSource),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.paperAccentText),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text("✦ AI", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                }
             }
         }
-        DshHairline()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            run {
-                IconButton(onClick = { document.undo() }, enabled = document.canUndo) {
-                    Icon(Icons.AutoMirrored.Outlined.Undo, "撤销", Modifier.size(20.dp))
-                }
-                IconButton(onClick = { document.redo() }, enabled = document.canRedo) {
-                    Icon(Icons.AutoMirrored.Outlined.Redo, "重做", Modifier.size(20.dp))
-                }
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                    EditorTool("B", "粗体") { format("**", "**") }
-                    EditorTool("I", "斜体") { format("*", "*") }
-                    EditorTool("H", "标题") { format("## ") }
-                    EditorTool("•", "列表") { format("- ") }
-                    EditorTool("❝", "引用") { format("> ") }
-                    EditorTool("</>", "行内代码") { format("`", "`") }
-                    EditorTool("链接", "插入链接") { format("[", "](url)") }
-                    EditorTool("[[ ]]", "插入笔记双链") { format("[[", "]]") }
-                    EditorTool("打开双链", "打开笔记双链") { showWikiLinks = true }
-                    IconButton(onClick = { showFind = true }) { Icon(Icons.Outlined.Search, "在笔记中查找和替换", Modifier.size(20.dp)) }
+        if (isEditing && !scrolling && suggestion?.snapshot == field && editorFocused) {
+            Surface(
+                modifier = Modifier.padding(vertical = 4.dp).height(34.dp),
+                shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+                    GhostAction("⇥ 采纳整句", "采纳整句") { acceptSuggestion() }
+                    GhostAction("+ 采纳词组", "采纳词组") { acceptSuggestion(phraseOnly = true) }
+                    GhostAction("×", "关闭预测", ::invalidateSuggestion)
                 }
             }
         }
@@ -264,13 +695,82 @@ internal fun ContinuousNoteEditor(
     )
 }
 
+/** An overlay in the editor window keeps the native input connection focused. */
 @Composable
-private fun EditorTool(text: String, description: String, onClick: () -> Unit) {
+internal fun AttachmentMenu(
+    anchor: IntRect,
+    attachments: List<com.dspro.android.data.notes.AttachmentEntity>,
+    onDismiss: () -> Unit,
+    onAttach: () -> Unit,
+    onPhoto: () -> Unit,
+    onExport: (com.dspro.android.data.notes.AttachmentEntity) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(onBack = onDismiss)
+    Box(modifier) {
+        Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+        Layout(
+            modifier = Modifier.matchParentSize(),
+            content = {
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.surfaceContainer,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.widthIn(min = 176.dp, max = 240.dp).semantics { contentDescription = "附件菜单" },
+                ) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                        DropdownMenuItem(text = { Text("选择文件") }, onClick = onAttach)
+                        DropdownMenuItem(text = { Text("选择照片") }, onClick = onPhoto)
+                        attachments.forEach { row ->
+                            DropdownMenuItem(text = { Text("导出 ${row.name}") }, onClick = { onExport(row) })
+                        }
+                    }
+                }
+            },
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val above = anchor.top.coerceIn(0, height)
+            val below = (height - anchor.bottom).coerceIn(0, height)
+            val preferAbove = above >= 112.dp.roundToPx() || above >= below
+            val menu = measurables.single().measure(Constraints(maxWidth = width, maxHeight = if (preferAbove) above else below))
+            val left = if (layoutDirection == LayoutDirection.Ltr) anchor.left else anchor.right - menu.width
+            val top = if (preferAbove) anchor.top - menu.height else anchor.bottom
+            layout(width, height) {
+                menu.place(left.coerceIn(0, width - menu.width), top.coerceIn(0, height - menu.height))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorPanelIcon(
+    label: String, active: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(38.dp).semantics { contentDescription = label; selected = active },
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            contentColor = if (active) MaterialTheme.colorScheme.paperAccentText else Dsh.colors.onSurfaceVariant,
+        )) {
+        icon()
+    }
+}
+
+@Composable
+private fun EditorTool(text: String, description: String, active: Boolean = false, onClick: () -> Unit) {
+    val c = Dsh.colors
     TextButton(
         onClick = onClick,
-        modifier = Modifier.defaultMinSize(minWidth = 44.dp).semantics { contentDescription = description },
+        modifier = Modifier.defaultMinSize(minWidth = 44.dp).semantics {
+            contentDescription = description
+            if (active) selected = true
+        },
+        shape = CircleShape,
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+            contentColor = c.onSurfaceVariant,
+        ),
         contentPadding = PaddingValues(horizontal = 8.dp),
-    ) { Text(text, color = Dsh.colors.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 internal class NoteLineRenderer(private val accent: Color, private val codeBg: Color) {
@@ -383,18 +883,22 @@ private fun String.hasEmphasis(length: Int): Boolean {
 private fun matchingEmphasis(left: Int, right: Int, length: Int): Boolean =
     left == right && left in 1..3 && (left and length) != 0
 
-private fun formatLine(value: TextFieldValue, prefix: String): TextFieldValue {
+private fun formatLine(value: TextFieldValue, prefix: String, existingLength: Int? = null): TextFieldValue {
     val start = value.selection.min
-    val end = value.selection.max
     val lineStart = value.text.lastIndexOf('\n', start - 1) + 1
-    val removing = value.text.startsWith(prefix, lineStart)
-    val newText = if (removing) value.text.removeRange(lineStart, lineStart + prefix.length)
-        else value.text.replaceRange(lineStart, lineStart, prefix)
-    val shift = if (removing) -prefix.length else prefix.length
-    return TextFieldValue(newText, TextRange((start + shift).coerceAtLeast(lineStart), (end + shift).coerceAtLeast(lineStart)))
+    val removing = existingLength == null && value.text.startsWith(prefix, lineStart)
+    val replaced = existingLength ?: if (removing) prefix.length else 0
+    val inserted = if (removing) "" else prefix
+    val newText = value.text.replaceRange(lineStart, lineStart + replaced, inserted)
+    val shift = inserted.length - replaced
+    val selection = value.selection
+    return TextFieldValue(newText, TextRange(
+        (selection.start + shift).coerceAtLeast(lineStart),
+        (selection.end + shift).coerceAtLeast(lineStart),
+    ))
 }
 
-private val pairMap = mapOf('[' to ']', '(' to ')', '{' to '}', '<' to '>', '“' to '”', '‘' to '’')
+private val pairMap get() = typingPairs
 
 private fun pairedDelete(old: TextFieldValue, next: TextFieldValue): TextFieldValue {
     if (old.composition != null || next.composition != null || !old.selection.collapsed) return next
@@ -403,6 +907,7 @@ private fun pairedDelete(old: TextFieldValue, next: TextFieldValue): TextFieldVa
         !next.selection.collapsed || next.selection.start != cursor - 1
     ) return next
 
+    if (next.text != old.text.removeRange(cursor - 1, cursor)) return next
     val right = old.text.getOrNull(cursor) ?: return next
     if (pairMap[old.text[cursor - 1]] == right) {
         return TextFieldValue(old.text.removeRange(cursor - 1, cursor + 1), TextRange(cursor - 1))
@@ -414,4 +919,141 @@ private fun pairedDelete(old: TextFieldValue, next: TextFieldValue): TextFieldVa
         }
     }
     return next
+}
+
+/** Only a single committed keystroke is transformed. Multi-character paste and IME composition pass through. */
+internal fun automaticEdit(old: TextFieldValue, next: TextFieldValue): TextFieldValue {
+    if (old.composition != null || next.composition != null) return next
+    val start = old.selection.min
+    val end = old.selection.max
+    val inserted = next.text.length - (old.text.length - (end - start))
+    val singleInsertion = inserted == 1 && next.selection.collapsed && next.selection.start == start + 1 &&
+        next.text.take(start) == old.text.take(start) && next.text.drop(start + 1) == old.text.drop(end)
+    if (!singleInsertion) return pairedDelete(old, next)
+    val char = next.text[start]
+    val lineStart = old.text.lastIndexOf('\n', start - 1) + 1
+    val line = old.text.substring(lineStart, start)
+    val inCode = insideFence(old.text, start) || (line.startsWith("    ") && listMarker.find(line) == null)
+    if (char == '\n' && old.selection.collapsed && !inCode) {
+        val marker = listMarker.find(line) ?: return next
+        val body = line.substring(marker.range.last + 1)
+        if (body.isBlank()) {
+            val indent = marker.groupValues[1]
+            return TextFieldValue(old.text.replaceRange(lineStart, start, "\n" + indent), TextRange(lineStart + 1 + indent.length))
+        }
+        val number = marker.groupValues[3]
+        val token = if (number.isEmpty()) marker.groupValues[2] else ((number.toLongOrNull() ?: return next) + 1).toString() + marker.groupValues[4]
+        val task = if (marker.groupValues[5].isNotEmpty()) "[ ] " else ""
+        val prefix = marker.groupValues[1] + token + " " + task
+        return TextFieldValue(next.text.substring(0, start + 1) + prefix + next.text.substring(start + 1), TextRange(start + 1 + prefix.length))
+    }
+    if (inCode && char !in "([{'\"") return next
+    val pairs = if (inCode) codePairs else typingPairs
+    if (!inCode && old.selection.collapsed && char in "*_~" && old.text.getOrNull(start - 1) == char && old.text.getOrNull(start) == char && old.text.getOrNull(start - 2) != char) {
+        return TextFieldValue(old.text.substring(0, start) + "$char$char" + old.text.substring(start), TextRange(start + 1))
+    }
+    if (char == '`' && line.trim() == "``") return next
+    // Skip an existing closer. Do not apply to selections or word-internal apostrophes.
+    if (old.selection.collapsed && char in pairs.values && old.text.getOrNull(start) == char &&
+        !(char == '\'' && old.text.getOrNull(start - 1)?.isLetterOrDigit() == true)) {
+        return old.copy(selection = TextRange(start + 1), composition = null)
+    }
+    val close = pairs[char] ?: return next
+    if (!old.selection.collapsed) {
+        val selected = old.text.substring(start, end)
+        return TextFieldValue(old.text.replaceRange(start, end, "$char$selected$close"), TextRange(start + 1, end + 1))
+    }
+    val previous = old.text.getOrNull(start - 1)
+    val following = old.text.getOrNull(start)
+    if (char in "'\"*_`" && previous?.isLetterOrDigit() == true) return next
+    if (following != null && !following.isWhitespace() && following !in ")]}>，。！？,.;:!?\"'”’") return next
+    return TextFieldValue(next.text.substring(0, start + 1) + close + next.text.substring(start + 1), TextRange(start + 1))
+}
+
+private val codePairs = mapOf('(' to ')', '[' to ']', '{' to '}', '\'' to '\'', '"' to '"')
+private val typingPairs = codePairs + mapOf('“' to '”', '‘' to '’', '`' to '`', '*' to '*', '_' to '_', '~' to '~')
+private val listMarker = Regex("^([ \\t]*)(?:([-+*])|([0-9]{1,9})([.)]))[ \\t]+(\\[[ xX]\\][ \\t]+)?")
+
+private fun insideFence(text: String, cursor: Int): Boolean {
+    var fence: Pair<Char, Int>? = null
+    text.take(cursor).lineSequence().forEach { line ->
+        val trimmed = line.trimStart()
+        if (line.length - trimmed.length <= 3 && trimmed.firstOrNull() in listOf('`', '~')) {
+            val char = trimmed.first()
+            val count = trimmed.takeWhile { it == char }.length
+            if (count >= 3) {
+                val opened = fence
+                if (opened == null) fence = char to count
+                else if (opened.first == char && count >= opened.second && trimmed.drop(count).isBlank()) fence = null
+            }
+        }
+    }
+    return fence != null
+}
+
+internal fun indentLines(value: TextFieldValue, outdent: Boolean): TextFieldValue {
+    if (value.composition != null) return value
+    val first = value.text.lastIndexOf('\n', value.selection.min - 1) + 1
+    val last = if (!value.selection.collapsed && value.selection.max > first && value.text.getOrNull(value.selection.max - 1) == '\n') value.selection.max - 1 else value.selection.max
+    val end = value.text.indexOf('\n', last).let { if (it < 0) value.text.length else it }
+    val changes = mutableListOf<Pair<Int, Int>>()
+    var offset = first
+    val replacement = value.text.substring(first, end).split('\n').joinToString("\n") { line ->
+        val remove = if (line.startsWith('\t')) 1 else line.takeWhile { it == ' ' }.length.coerceAtMost(2)
+        val delta = if (outdent) -remove else 2
+        changes.add(offset to delta)
+        offset += line.length + 1
+        if (outdent) line.drop(remove) else "  $line"
+    }
+    fun mapped(position: Int): Int = position + changes.sumOf { (at, delta) ->
+        if (position < at) 0 else if (delta > 0) delta else -minOf(-delta, position - at)
+    }
+    return TextFieldValue(value.text.replaceRange(first, end, replacement), TextRange(mapped(value.selection.start), mapped(value.selection.end)))
+}
+
+/** Soft break opportunities exist only in the displayed value, with reversible UTF-16 offsets. */
+internal fun wrapLongAsciiRuns(rendered: AnnotatedString, original: String): TransformedText {
+    val breaks = BooleanArray(original.length)
+    Regex("[A-Za-z0-9]{16,}").findAll(original).forEach { match ->
+        for (index in match.range.first until match.range.last) breaks[index] = true
+    }
+    if (breaks.none { it }) return TransformedText(rendered, OffsetMapping.Identity)
+    val forward = IntArray(original.length + 1)
+    val backward = ArrayList<Int>(original.length * 2 + 1).apply { add(0) }
+    val text = StringBuilder(original.length * 2)
+    original.indices.forEach { index ->
+        text.append(rendered.text[index])
+        backward.add(index + 1)
+        if (breaks[index]) { text.append('\u200B'); backward.add(index + 1) }
+        forward[index + 1] = text.length
+    }
+    // Remap each style/annotation once rather than slicing every character through all spans.
+    val display = buildAnnotatedString {
+        append(text.toString())
+        rendered.spanStyles.forEach { addStyle(it.item, forward[it.start], forward[it.end]) }
+        rendered.paragraphStyles.forEach { addStyle(it.item, forward[it.start], forward[it.end]) }
+        rendered.getStringAnnotations(0, rendered.length).forEach { addStringAnnotation(it.tag, it.item, forward[it.start], forward[it.end]) }
+        rendered.getLinkAnnotations(0, rendered.length).forEach { range ->
+            when (val link = range.item) {
+                is androidx.compose.ui.text.LinkAnnotation.Url -> addLink(link, forward[range.start], forward[range.end])
+                is androidx.compose.ui.text.LinkAnnotation.Clickable -> addLink(link, forward[range.start], forward[range.end])
+            }
+        }
+    }
+    return TransformedText(display, object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int = forward[offset.coerceIn(forward.indices)]
+        override fun transformedToOriginal(offset: Int): Int = backward[offset.coerceIn(backward.indices)]
+    })
+}
+
+@Composable
+private fun GhostAction(label: String, description: String, click: () -> Unit) {
+    Box(
+        Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = click)
+            .semantics { contentDescription = description }.padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary)
+    }
 }

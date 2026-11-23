@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import com.dspro.android.ui.PaperDivider
 import com.dspro.android.ui.paperBackground
+import com.dspro.android.ui.paperPressable
 import com.dspro.android.data.notes.sourceUrl
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -736,6 +737,7 @@ internal fun NoteEditorScreen(
                     else if (saveLabel == "自动保存中") Text(saveLabel, color = c.subtle, style = MaterialTheme.typography.labelSmall)
                 }
                 if (storedNote?.isChaosEntry == true) {
+                    val promoteSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     OutlinedButton(
                         onClick = {
                             saveAndLeave {
@@ -751,8 +753,15 @@ internal fun NoteEditorScreen(
                             }
                         },
                         enabled = hydrated && !leaving,
+                        interactionSource = promoteSource,
                         contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.height(40.dp),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .paperPressable(
+                                enabled = hydrated && !leaving,
+                                interactionSource = promoteSource,
+                                hapticOnRelease = hydrated && !leaving,
+                            ),
                     ) { Text("移入笔记", style = MaterialTheme.typography.labelMedium) }
                 }
                 Box {
