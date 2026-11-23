@@ -2,6 +2,8 @@
 
 日期：2026-11-06。状态：完成（安装与离线验证）。负责人 / 集成人：本会话 Codex，串行写入后释放范围。
 
+2026-11-20，项目级 Skills 已移除，现行规则统一见 [AGENTS.md](../../AGENTS.md)。
+
 ## 目标、授权与范围
 
 用户要求使用 skill-creator，按 intake、feature、bugfix、review 顺序建立简短、可复用、触发互斥的项目级 Skills，验证并报告可用性；本阶段不修改产品功能。统一版本保存与交接要求继续由 AGENTS.md 及其引用规范管理。
@@ -32,10 +34,10 @@
 
 | Skill | 项目入口 | 触发与交付 | 可用性 |
 | --- | --- | --- | --- |
-| intake | [SKILL.md](../../.agents/skills/intake/SKILL.md) | 自然语言新需求整理 → 待确认任务；不实施 | 已安装，结构与元数据校验通过 |
-| feature | [SKILL.md](../../.agents/skills/feature/SKILL.md) | 实施已确认的新能力 → 功能与相关测试 | 已安装，校验通过；当前业务开发仍未开启 |
-| bugfix | [SKILL.md](../../.agents/skills/bugfix/SKILL.md) | 恢复既有约定 → 复现、根因、最小修复与回归 | 已安装，校验通过；业务修复仍受当前阶段约束 |
-| review | [SKILL.md](../../.agents/skills/review/SKILL.md) | 独立检查或只诊断不修复 → 缺陷、测试与风险报告 | 已安装，结构与元数据校验通过 |
+| intake | `.agents/skills/intake/SKILL.md` | 自然语言新需求整理 → 待确认任务；不实施 | 已安装，结构与元数据校验通过 |
+| feature | `.agents/skills/feature/SKILL.md` | 实施已确认的新能力 → 功能与相关测试 | 已安装，校验通过；当前业务开发仍未开启 |
+| bugfix | `.agents/skills/bugfix/SKILL.md` | 恢复既有约定 → 复现、根因、最小修复与回归 | 已安装，校验通过；业务修复仍受当前阶段约束 |
+| review | `.agents/skills/review/SKILL.md` | 独立检查或只诊断不修复 → 缺陷、测试与风险报告 | 已安装，结构与元数据校验通过 |
 
 保留默认自动选择，可显式使用 `$intake`、`$feature`、`$bugfix`、`$review`。本次未新建 Codex 会话实测菜单或模型自动选用；“可用”指位于官方发现目录且文件校验通过，不声称真实开发任务的端到端验证。
 
