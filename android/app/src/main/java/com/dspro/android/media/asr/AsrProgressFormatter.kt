@@ -27,17 +27,38 @@ internal object AsrProgressFormatter {
         totalMs: Long?,
         parallelism: Int?,
         estimatedTotal: Boolean,
+        completedChunks: Int? = null,
+        totalChunks: Int? = null,
+        phase: CloudAsrPhase? = null,
+        detail: String? = null,
     ): String = buildString {
-        append("云端转写中")
-        val percent = progressPercent(processedMs, totalMs, estimatedTotal)
-        val processed = processedMs?.coerceAtLeast(0)
-        if (percent != null) append(' ').append(percent).append('%')
-        if (processed != null) {
-            append(" · 已处理 ").append(formatDuration(processed))
-            totalMs?.takeIf { it > 0 }?.let { append(" / ").append(formatDuration(it)) }
+        when (phase) {
+            CloudAsrPhase.SLICING -> append(detail ?: "音频切片中")
+            CloudAsrPhase.RETRYING -> append(detail ?: "云端转写重试中")
+            CloudAsrPhase.COMPLETED -> append("云端转写完成")
+            else -> {
+                val chunkLabel = if (completedChunks != null && totalChunks != null && totalChunks > 0) {
+                    "$completedChunks/$totalChunks 段"
+                } else null
+                append("云端转写")
+                chunkLabel?.let { append(' ').append(it) } ?: append("中")
+            }
+        }
+        detail?.takeIf { phase != CloudAsrPhase.RETRYING && phase != CloudAsrPhase.SLICING }?.let {
+            append(" · ").append(it)
+        }
+        if (phase == CloudAsrPhase.UPLOADING || phase == CloudAsrPhase.COMPLETED || phase == null) {
+            val percent = progressPercent(processedMs, totalMs, estimatedTotal)
+            percent?.let { append(' ').append(it).append('%') }
+            processedMs?.coerceAtLeast(0)?.let { processed ->
+                if (totalMs?.takeIf { it > 0 } != null) {
+                    append(" · 已处理 ").append(formatDuration(processed))
+                    append(" / ").append(formatDuration(totalMs))
+                }
+            }
         }
         parallelism?.let { append("（").append(it).append(" 路并行）") }
-        append('…')
+        if (!endsWith('…')) append('…')
     }
 
     /**
@@ -59,7 +80,7 @@ internal object AsrProgressFormatter {
         return previousMs
     }
 
-    fun containsChunkFraction(text: String): Boolean = CHUNK_FRACTION.matches(text)
+    fun containsChunkFraction(text: String): Boolean = CHUNK_FRACTION.containsMatchIn(text)
 
     fun formatModelDownloadLabel(bytes: Long, totalBytes: Long): String {
         val total = totalBytes.coerceAtLeast(1)
@@ -69,4 +90,25 @@ internal object AsrProgressFormatter {
     }
 
     private val CHUNK_FRACTION = Regex("""\d+/\d+""")
+
+    internal fun retryDetail(
+        status: Int,
+        waitMs: Long,
+        completed: Int,
+        total: Int?,
+        activeIndex: Int = completed + 1,
+    ): String {
+        val chunk = total?.let { "$activeIndex/$it 段" } ?: "$activeIndex 段"
+        val prefix = when (status) {
+            429 -> "云端限流 (429)"
+            else -> "云端繁忙 ($status)"
+        }
+        return "$prefix，${waitMs / 1000} 秒后重试（$chunk）"
+    }
+
+    internal fun uploadWaitDetail(completed: Int, total: Int?, waitedSec: Int, activeIndex: Int): String {
+        val chunk = total?.let { "$activeIndex/$it" } ?: "$activeIndex"
+        return if (completed == 0) "云端转写中（$chunk 段 · 已等待 ${waitedSec}s）"
+        else "云端转写 $chunk 段 · 等待返回 ${waitedSec}s"
+    }
 }

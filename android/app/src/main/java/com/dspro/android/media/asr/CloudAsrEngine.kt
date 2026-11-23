@@ -7,7 +7,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -45,11 +47,17 @@ internal data class AsrAudioInput(
     }
 }
 
+internal enum class CloudAsrPhase { SLICING, UPLOADING, RETRYING, COMPLETED }
+
 internal data class CloudAsrProgress(
     val processedMs: Long,
     val totalMs: Long?,
     val parallelism: Int,
     val estimatedTotal: Boolean = false,
+    val completedChunks: Int = 0,
+    val totalChunks: Int? = null,
+    val phase: CloudAsrPhase = CloudAsrPhase.UPLOADING,
+    val detail: String? = null,
 )
 
 internal class CloudAsrEngine(
@@ -74,11 +82,38 @@ internal class CloudAsrEngine(
             config.validationError()?.let { throw AsrRequestException(it) }
             val input = describe(source)
             if (input != null && input.canUploadDirectly(config.model)) {
-                onProgress(CloudAsrProgress(0L, input.durationMs.takeIf { it > 0 }, 1))
-                val segments = CloudAsrResponseParser.parse(client.upload(config, input), 0, input.durationMs)
+                onProgress(
+                    CloudAsrProgress(
+                        0L,
+                        input.durationMs.takeIf { it > 0 },
+                        1,
+                        phase = CloudAsrPhase.UPLOADING,
+                        completedChunks = 0,
+                        totalChunks = 1,
+                        detail = "0/1 段 · 上传中",
+                    ),
+                )
+                val segments = CloudAsrResponseParser.parse(
+                    client.upload(config, input) { status, waitMs ->
+                        onProgress(
+                            CloudAsrProgress(
+                                0L, input.durationMs.takeIf { it > 0 }, client.limiter.limit,
+                                completedChunks = 0, totalChunks = 1, phase = CloudAsrPhase.RETRYING,
+                                detail = AsrProgressFormatter.retryDetail(status, waitMs, 0, 1),
+                            ),
+                        )
+                    },
+                    0,
+                    input.durationMs,
+                )
                 client.limiter.succeeded()
                 val total = input.durationMs.coerceAtLeast(1L)
-                onProgress(CloudAsrProgress(total, total, 1))
+                onProgress(
+                    CloudAsrProgress(
+                        total, total, 1,
+                        completedChunks = 1, totalChunks = 1, phase = CloudAsrPhase.COMPLETED,
+                    ),
+                )
                 return@withContext recordAndFormat(config, segments, total, startedAt)
             }
             decoding.withLock {
@@ -126,9 +161,13 @@ internal class CloudAsrEngine(
         onProgress: (CloudAsrProgress) -> Unit,
         startedAt: Long,
     ): LocalTranscriptResult {
+        onProgress(
+            CloudAsrProgress(
+                0L, null, client.limiter.limit,
+                phase = CloudAsrPhase.SLICING, detail = "音频切片中…",
+            ),
+        )
         val workers = AdaptiveConcurrencyLimiter.MAX_PARALLELISM
-        // A disk permit covers a growing WAV, queued WAV or active upload. Only the short
-        // silence-valley overlap may exist outside these four slots (under 35 MB in total).
         val disk = Semaphore(workers)
         val queue = Channel<WavChunk>(capacity = 4, onUndeliveredElement = { it.file.delete() })
         val results = ConcurrentHashMap<Int, List<TranscriptSegment>>()
@@ -136,6 +175,10 @@ internal class CloudAsrEngine(
         val progressLock = Any()
         var totalDurationMs: Long? = null
         var estimatedChunks: Int? = null
+        var totalChunks: Int? = null
+        var completedChunkCount = 0
+        var phase = CloudAsrPhase.SLICING
+        var detail: String? = "音频切片中…"
         val chunkDurations = ConcurrentHashMap<Int, Long>()
         val completedDurations = ConcurrentHashMap<Int, Long>()
         var processedMs = 0L
@@ -145,14 +188,29 @@ internal class CloudAsrEngine(
             val estimatedTotal = totalDurationMs == null && estimatedChunks != null
             val totalMs = totalDurationMs ?: estimatedChunks?.times(WAV_CHUNK_MS)
             processedMs = maxOf(processedMs, completedDurations.values.sum())
-            val next = CloudAsrProgress(processedMs, totalMs, client.limiter.limit, estimatedTotal)
+            val next = CloudAsrProgress(
+                processedMs, totalMs, client.limiter.limit, estimatedTotal,
+                completedChunks = completedChunkCount,
+                totalChunks = totalChunks,
+                phase = phase,
+                detail = detail,
+            )
             if (next != latest) {
                 latest = next
                 onProgress(next)
             }
         }
+        var slicedChunks = 0
         suspend fun submit(wav: WavChunk) {
             chunkDurations[wav.index] = wav.durationMs
+            slicedChunks++
+            totalChunks = maxOf(totalChunks ?: wav.index, wav.index, slicedChunks)
+            if (phase == CloudAsrPhase.SLICING && completedChunkCount == 0) {
+                publish {
+                    phase = CloudAsrPhase.UPLOADING
+                    detail = "0/${totalChunks} 段 · 上传中"
+                }
+            }
             queue.send(wav)
         }
         try {
@@ -166,10 +224,33 @@ internal class CloudAsrEngine(
                                 val cached = digest?.let { checkpoints?.read(index, it) }
                                 val segments = cached ?: run {
                                     val audio = AsrAudioInput("wav", wav.file.length(), wav.durationMs, open = wav.file::inputStream)
-                                    val response = client.upload(config, audio, onThrottled = { publish() })
+                                    val chunkTotal = totalChunks
+                                    val response = coroutineScope {
+                                        val heartbeat = launch {
+                                            delay(2_000)
+                                            var waited = 2
+                                            while (isActive) {
+                                                publish {
+                                                    phase = CloudAsrPhase.UPLOADING
+                                                    detail = AsrProgressFormatter.uploadWaitDetail(completedChunkCount, chunkTotal, waited, index)
+                                                }
+                                                delay(1_000)
+                                                waited++
+                                            }
+                                        }
+                                        try {
+                                            client.upload(config, audio) { status, waitMs ->
+                                                publish {
+                                                    phase = CloudAsrPhase.RETRYING
+                                                    detail = AsrProgressFormatter.retryDetail(status, waitMs, completedChunkCount, chunkTotal, index)
+                                                }
+                                            }
+                                        } finally {
+                                            heartbeat.cancel()
+                                        }
+                                    }
                                     val parsed = CloudAsrResponseParser.parse(response, wav.offsetMs, wav.durationMs)
                                         .map { segment ->
-                                            // Different uploads can reuse the same speaker ID.
                                             segment.copy(speaker = segment.speaker?.let { "$index:$it" })
                                         }
                                     if (digest != null) checkpoints?.write(index, digest, parsed)
@@ -178,12 +259,18 @@ internal class CloudAsrEngine(
                                 }
                                 results[index] = segments
                                 completedDurations[index] = chunkDurations[index] ?: wav.durationMs
-                                publish()
+                                publish {
+                                    completedChunkCount++
+                                    phase = CloudAsrPhase.UPLOADING
+                                    detail = null
+                                }
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (error: Exception) {
                                 currentCoroutineContext().ensureActive()
-                                failure.compareAndSet(null, error)
+                                if (failure.compareAndSet(null, error)) {
+                                    coroutineContext.job.cancelChildren()
+                                }
                             } finally {
                                 wav.file.delete()
                                 disk.release()
@@ -196,20 +283,39 @@ internal class CloudAsrEngine(
                         if (totalDurationMs == null && duration > 0) {
                             publish {
                                 totalDurationMs = duration
-                                estimatedChunks = ((duration + 239_999) / 240_000).toInt()
+                                estimatedChunks = ((duration + WAV_CHUNK_MS - 1) / WAV_CHUNK_MS).toInt()
+                                totalChunks = estimatedChunks
+                                if (completedChunkCount == 0) {
+                                    phase = CloudAsrPhase.UPLOADING
+                                    detail = "0/$estimatedChunks 段 · 上传中"
+                                }
                             }
                         }
                         chunker.accept(samples, ::submit)
                     }.also { chunker.finish(::submit) }
                 }
                 totalDurationMs = (decoded as? AudioDecodeResult.Decoded)?.durationMs ?: totalDurationMs
-                publish()
+                publish {
+                    totalChunks = maxOf(totalChunks ?: 0, results.size + completedChunkCount, estimatedChunks ?: 0)
+                        .takeIf { it > 0 }
+                    if (completedChunkCount >= (totalChunks ?: 0) && (totalChunks ?: 0) > 0) {
+                        phase = CloudAsrPhase.COMPLETED
+                    }
+                }
                 queue.close()
                 uploads.joinAll()
                 failure.get()?.let { throw it }
                 if (decoded is AudioDecodeResult.NoAudioTrack) LocalTranscriptResult.NoAudioTrack
                 else {
                     val durationMs = (decoded as AudioDecodeResult.Decoded).durationMs
+                    onProgress(
+                        CloudAsrProgress(
+                            durationMs, durationMs, client.limiter.limit,
+                            completedChunks = totalChunks ?: completedChunkCount,
+                            totalChunks = totalChunks,
+                            phase = CloudAsrPhase.COMPLETED,
+                        ),
+                    )
                     val formatted = format(results.toSortedMap().values.flatten(), durationMs)
                     val elapsed = (System.nanoTime() - startedAt) / 1_000_000
                     durationStore?.record(config, durationMs, elapsed)
@@ -234,12 +340,20 @@ internal class CloudAsrEngine(
         val failure = AtomicReference<Exception?>()
         val progressLock = Any()
         val totalMs = slice.totalDurationMs.toLong().coerceAtLeast(1L)
+        val totalChunks = slice.chunks.size
+        var completedChunkCount = 0
+        var phase = CloudAsrPhase.UPLOADING
+        var detail: String? = "0/$totalChunks 段 · 上传中"
         val completedDurations = ConcurrentHashMap<Int, Long>()
         var processedMs = 0L
         var latest: CloudAsrProgress? = null
-        fun publish() = synchronized(progressLock) {
+        fun publish(change: () -> Unit = {}) = synchronized(progressLock) {
+            change()
             processedMs = maxOf(processedMs, completedDurations.values.sum())
-            val next = CloudAsrProgress(processedMs, totalMs, client.limiter.limit, estimatedTotal = false)
+            val next = CloudAsrProgress(
+                processedMs, totalMs, client.limiter.limit, estimatedTotal = false,
+                completedChunks = completedChunkCount, totalChunks = totalChunks, phase = phase, detail = detail,
+            )
             if (next != latest) {
                 latest = next
                 onProgress(next)
@@ -264,7 +378,30 @@ internal class CloudAsrEngine(
                                     open = chunk.file::inputStream,
                                     uploadName = "chunk_%03d.mp3".format(index),
                                 )
-                                val response = client.upload(config, audio, onThrottled = { publish() })
+                                val response = coroutineScope {
+                                    val heartbeat = launch {
+                                        delay(2_000)
+                                        var waited = 2
+                                        while (isActive) {
+                                            publish {
+                                                phase = CloudAsrPhase.UPLOADING
+                                                detail = AsrProgressFormatter.uploadWaitDetail(completedChunkCount, totalChunks, waited, index)
+                                            }
+                                            delay(1_000)
+                                            waited++
+                                        }
+                                    }
+                                    try {
+                                        client.upload(config, audio) { status, waitMs ->
+                                            publish {
+                                                phase = CloudAsrPhase.RETRYING
+                                                detail = AsrProgressFormatter.retryDetail(status, waitMs, completedChunkCount, totalChunks, index)
+                                            }
+                                        }
+                                    } finally {
+                                        heartbeat.cancel()
+                                    }
+                                }
                                 val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
                                     .map { segment ->
                                         segment.copy(speaker = segment.speaker?.let { "$index:$it" })
@@ -275,12 +412,18 @@ internal class CloudAsrEngine(
                             }
                             results[index] = segments
                             completedDurations[index] = durationMs
-                            publish()
+                            publish {
+                                completedChunkCount++
+                                phase = CloudAsrPhase.UPLOADING
+                                detail = null
+                            }
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
                             currentCoroutineContext().ensureActive()
-                            failure.compareAndSet(null, error)
+                            if (failure.compareAndSet(null, error)) {
+                                coroutineContext.job.cancelChildren()
+                            }
                         } finally {
                             chunk.file.delete()
                             disk.release()
@@ -288,13 +431,18 @@ internal class CloudAsrEngine(
                     }
                 }
             }
-            onProgress(CloudAsrProgress(0L, totalMs, client.limiter.limit))
+            publish()
             slice.chunks.forEach { queue.send(it) }
             queue.close()
             uploads.joinAll()
             failure.get()?.let { throw it }
             val segments = results.toSortedMap().values.flatten()
-            onProgress(CloudAsrProgress(totalMs, totalMs, client.limiter.limit))
+            onProgress(
+                CloudAsrProgress(
+                    totalMs, totalMs, client.limiter.limit,
+                    completedChunks = totalChunks, totalChunks = totalChunks, phase = CloudAsrPhase.COMPLETED,
+                ),
+            )
             segments to totalMs
         }
     }
@@ -349,7 +497,7 @@ internal class CloudAsrEngine(
     private companion object {
         const val SLICE_STRATEGY_MP3 = "mp3_direct_v1"
         const val SLICE_STRATEGY_WAV = "wav_silence_v1"
-        const val WAV_CHUNK_MS = 240_000L
+        const val WAV_CHUNK_MS = 90_000L
     }
 }
 
@@ -374,7 +522,7 @@ internal class CloudAsrClient(
         limiter.withPermit { post(config, checkNotNull(config.endpoint()), audio, false).bodyOrThrow() }
     }
 
-    suspend fun upload(config: CloudAsrConfig, audio: AsrAudioInput, onThrottled: () -> Unit = {}): String {
+    suspend fun upload(config: CloudAsrConfig, audio: AsrAudioInput, onThrottled: (Int, Long) -> Unit = { _, _ -> }): String {
         config.validationError()?.let { throw AsrRequestException(it) }
         val endpoint = checkNotNull(config.endpoint())
         val mode = endpoint to config.model
@@ -388,19 +536,14 @@ internal class CloudAsrClient(
     }
 
     private suspend fun request(
-        config: CloudAsrConfig, endpoint: URI, audio: AsrAudioInput, verbose: Boolean, onThrottled: () -> Unit,
+        config: CloudAsrConfig, endpoint: URI, audio: AsrAudioInput, verbose: Boolean, onThrottled: (Int, Long) -> Unit,
     ): Response {
         for (attempt in 0..RETRY_DELAYS.size) {
             try {
-                val response = limiter.withPermit {
-                    post(config, endpoint, audio, verbose).also {
-                        if (it.status == 429 || it.status == 503) {
-                            limiter.throttled()
-                            onThrottled()
-                        }
-                    }
-                }
+                val response = limiter.withPermit { post(config, endpoint, audio, verbose) }
+                if (response.status in RETRY_STATUSES) limiter.throttled()
                 if (response.status !in RETRY_STATUSES || attempt == RETRY_DELAYS.size) return response
+                onThrottled(response.status, RETRY_DELAYS[attempt])
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
                 if (attempt == RETRY_DELAYS.size || error !is SocketTimeoutException && error !is SocketException) throw error

@@ -13,11 +13,20 @@ class AsrProgressFormatterTest {
         assertTrue(label.contains('%'))
     }
 
-    @Test fun cloudLabelNeverUsesChunkFraction() {
-        val label = AsrProgressFormatter.formatCloudLabel(1_520_000, 3_600_000, 4, estimatedTotal = false)
-        assertFalse(AsrProgressFormatter.containsChunkFraction(label))
-        assertTrue(label.contains("%"))
-        assertTrue(label.contains("已处理"))
+    @Test fun cloudLabelShowsChunkFractionAndRetryDetail() {
+        val label = AsrProgressFormatter.formatCloudLabel(
+            1_520_000, 3_600_000, 4, estimatedTotal = false,
+            completedChunks = 2, totalChunks = 5, phase = CloudAsrPhase.UPLOADING,
+        )
+        assertTrue(AsrProgressFormatter.containsChunkFraction(label))
+        assertTrue(label.contains("2/5"))
+        val retry = AsrProgressFormatter.formatCloudLabel(
+            null, null, 4, estimatedTotal = false,
+            phase = CloudAsrPhase.RETRYING,
+            detail = AsrProgressFormatter.retryDetail(429, 4_000, 0, 3, 1),
+        )
+        assertTrue(retry.contains("429"))
+        assertTrue(retry.contains("1/3"))
     }
 
     @Test fun durationFormattingRespectsHourThreshold() {
@@ -38,13 +47,17 @@ class AsrProgressFormatterTest {
         assertTrue(percent < 100)
     }
 
-    @Test fun distillProgressLabelAvoidsChunkCounts() {
+    @Test fun distillProgressLabelShowsChunkCountsForCloudStage() {
         val progress = DistillProgress(
             stage = DistillStage.TRANSCRIBING_CLOUD,
             processedMs = 920_000,
             totalMs = 2_200_000,
             parallelism = 4,
+            completedChunks = 1,
+            totalChunks = 3,
+            cloudPhase = CloudAsrPhase.UPLOADING,
         )
-        assertFalse(AsrProgressFormatter.containsChunkFraction(progress.label))
+        assertTrue(AsrProgressFormatter.containsChunkFraction(progress.label))
+        assertTrue(progress.label.contains("1/3"))
     }
 }

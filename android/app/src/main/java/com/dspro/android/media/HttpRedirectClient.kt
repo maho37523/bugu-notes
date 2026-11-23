@@ -39,6 +39,22 @@ internal class HttpRedirectClient(
         } else null
     }
 
+    suspend fun post(
+        uri: URI,
+        headers: Map<String, String>,
+        body: String,
+        allowed: (URI) -> Boolean,
+        maxBytes: Int,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+    ): Response<String> = request(uri, headers, allowed, connectTimeoutMs, readTimeoutMs, "POST", body) { connection, _, status ->
+        if (status in 200..299 && maxBytes > 0) {
+            connection.inputStream.use { it.readDistillBytes(maxBytes).toString(Charsets.UTF_8) }
+        } else if (status !in 200..299) {
+            connection.errorStream?.use { it.readDistillBytes(maxBytes.coerceAtMost(256 * 1024)).toString(Charsets.UTF_8) }
+        } else null
+    }
+
     @OptIn(InternalCoroutinesApi::class)
     suspend fun <T> get(
         initial: URI,
@@ -97,6 +113,57 @@ internal class HttpRedirectClient(
             }
         }
         error("HTTP 跳转未结束")
+    }
+
+    @OptIn(InternalCoroutinesApi::class)
+    suspend fun request(
+        uri: URI,
+        headers: Map<String, String>,
+        allowed: (URI) -> Boolean,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        method: String,
+        body: String? = null,
+        consume: suspend (HttpURLConnection, URI, Int) -> String?,
+    ): Response<String> = withContext(Dispatchers.IO) {
+        if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() ||
+            uri.userInfo != null || uri.toASCIIString().length > 4096 || !allowed(uri)) {
+            throw IOException("请求目标不属于允许的站点")
+        }
+        val coroutine = currentCoroutineContext()
+        val url = uri.toURL()
+        checkHost(url)
+        val connection = open(url)
+        val cancel = coroutine.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
+            if (cause is CancellationException) connection.disconnect()
+        }
+        try {
+            coroutine.ensureActive()
+            val payload = body?.toByteArray(Charsets.UTF_8)
+            connection.apply {
+                requestMethod = method
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = false
+                useCaches = false
+                headers.forEach { (name, value) -> setRequestProperty(name, value) }
+                if (payload != null) {
+                    doOutput = true
+                    setFixedLengthStreamingMode(payload.size)
+                }
+            }
+            if (payload != null) {
+                connection.outputStream.use { it.write(payload) }
+            }
+            val status = connection.responseCode
+            Response(uri, status, consume(connection, uri, status))
+        } catch (error: Exception) {
+            coroutine.ensureActive()
+            throw error
+        } finally {
+            cancel.dispose()
+            connection.disconnect()
+        }
     }
 
     companion object {

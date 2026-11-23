@@ -48,6 +48,10 @@ internal class UnifiedTranscriptRouter(
                         totalMs = update.totalMs,
                         parallelism = update.parallelism,
                         estimatedTotal = update.estimatedTotal,
+                        completedChunks = update.completedChunks,
+                        totalChunks = update.totalChunks,
+                        cloudPhase = update.phase,
+                        cloudDetail = update.detail,
                     ),
                 )
             }
@@ -56,6 +60,13 @@ internal class UnifiedTranscriptRouter(
                     if (!config.fallback) return result
                     cloudFailure = result
                     fallback = true
+                    progress(
+                        DistillProgress(
+                            stage = DistillStage.TRANSCRIBING_LOCAL,
+                            fallback = true,
+                            cloudDetail = "云端转写失败，已切换本地转写…",
+                        ),
+                    )
                 }
                 else -> localResult = result
             }

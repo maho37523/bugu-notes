@@ -197,9 +197,20 @@ internal class VideoDistiller(
             platform == SocialPlatform.YOUTUBE -> {
                 onStage(DistillStage.EXTRACTING_MEDIA)
                 val soft = address?.let { transcripts.fetch(it) } ?: SoftTranscriptResult()
-                ResolvedMedia(ResolvedMediaType.VIDEO, soft.title, soft.pageText, soft.coverUrl, video = soft.video,
-                    softSubtitle = soft.transcript.takeIf(String::isNotBlank), audio = soft.audio,
-                    failure = MediaResolveFailure(MediaResolveError.VIDEO_URL, "YouTube 未获取到字幕或可解码视频"))
+                ResolvedMedia(
+                    ResolvedMediaType.VIDEO,
+                    soft.title,
+                    soft.pageText,
+                    soft.coverUrl,
+                    video = soft.video,
+                    softSubtitle = soft.transcript.takeIf(String::isNotBlank),
+                    audio = soft.audio,
+                    failure = soft.userFacingFailure()?.let {
+                        MediaResolveFailure(MediaResolveError.VIDEO_URL, it)
+                    } ?: if (soft.transcript.isBlank() && soft.video == null && soft.audio == null) {
+                        MediaResolveFailure(MediaResolveError.VIDEO_URL, "YouTube 未获取到字幕或可解码视频")
+                    } else null,
+                )
             }
             address != null && directVideo ->
                 ResolvedMedia(ResolvedMediaType.VIDEO, video = MediaSource(address))
@@ -247,6 +258,7 @@ internal class VideoDistiller(
                 if (transcriptRouter.usesCloud()) mainDistillConfig(startingConfig)
                 checkCurrent(note)
                 val candidates = listOfNotNull(active.video?.let { it to false }, active.audio?.let { it to true })
+                var lastDownloadError: String? = null
                 for ((track, audioOnly) in candidates) {
                     val key = TranscriptFingerprint.remote(track.url)
                     val cached = transcriptRouter.cachedMedia(key, address, note.id)
@@ -258,7 +270,9 @@ internal class VideoDistiller(
                         downloadTrack.invoke(track, platform, audioOnly)
                     } catch (error: CancellationException) {
                         throw error
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        lastDownloadError = error.message?.trim()?.takeIf { it.isNotBlank() }
+                            ?: error.javaClass.simpleName
                         continue
                     }
                     if (!audioOnly) downloaded = file
@@ -279,6 +293,9 @@ internal class VideoDistiller(
                     } finally {
                         if (audioOnly) file.delete()
                     }
+                }
+                if (transcriptError == null && lastDownloadError != null) {
+                    transcriptError = LocalTranscriptResult.Error("音轨下载失败：$lastDownloadError")
                 }
             }
             val fallback = downloaded?.let { active.copy(video = MediaSource(it.toURI().toASCIIString())) } ?: active
