@@ -1,0 +1,88 @@
+package com.dspro.android.data.notes
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NoteBlockDocumentTest {
+    private fun img(id: String, width: Int = 100, align: AttachmentAlignment = AttachmentAlignment.LEFT): String {
+        val ref = NoteAttachmentMarkdown.inlineReferences("![图](attachment:$id)").single()
+        return ref.markdown("attachment:$id", width, align)
+    }
+
+    @Test
+    fun parseSerializeRoundTripPureText() {
+        val raw = "第一段\n\n第二段仍有 **粗体**"
+        val blocks = NoteBlockDocument.parse(raw)
+        assertEquals(raw, NoteBlockDocument.serialize(blocks))
+    }
+
+    @Test
+    fun parseSerializePreservesLegacyWidthAndBias() {
+        val raw = "头\n\n![图 {bugu-width=50%} {bugu-bias=0.75}](attachment:a1)\n\n尾"
+        val once = NoteBlockDocument.serialize(NoteBlockDocument.parse(raw))
+        assertEquals(raw, once)
+        val image = NoteBlockDocument.parse(raw).filterIsInstance<NoteDocBlock.ImageBlock>().single()
+        assertEquals(0.5f, image.widthFraction, 0.001f)
+        assertEquals(0.75f, image.horizontalBias, 0.001f)
+    }
+
+    @Test
+    fun insertImageAtCursorKeepsTextAndInvariant() {
+        val blocks = NoteBlockDocument.parse("上\n\n下段文字")
+        val textId = blocks.filterIsInstance<NoteDocBlock.TextBlock>().last().id
+        val image = NoteDocBlock.ImageBlock(
+            id = "new",
+            attachmentId = "new",
+            alt = "图",
+            widthFraction = 1f,
+            horizontalBias = 0.5f,
+        )
+        val mid = "下段".length
+        val updated = NoteBlockDocument.insertImageAtCursor(blocks, textId, mid, image)!!
+        val serialized = NoteBlockDocument.serialize(updated)
+        assertTrue(serialized.contains("上"))
+        assertTrue(serialized.contains("下段文字"))
+        assertTrue(serialized.contains("attachment:new"))
+        assertNoAdjacentImagesOnly(updated)
+    }
+
+    @Test
+    fun moveImageToParagraphSlot() {
+        val md = "段一\n\n段二\n\n${img("a")}\n\n段三"
+        val blocks = NoteBlockDocument.parse(md)
+        val slots = NoteBlockDocument.buildParagraphDropSlots(blocks, "a")
+        val target = slots.first { it.textBlockId != blocks.filterIsInstance<NoteDocBlock.ImageBlock>().single().id && it.afterParagraphIndex == 0 }
+        val moved = NoteBlockDocument.moveImageToParagraphSlot(blocks, "a", target)!!
+        val text = NoteBlockDocument.serialize(moved)
+        assertTrue(text.indexOf("attachment:a") < text.indexOf("段二"))
+        assertTrue(text.contains("段一") && text.contains("段三"))
+    }
+
+    @Test
+    fun stepMoveImageMovesOneStepOnly() {
+        val md = "上\n\n${img("a")}\n\n中\n\n${img("b")}\n\n下"
+        val blocks = NoteBlockDocument.parse(md)
+        val onceDown = NoteBlockDocument.stepMoveImage(blocks, "a", +1)!!
+        val textOnce = NoteBlockDocument.serialize(onceDown)
+        assertTrue(textOnce.indexOf("attachment:a") > textOnce.indexOf("上"))
+        assertTrue(textOnce.indexOf("attachment:a") < textOnce.indexOf("中"))
+        val twiceDown = NoteBlockDocument.stepMoveImage(onceDown, "a", +1)!!
+        val textTwice = NoteBlockDocument.serialize(twiceDown)
+        assertTrue(textTwice.indexOf("attachment:a") > textTwice.indexOf("中"))
+        val jumpUp = NoteBlockDocument.stepMoveImage(blocks, "b", -1)!!
+        val upText = NoteBlockDocument.serialize(jumpUp)
+        assertTrue(upText.indexOf("attachment:b") < upText.indexOf("下"))
+        assertTrue(upText.indexOf("attachment:b") > upText.indexOf("中"))
+    }
+
+  private fun assertNoAdjacentImagesOnly(blocks: List<NoteDocBlock>) {
+        blocks.windowed(2).forEach { pair ->
+            assertTrue(!(pair[0] is NoteDocBlock.ImageBlock && pair[1] is NoteDocBlock.ImageBlock))
+        }
+        if (blocks.firstOrNull() is NoteDocBlock.ImageBlock) {
+            assertTrue(blocks.first() is NoteDocBlock.TextBlock || blocks.size > 1)
+        }
+    }
+}

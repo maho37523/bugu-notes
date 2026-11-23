@@ -923,6 +923,12 @@ internal fun NoteEditorScreen(
                             singleAttachmentExport.launch(row.name)
                         },
                         onImageReplace = { insertion -> launchAttachmentPicker(insertion, "image/*") },
+                        onAttachmentPrune = {
+                            val id = noteId ?: return@ContinuousNoteEditor
+                            scope.launch {
+                                runCatching { repository.pruneNoteAttachmentsNotInContent(id, current.readMarkdown()) }
+                            }
+                        },
                         onMarkdownGuide = ::openGuide,
                         onDerived = ::openDerived,
                         onCollaborate = { field ->
@@ -968,15 +974,9 @@ internal fun NoteEditorScreen(
         attachmentMenu?.let { insertion ->
             AttachmentMenu(
                 anchor = attachmentAnchor.translate(-editorOrigin),
-                attachments = noteAttachments,
                 onDismiss = { attachmentMenu = null },
                 onAttach = { attachmentMenu = null; launchAttachmentPicker(insertion, "*/*") },
                 onPhoto = { attachmentMenu = null; launchAttachmentPicker(insertion, "image/*") },
-                onExport = { row ->
-                    attachmentMenu = null
-                    exportingAttachment = row
-                    singleAttachmentExport.launch(NoteAttachmentFiles.safeName(row.name))
-                },
                 modifier = Modifier.matchParentSize(),
             )
         }

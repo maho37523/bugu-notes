@@ -498,6 +498,17 @@ class NotesRepository(private val database: NotesDatabase) {
         !attachments.hasFileReference(attachment.localPath)
     }
 
+    suspend fun pruneNoteAttachmentsNotInContent(noteId: String, content: String) = database.withTransaction {
+        val referenced = AttachmentReferenceIndex.countsInText(content).keys
+        val attachments = database.attachmentDao()
+        noteAttachments(noteId).first().forEach { row ->
+            if (row.id !in referenced) {
+                attachments.delete(row.id)
+                AttachmentTransfers.release(database, row.id)
+            }
+        }
+    }
+
     /** Copy references as well as all history. Shared immutable files are retained, never moved. */
     suspend fun copyNote(id: String): NoteEntity = database.withTransaction {
         val original = requireNotNull(dao.getNote(id)) { "笔记不存在" }

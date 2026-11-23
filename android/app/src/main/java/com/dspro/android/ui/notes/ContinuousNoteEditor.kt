@@ -70,6 +70,7 @@ import com.dspro.android.data.notes.ImageLayoutMath
 import com.dspro.android.data.notes.AttachmentWidthPreset
 import com.dspro.android.data.notes.NoteAttachmentBlockParser
 import com.dspro.android.data.notes.NoteAttachmentMarkdown
+import com.dspro.android.data.notes.NoteBlockDocument
 import com.dspro.android.data.notes.NoteAttachmentReference
 import com.dspro.android.ui.Dsh
 import com.dspro.android.ui.MarkdownText
@@ -203,9 +204,12 @@ internal class NoteDocument(markdown: String) {
     fun moveAttachmentBlock(start: Int, original: String, up: Boolean, expectedRevision: Int): Boolean {
         if (revision != expectedRevision || value.composition != null ||
             !value.text.regionMatches(start, original, 0, original.length)) return false
-        val updated = NoteAttachmentBlockParser.moveBlock(value.text, start, up) ?: return false
-        if (updated == value.text) return false
-        edit(TextFieldValue(updated, value.selection))
+        val imageId = NoteBlockDocument.imageBlockIdAtOffset(value.text, start) ?: return false
+        val blocks = NoteBlockDocument.parse(value.text)
+        val updated = NoteBlockDocument.stepMoveImage(blocks, imageId, if (up) -1 else 1) ?: return false
+        val markdown = NoteBlockDocument.serialize(updated)
+        if (markdown == value.text) return false
+        edit(TextFieldValue(markdown, value.selection))
         return true
     }
 
@@ -339,6 +343,7 @@ internal fun ContinuousNoteEditor(
     undoOverlay: @Composable () -> Unit = {},
     onImageExport: (com.dspro.android.data.notes.AttachmentEntity) -> Unit = {},
     onImageReplace: (AttachmentInsertion) -> Unit = {},
+    onAttachmentPrune: () -> Unit = {},
 ) {
     val c = Dsh.colors
     var activeToolPanel by remember(document) { mutableStateOf(EditorToolPanel.NONE) }
@@ -369,6 +374,12 @@ internal fun ContinuousNoteEditor(
         "](attachment:" in markdown ||
             '|' in markdown && MarkdownParser.blocks(markdown).any { it is com.dspro.android.ui.MdBlock.Table }
     }
+    val blockFlowImages = remember(markdown) {
+        NoteBlockDocument.hasImageBlocks(markdown) &&
+            !MarkdownParser.blocks(markdown).any { it is com.dspro.android.ui.MdBlock.Table }
+    }
+    val imageAttachments = remember(attachments) { attachments.filter { it.mime.startsWith("image/") } }
+    var galleryViewing by remember(document) { mutableStateOf<Pair<Int, List<com.dspro.android.data.notes.AttachmentEntity>>?>(null) }
     // Keep the native widget mounted while an attachment or table is edited.
     var editingRichContent by remember(document, isEditing) { mutableStateOf(rendersRichContent) }
     SideEffect { if (isEditing && rendersRichContent) editingRichContent = true }
@@ -416,7 +427,38 @@ internal fun ContinuousNoteEditor(
             Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
                 header()
                 val updateFocus: (Boolean) -> Unit = { editorFocused = it }
-                if (rendersRichContent || isEditing && editingRichContent) {
+                if (blockFlowImages) {
+                    NoteBlockFlowBody(
+                        document, attachments, attachmentFiles, isEditing, focusBody, onFocusApplied, onEditBody,
+                        Modifier.fillMaxWidth().heightIn(min = 64.dp), updateFocus, imageSelection,
+                        onImageSelection = { imageSelection = it },
+                        imageToolbar = { selection, barModifier ->
+                            NoteImageAttachmentToolbar(
+                                selection = selection,
+                                document = document,
+                                row = selectedAttachment,
+                                onDismiss = { imageSelection = null },
+                                onReplace = {
+                                    imageSelection = null
+                                    onImageReplace(document.captureAttachment())
+                                },
+                                onPreview = {
+                                    val ref = NoteAttachmentMarkdown.references(document.markdown)
+                                        .firstOrNull { selection.start in it.start until it.end }
+                                    val index = imageAttachments.indexOfFirst { it.id == ref?.id }.coerceAtLeast(0)
+                                    galleryViewing = index to imageAttachments
+                                },
+                                onExport = {
+                                    selectedAttachment?.let(onImageExport)
+                                    imageSelection = null
+                                },
+                                onDetached = onAttachmentPrune,
+                                modifier = barModifier,
+                            )
+                        },
+                        onOpenGallery = { index -> galleryViewing = index to imageAttachments },
+                    )
+                } else if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(
                         document, attachments, attachmentFiles,
                         isEditing = isEditing, focusBody = focusBody, onFocusApplied = onFocusApplied,
@@ -435,10 +477,17 @@ internal fun ContinuousNoteEditor(
                                     imageSelection = null
                                     onImageReplace(document.captureAttachment())
                                 },
+                                onPreview = {
+                                    val ref = NoteAttachmentMarkdown.references(document.markdown)
+                                        .firstOrNull { selection.start in it.start until it.end }
+                                    val index = imageAttachments.indexOfFirst { it.id == ref?.id }.coerceAtLeast(0)
+                                    galleryViewing = index to imageAttachments
+                                },
                                 onExport = {
                                     selectedAttachment?.let(onImageExport)
                                     imageSelection = null
                                 },
+                                onDetached = onAttachmentPrune,
                                 modifier = barModifier,
                             )
                         },
@@ -450,6 +499,11 @@ internal fun ContinuousNoteEditor(
                 Spacer(Modifier.height(96.dp))
             }
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) { undoOverlay() }
+        }
+        if (attachmentFiles != null) {
+            galleryViewing?.let { (index, images) ->
+                NoteGalleryViewer(attachmentFiles, images, index) { galleryViewing = null }
+            }
         }
         val inline = remember(line, c) {
             inlineMarkdown(line, c.primary, c.codeBg, showSyntax = true).spanStyles
@@ -645,11 +699,9 @@ internal fun ContinuousNoteEditor(
 @Composable
 internal fun AttachmentMenu(
     anchor: IntRect,
-    attachments: List<com.dspro.android.data.notes.AttachmentEntity>,
     onDismiss: () -> Unit,
     onAttach: () -> Unit,
     onPhoto: () -> Unit,
-    onExport: (com.dspro.android.data.notes.AttachmentEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onDismiss)
@@ -666,9 +718,6 @@ internal fun AttachmentMenu(
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
                         DropdownMenuItem(text = { Text("选择文件") }, onClick = onAttach)
                         DropdownMenuItem(text = { Text("选择照片") }, onClick = onPhoto)
-                        attachments.forEach { row ->
-                            DropdownMenuItem(text = { Text("导出 ${row.name}") }, onClick = { onExport(row) })
-                        }
                     }
                 }
             },
