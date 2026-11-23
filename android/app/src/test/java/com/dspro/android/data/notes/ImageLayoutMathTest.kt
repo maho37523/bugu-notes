@@ -98,6 +98,20 @@ class ImageLayoutMathTest {
     }
 
     @Test
+    fun alignedHandleDragLeftCenterRightFollowsFingerOneToOne() {
+        val startWidth = 400f
+        val pull = 40f
+        val left = ImageLayoutMath.widthFractionFromAlignedHandleDrag(container, startWidth, AttachmentAlignment.LEFT, pull)
+        assertEquals(440f / container, left, 0.001f)
+        val center = ImageLayoutMath.widthFractionFromAlignedHandleDrag(container, startWidth, AttachmentAlignment.CENTER, pull)
+        assertEquals(480f / container, center, 0.001f)
+        val right = ImageLayoutMath.widthFractionFromAlignedHandleDrag(container, startWidth, AttachmentAlignment.RIGHT, pull)
+        assertEquals(360f / container, right, 0.001f)
+        val clamped = ImageLayoutMath.widthFractionFromAlignedHandleDrag(container, startWidth, AttachmentAlignment.LEFT, -startWidth * 4)
+        assertEquals(ImageLayoutMath.MIN_WIDTH_FRACTION, clamped, 0.001f)
+    }
+
+    @Test
     fun layoutInvariantLeftPxFormula() {
         val fraction = 0.68f
         val bias = 0.35f

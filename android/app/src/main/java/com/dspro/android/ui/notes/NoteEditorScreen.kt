@@ -835,11 +835,20 @@ internal fun NoteEditorScreen(
                             editorDirty = true
                             focusTarget = EditorFocusTarget.BODY
                         },
+                        onEnterImageEditMode = {
+                            isEditing = true
+                            editorDirty = true
+                            focusTarget = null
+                        },
                         dismissInput = ::dismissInput,
-                        header = {
+                        header = { clearImageSelection ->
                             NoteTitleField(title, isEditing, focusTarget == EditorFocusTarget.TITLE,
                                 onFocusApplied = { focusTarget = null },
-                                onEdit = { isEditing = true; focusTarget = EditorFocusTarget.TITLE },
+                                onEdit = {
+                                    isEditing = true
+                                    focusTarget = EditorFocusTarget.TITLE
+                                    clearImageSelection()
+                                },
                                 onChange = { title = it; editorDirty = true; if (newDraft != null) titleEdited = true })
                             val body = current.value.text
                             val characterCount = remember(body) { body.codePoints().filter { !Character.isWhitespace(it) }.count() }

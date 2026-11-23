@@ -347,7 +347,8 @@ internal fun ContinuousNoteEditor(
     onFocusApplied: () -> Unit,
     onEditBody: (Int?) -> Unit,
     dismissInput: () -> Unit,
-    header: @Composable () -> Unit,
+    header: @Composable (clearImageSelection: () -> Unit) -> Unit,
+    onEnterImageEditMode: () -> Unit = {},
     onWikiLink: (String) -> Unit,
     modifier: Modifier = Modifier,
     attachments: List<com.dspro.android.data.notes.AttachmentEntity> = emptyList(),
@@ -428,6 +429,8 @@ internal fun ContinuousNoteEditor(
     val lineEnd = field.text.indexOf('\n', lineStart).takeIf { it >= 0 } ?: field.text.length
     val line = field.text.substring(lineStart, lineEnd)
     val context = androidx.compose.ui.platform.LocalContext.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     var imageSelection by remember(document) { mutableStateOf<ImageSpanSelection?>(null) }
     BackHandler(enabled = imageSelection != null) { imageSelection = null }
@@ -453,8 +456,18 @@ internal fun ContinuousNoteEditor(
 
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth()) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = !blockImageDragging)) {
-                header()
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scroll, enabled = !blockImageDragging)
+                    .pointerInput(imageSelection) {
+                        val clear = imageSelection != null
+                        if (clear) {
+                            detectTapGestures { imageSelection = null }
+                        }
+                    },
+            ) {
+                header { imageSelection = null }
                 val updateFocus: (Boolean) -> Unit = { editorFocused = it }
                 if (blockFlowImages) {
                     NoteBlockFlowBody(
@@ -469,7 +482,12 @@ internal fun ContinuousNoteEditor(
                                 onAttachmentPrune()
                             }
                         },
-                        onOpenGallery = { index -> galleryViewing = index to imageAttachments },
+                        onOpenGallery = { index ->
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            galleryViewing = index to imageAttachments
+                        },
+                        onEnterImageEditMode = onEnterImageEditMode,
                         onDragEdgeScroll = { fingerY ->
                             when {
                                 fingerY < 72f -> scrollScope.launch { scroll.scroll { scrollBy(-28f) } }
@@ -477,7 +495,6 @@ internal fun ContinuousNoteEditor(
                             }
                         },
                         onImageDragActive = { blockImageDragging = it },
-                        onEnsureEditable = { onEditBody(null) },
                     )
                 } else if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(
@@ -558,7 +575,14 @@ internal fun ContinuousNoteEditor(
             disabledContentColor = c.onSurfaceVariant.copy(alpha = 0.35f),
         )
         Surface(
-            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .pointerInput(imageSelection) {
+                    if (imageSelection != null) {
+                        detectTapGestures { imageSelection = null }
+                    }
+                },
             color = MaterialTheme.colorScheme.paperBackground,
         ) {
             Column {

@@ -58,6 +58,24 @@ internal object ImageLayoutMath {
      * Resize from a stable gesture start width plus cumulative window-horizontal delta (avoids local jitter).
      */
     /** Width resize only — does not move alignment / bias. */
+    /** Maps window-horizontal pull on the resize handle to width delta for each block alignment. */
+    fun handleDragDeltaWidth(alignment: AttachmentAlignment, rawDeltaX: Float): Float = when (alignment) {
+        AttachmentAlignment.LEFT -> rawDeltaX
+        AttachmentAlignment.CENTER -> rawDeltaX * 2f
+        AttachmentAlignment.RIGHT -> -rawDeltaX
+    }
+
+    fun widthFractionFromAlignedHandleDrag(
+        containerWidth: Float,
+        startWidthPx: Float,
+        alignment: AttachmentAlignment,
+        rawDeltaX: Float,
+    ): Float = widthFractionFromStartPx(
+        containerWidth,
+        startWidthPx,
+        handleDragDeltaWidth(alignment, rawDeltaX),
+    )
+
     fun widthFractionFromStartPx(
         containerWidth: Float,
         startWidthPx: Float,
