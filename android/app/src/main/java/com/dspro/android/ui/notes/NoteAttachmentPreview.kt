@@ -387,7 +387,7 @@ internal fun NoteAttachmentPreview(markdown: String, rows: List<AttachmentEntity
     }
     viewingIndex?.let { index ->
         if (index in imageRows.indices) {
-            NoteGalleryViewer(files, imageRows, index) { viewingIndex = null }
+            NoteGalleryViewer(files, imageRows, index, onClose = { viewingIndex = null })
         }
     }
 }

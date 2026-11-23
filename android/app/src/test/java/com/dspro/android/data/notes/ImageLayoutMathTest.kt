@@ -80,6 +80,14 @@ class ImageLayoutMathTest {
     }
 
     @Test
+    fun widthFractionFromStartPxDoesNotShiftBias() {
+        val start = ImageLayoutMath.imageWidthPx(container, 1f)
+        val fraction = ImageLayoutMath.widthFractionFromStartPx(container, start, -start * 0.3f)
+        assertTrue(fraction < 1f)
+        assertTrue(fraction >= ImageLayoutMath.MIN_WIDTH_FRACTION)
+    }
+
+    @Test
     fun widthFromStartPxShrinksFromFullWidth() {
         val start = ImageLayoutMath.imageWidthPx(container, 1f)
         val shrunk = ImageLayoutMath.widthFromStartPx(container, start, -start * 0.4f, 0.5f)

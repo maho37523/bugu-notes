@@ -57,27 +57,27 @@ internal object ImageLayoutMath {
     /**
      * Resize from a stable gesture start width plus cumulative window-horizontal delta (avoids local jitter).
      */
+    /** Width resize only — does not move alignment / bias. */
+    fun widthFractionFromStartPx(
+        containerWidth: Float,
+        startWidthPx: Float,
+        cumulativeDeltaX: Float,
+    ): Float {
+        val wNew = (startWidthPx + cumulativeDeltaX).coerceIn(
+            MIN_WIDTH_FRACTION * containerWidth,
+            containerWidth,
+        )
+        return (wNew / containerWidth).coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
+    }
+
     fun widthFromStartPx(
         containerWidth: Float,
         startWidthPx: Float,
         cumulativeDeltaX: Float,
         startBias: Float,
     ): ResizeResult {
-        val wNew = (startWidthPx + cumulativeDeltaX).coerceIn(
-            MIN_WIDTH_FRACTION * containerWidth,
-            containerWidth,
-        )
-        val widthNew = (wNew / containerWidth).coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
-        val wOld = startWidthPx
-        val leftPxOld = leftPx(containerWidth, wOld / containerWidth, startBias)
-        val leftPxNew = leftPxOld.coerceAtMost(containerWidth - wNew).coerceAtLeast(0f)
-        val slackNew = containerWidth - wNew
-        val biasNew = if (slackNew <= 0.5f) {
-            0.5f
-        } else {
-            (leftPxNew / slackNew).coerceIn(0f, 1f)
-        }
-        return ResizeResult(widthNew, biasNew)
+        val widthNew = widthFractionFromStartPx(containerWidth, startWidthPx, cumulativeDeltaX)
+        return ResizeResult(widthNew, startBias)
     }
 
     fun applyRightHandleDrag(

@@ -338,6 +338,30 @@ internal object NoteBlockDocument {
     }
 
     /** Character offsets immediately after each natural paragraph (for layout drop lines). */
+    fun replaceImageBlock(
+        blocks: List<NoteDocBlock>,
+        imageId: String,
+        transform: (NoteDocBlock.ImageBlock) -> NoteDocBlock.ImageBlock,
+    ): List<NoteDocBlock>? {
+        val idx = blocks.indexOfFirst { it is NoteDocBlock.ImageBlock && it.id == imageId }
+        if (idx < 0) return null
+        val image = blocks[idx] as NoteDocBlock.ImageBlock
+        val result = blocks.toMutableList()
+        result[idx] = transform(image)
+        return normalizeAdjacentImages(result)
+    }
+
+    fun withImageWidthFraction(blocks: List<NoteDocBlock>, imageId: String, widthFraction: Float): List<NoteDocBlock>? =
+        replaceImageBlock(blocks, imageId) { block ->
+            block.copy(widthFraction = widthFraction.coerceIn(ImageLayoutMath.MIN_WIDTH_FRACTION, ImageLayoutMath.MAX_WIDTH_FRACTION))
+        }
+
+    fun withImageAlignment(blocks: List<NoteDocBlock>, imageId: String, alignment: AttachmentAlignment): List<NoteDocBlock>? =
+        replaceImageBlock(blocks, imageId) { block ->
+            val bias = ImageLayoutMath.alignmentToBias(alignment)
+            block.copy(alignment = alignment, horizontalBias = bias, explicitBias = null)
+        }
+
     internal fun paragraphInsertOffsets(text: String): List<Int> {
         if (text.isEmpty()) return emptyList()
         val paragraphs = splitParagraphs(text)

@@ -1,5 +1,6 @@
 package com.dspro.android.data.notes
 
+import com.dspro.android.data.notes.AttachmentAlignment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -72,6 +73,26 @@ class NoteBlockDocumentTest {
         assertTrue(updated!!.contains("段首"))
         assertTrue(updated.contains("段尾"))
         assertTrue(updated.contains("attachment:newid"))
+    }
+
+    @Test
+    fun widthChangePreservesAlignment() {
+        val md = "![图 {bugu-align=center}](attachment:a)\n\n文"
+        val blocks = NoteBlockDocument.parse(md)
+        val updated = NoteBlockDocument.withImageWidthFraction(blocks, "a", 0.5f)!!
+        val image = updated.filterIsInstance<NoteDocBlock.ImageBlock>().single()
+        assertEquals(AttachmentAlignment.CENTER, image.alignment)
+        assertEquals(0.5f, image.widthFraction, 0.001f)
+    }
+
+    @Test
+    fun alignmentChangePreservesWidth() {
+        val md = "![图 {bugu-width=60%}](attachment:b)\n\n文"
+        val blocks = NoteBlockDocument.parse(md)
+        val updated = NoteBlockDocument.withImageAlignment(blocks, "b", AttachmentAlignment.RIGHT)!!
+        val image = updated.filterIsInstance<NoteDocBlock.ImageBlock>().single()
+        assertEquals(AttachmentAlignment.RIGHT, image.alignment)
+        assertEquals(0.6f, image.widthFraction, 0.01f)
     }
 
     @Test

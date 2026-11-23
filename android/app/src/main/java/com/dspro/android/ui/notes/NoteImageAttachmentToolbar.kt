@@ -84,16 +84,6 @@ internal fun NoteImageAttachmentToolbar(
             TextButton(onClick = onPreview) {
                 Text("预览", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
             }
-            TextButton(onClick = {
-                document.moveAttachmentBlock(spanStart, spanSource, up = true, revision)
-            }) {
-                Text("上移", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(onClick = {
-                document.moveAttachmentBlock(spanStart, spanSource, up = false, revision)
-            }) {
-                Text("下移", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
-            }
             if (row != null) {
                 TextButton(onClick = onReplace) {
                     Text("替换", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)

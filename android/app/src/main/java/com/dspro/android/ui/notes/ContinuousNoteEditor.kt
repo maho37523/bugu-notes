@@ -14,6 +14,7 @@ import com.dspro.android.ui.paperFastVerticalShrinkToBottom
 import com.dspro.android.ui.paperPressable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -429,6 +430,7 @@ internal fun ContinuousNoteEditor(
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var imageSelection by remember(document) { mutableStateOf<ImageSpanSelection?>(null) }
+    BackHandler(enabled = imageSelection != null) { imageSelection = null }
     val selectedAttachment = remember(imageSelection, attachments) {
         imageSelection?.let { selection ->
             NoteAttachmentMarkdown.inlineReferences(selection.source).singleOrNull()
@@ -459,35 +461,19 @@ internal fun ContinuousNoteEditor(
                         document, attachments, attachmentFiles, isEditing, focusBody, onFocusApplied, onEditBody,
                         Modifier.fillMaxWidth().heightIn(min = 64.dp), updateFocus, imageSelection,
                         onImageSelection = { imageSelection = it },
-                        imageToolbar = { selection, barModifier ->
-                            NoteImageAttachmentToolbar(
-                                selection = selection,
-                                document = document,
-                                row = selectedAttachment,
-                                onDismiss = { imageSelection = null },
-                                onReplace = {
-                                    imageSelection = null
-                                    onImageReplace(document.captureAttachment())
-                                },
-                                onPreview = {
-                                    val ref = NoteAttachmentMarkdown.references(document.markdown)
-                                        .firstOrNull { selection.start in it.start until it.end }
-                                    val index = imageAttachments.indexOfFirst { it.id == ref?.id }.coerceAtLeast(0)
-                                    galleryViewing = index to imageAttachments
-                                },
-                                onExport = {
-                                    selectedAttachment?.let(onImageExport)
-                                    imageSelection = null
-                                },
-                                onDetached = onAttachmentPrune,
-                                modifier = barModifier,
-                            )
+                        onDetachImage = { imageId ->
+                            val blocks = NoteBlockDocument.parse(document.markdown)
+                            val span = NoteBlockDocument.imageReferenceSpan(blocks, imageId) ?: return@NoteBlockFlowBody
+                            if (document.detachAttachment(span.first, span.second, document.revision)) {
+                                imageSelection = null
+                                onAttachmentPrune()
+                            }
                         },
                         onOpenGallery = { index -> galleryViewing = index to imageAttachments },
                         onDragEdgeScroll = { fingerY ->
                             when {
-                                fingerY < 160f -> scrollScope.launch { scroll.scroll { scrollBy(-36f) } }
-                                fingerY > screenHeightPx - 160f -> scrollScope.launch { scroll.scroll { scrollBy(36f) } }
+                                fingerY < 72f -> scrollScope.launch { scroll.scroll { scrollBy(-28f) } }
+                                fingerY > screenHeightPx - 72f -> scrollScope.launch { scroll.scroll { scrollBy(28f) } }
                             }
                         },
                         onImageDragActive = { blockImageDragging = it },
@@ -537,7 +523,23 @@ internal fun ContinuousNoteEditor(
         }
         if (attachmentFiles != null) {
             galleryViewing?.let { (index, images) ->
-                NoteGalleryViewer(attachmentFiles, images, index) { galleryViewing = null }
+                val pageRow = images.getOrNull(index)
+                NoteGalleryViewer(
+                    files = attachmentFiles,
+                    images = images,
+                    startIndex = index,
+                    onClose = { galleryViewing = null },
+                    onReplace = {
+                        pageRow?.let {
+                            val blocks = NoteBlockDocument.parse(document.markdown)
+                            val span = NoteBlockDocument.imageReferenceSpan(blocks, it.id)
+                            if (span != null) {
+                                document.edit(document.value.copy(selection = TextRange(span.first)))
+                            }
+                        }
+                        onImageReplace(document.captureAttachment())
+                    },
+                )
             }
         }
         val inline = remember(line, c) {

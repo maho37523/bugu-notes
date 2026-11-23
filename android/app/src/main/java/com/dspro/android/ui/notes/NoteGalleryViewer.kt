@@ -2,6 +2,7 @@ package com.dspro.android.ui.notes
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +52,7 @@ internal fun NoteGalleryViewer(
     images: List<AttachmentEntity>,
     startIndex: Int,
     onClose: () -> Unit,
+    onReplace: () -> Unit = {},
 ) {
     if (images.isEmpty()) return
     val pagerState = rememberPagerState(initialPage = startIndex.coerceIn(0, images.lastIndex)) { images.size }
@@ -95,20 +97,6 @@ internal fun NoteGalleryViewer(
                                     enabled = pagerState.currentPage < images.lastIndex,
                                 ) { Text("下一张") }
                             }
-                            TextButton(onClick = {
-                                val row = images[pagerState.currentPage]
-                                runCatching {
-                                    val uri = android.provider.MediaStore.Images.Media.insertImage(
-                                        context.contentResolver,
-                                        files.file(row).absolutePath,
-                                        row.name,
-                                        row.name,
-                                    )
-                                    if (uri == null) error("save failed")
-                                }.onFailure {
-                                    android.widget.Toast.makeText(context, "无法保存到相册", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            }) { Text("保存") }
                             TextButton(onClick = onClose) { Text("关闭") }
                         }
                     }
@@ -130,6 +118,36 @@ internal fun NoteGalleryViewer(
                             zoomedPages[page] = zoomed
                         },
                     )
+                }
+                if (uiVisible) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        TextButton(onClick = onReplace) {
+                            Text("替换", style = MaterialTheme.typography.labelLarge)
+                        }
+                        TextButton(onClick = {
+                            val row = images[pagerState.currentPage]
+                            runCatching {
+                                val uri = android.provider.MediaStore.Images.Media.insertImage(
+                                    context.contentResolver,
+                                    files.file(row).absolutePath,
+                                    row.name,
+                                    row.name,
+                                )
+                                if (uri == null) error("save failed")
+                                android.widget.Toast.makeText(context, "已保存到相册", android.widget.Toast.LENGTH_SHORT).show()
+                            }.onFailure {
+                                android.widget.Toast.makeText(context, "无法保存到相册", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Text("保存", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
         }

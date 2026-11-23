@@ -285,6 +285,6 @@ internal fun LiveMarkdownBody(
         }
     }
     if (files != null) viewing?.let { (index, images) ->
-        NoteGalleryViewer(files, images, index) { viewing = null }
+        NoteGalleryViewer(files, images, index, onClose = { viewing = null })
     }
 }
