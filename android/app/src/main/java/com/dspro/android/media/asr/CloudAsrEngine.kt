@@ -1,5 +1,6 @@
 package com.dspro.android.media.asr
 
+import com.dspro.android.media.DistillTrace
 import com.dspro.android.media.readDistillBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -44,7 +45,7 @@ internal data class AsrAudioInput(
         val diarize = model.contains("diarize", ignoreCase = true)
         val maxBytes = if (diarize) 6_000_000L else 3_000_000L
         val maxDuration = if (diarize) 120_000L else 60_000L
-        return extension in setOf("wav", "mp3") && bytes in 1..maxBytes && durationMs in 1..maxDuration
+        return extension in setOf("wav", "mp3", "m4a") && bytes in 1..maxBytes && durationMs in 1..maxDuration
     }
 }
 
@@ -61,12 +62,15 @@ internal data class CloudAsrProgress(
     val detail: String? = null,
 )
 
+internal class M4aCloudFormatException(message: String) : IOException(message)
+
 internal class CloudAsrEngine(
     private val decoder: AudioDecoder,
     private val chunkDirectory: File,
     private val describe: (String) -> AsrAudioInput? = { null },
     private val client: CloudAsrClient = CloudAsrClient(),
     private val durationStore: AsrDurationEmaStore? = null,
+    private val sliceM4a: suspend (File, File) -> M4aSliceResult = { source, dir -> M4aAudioSlicer.slice(source, dir) },
 ) {
     private val decoding = Mutex()
 
@@ -83,6 +87,7 @@ internal class CloudAsrEngine(
             config.validationError()?.let { throw AsrRequestException(it) }
             val input = describe(source)
             if (input != null && input.canUploadDirectly(config.model)) {
+                DistillTrace.i("cloud_asr_strategy", mapOf("strategy" to "DIRECT", "ext" to input.extension))
                 onProgress(
                     CloudAsrProgress(
                         0L,
@@ -143,11 +148,39 @@ internal class CloudAsrEngine(
                 onProgress(
                     CloudAsrProgress(
                         0L, null, client.limiter.limit,
-                        phase = CloudAsrPhase.SLICING, detail = "音频切片中…",
+                        phase = CloudAsrPhase.SLICING, detail = "无损提取音轨中…",
                     ),
                 )
+                val container = prepareContainerSource(source)
+                if (container != null) {
+                    DistillTrace.i("cloud_asr_strategy", mapOf("strategy" to "M4A", "ext" to container.extension))
+                    val sliceStarted = System.nanoTime()
+                    val slice = sliceM4a(container.file, chunkDirectory)
+                    val sliceMs = (System.nanoTime() - sliceStarted) / 1_000_000
+                    when (slice) {
+                        is M4aSliceResult.Success -> {
+                            DistillTrace.i(
+                                "m4a_slice_ready",
+                                mapOf("chunks" to slice.chunks.size, "ms" to sliceMs,
+                                    "bytes" to slice.chunks.sumOf { it.byteSize }),
+                            )
+                            val checkpoints = resumeKey?.let { checkpoints(config, it, SLICE_STRATEGY_M4A) }
+                            try {
+                                val result = uploadM4aChunks(config, slice, checkpoints, onProgress)
+                                if (container.deleteWhenDone) container.file.delete()
+                                return@withContext recordAndFormat(config, result.first, result.second, startedAt)
+                            } catch (error: M4aCloudFormatException) {
+                                DistillTrace.w("cloud_asr_m4a_fallback", mapOf("reason" to error.message))
+                                checkpoints?.clear()
+                            }
+                        }
+                        is M4aSliceResult.Fallback -> DistillTrace.i("cloud_asr_m4a_fallback", mapOf("reason" to slice.reason))
+                    }
+                    if (container.deleteWhenDone) container.file.delete()
+                }
                 val prepared = prepareMp3Source(source)
                 if (prepared != null) {
+                    DistillTrace.i("cloud_asr_strategy", mapOf("strategy" to "MP3"))
                     val slice = Mp3FrameSlicer.slice(prepared.file, chunkDirectory)
                     val checkpoints = resumeKey?.let {
                         checkpoints(config, it, SLICE_STRATEGY_MP3)
@@ -162,6 +195,7 @@ internal class CloudAsrEngine(
                     }
                     if (prepared.deleteWhenDone) prepared.file.delete()
                 }
+                DistillTrace.i("cloud_asr_strategy", mapOf("strategy" to "WAV"))
                 return@withContext chunked(
                     config, source, resumeKey?.let { checkpoints(config, it, SLICE_STRATEGY_WAV) }, onProgress, startedAt,
                 )
@@ -175,6 +209,7 @@ internal class CloudAsrEngine(
     }
 
     suspend fun clearCheckpoints(config: CloudAsrConfig, resumeKey: String) = decoding.withLock {
+        checkpoints(config, resumeKey, SLICE_STRATEGY_M4A).clear()
         checkpoints(config, resumeKey, SLICE_STRATEGY_MP3).clear()
         checkpoints(config, resumeKey, SLICE_STRATEGY_WAV).clear()
     }
@@ -371,6 +406,133 @@ internal class CloudAsrEngine(
         }
     }
 
+    private suspend fun uploadM4aChunks(
+        config: CloudAsrConfig,
+        slice: M4aSliceResult.Success,
+        checkpoints: CloudAsrCheckpoints?,
+        onProgress: (CloudAsrProgress) -> Unit,
+    ): Pair<List<TranscriptSegment>, Long> {
+        val workers = AdaptiveConcurrencyLimiter.MAX_PARALLELISM
+        val disk = Semaphore(workers)
+        val queue = Channel<M4aSliceChunk>(capacity = workers, onUndeliveredElement = { it.file.delete() })
+        val results = ConcurrentHashMap<Int, List<TranscriptSegment>>()
+        val failure = AtomicReference<Exception?>()
+        val progressLock = Any()
+        val totalMs = slice.totalDurationMs.coerceAtLeast(1L)
+        val totalChunks = slice.chunks.size
+        var completedChunkCount = 0
+        var phase = CloudAsrPhase.UPLOADING
+        var detail: String? = "0/$totalChunks 段 · 上传中"
+        val completedDurations = ConcurrentHashMap<Int, Long>()
+        var processedMs = 0L
+        var latest: CloudAsrProgress? = null
+        fun publish(change: () -> Unit = {}) = synchronized(progressLock) {
+            change()
+            processedMs = maxOf(processedMs, completedDurations.values.sum())
+            val next = CloudAsrProgress(
+                processedMs, totalMs, client.limiter.limit, estimatedTotal = false,
+                completedChunks = completedChunkCount, totalChunks = totalChunks, phase = phase, detail = detail,
+            )
+            if (next != latest) {
+                latest = next
+                onProgress(next)
+            }
+        }
+        return coroutineScope {
+            val uploads = List(workers) {
+                launch {
+                    for (chunk in queue) {
+                        val index = chunk.index
+                        disk.acquire()
+                        try {
+                            val offsetMs = chunk.startMs
+                            val durationMs = (chunk.endMs - chunk.startMs).coerceAtLeast(1L)
+                            val digest = checkpoints?.let { CloudAsrCheckpoints.digest(chunk.file, offsetMs) }
+                            val cached = digest?.let { checkpoints?.read(index, it) }
+                            val segments = cached ?: run {
+                                val audio = AsrAudioInput(
+                                    extension = "m4a",
+                                    bytes = chunk.byteSize,
+                                    durationMs = durationMs,
+                                    open = chunk.file::inputStream,
+                                    uploadName = "chunk.m4a",
+                                )
+                                val uploadStarted = System.nanoTime()
+                                val response = coroutineScope {
+                                    val heartbeat = launch {
+                                        delay(2_000)
+                                        var waited = 2
+                                        while (isActive) {
+                                            publish {
+                                                phase = CloudAsrPhase.UPLOADING
+                                                detail = AsrProgressFormatter.uploadWaitDetail(completedChunkCount, totalChunks, waited, index)
+                                            }
+                                            delay(1_000)
+                                            waited++
+                                        }
+                                    }
+                                    try {
+                                        client.uploadM4a(config, audio) { status, waitMs ->
+                                            publish {
+                                                phase = CloudAsrPhase.RETRYING
+                                                detail = AsrProgressFormatter.retryDetail(status, waitMs, completedChunkCount, totalChunks, index)
+                                            }
+                                        }
+                                    } finally {
+                                        heartbeat.cancel()
+                                    }
+                                }
+                                DistillTrace.i(
+                                    "cloud_asr_upload",
+                                    mapOf("ext" to "m4a", "status" to 200, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000),
+                                )
+                                val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
+                                    .map { segment ->
+                                        segment.copy(speaker = segment.speaker?.let { "$index:$it" })
+                                    }
+                                if (digest != null) checkpoints?.write(index, digest, parsed)
+                                client.limiter.succeeded()
+                                parsed
+                            }
+                            results[index] = segments
+                            completedDurations[index] = durationMs
+                            publish {
+                                completedChunkCount++
+                                phase = CloudAsrPhase.UPLOADING
+                                detail = null
+                            }
+                        } catch (error: M4aCloudFormatException) {
+                            throw error
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            if (failure.compareAndSet(null, error)) {
+                                coroutineContext.job.cancelChildren()
+                            }
+                        } finally {
+                            chunk.file.delete()
+                            disk.release()
+                        }
+                    }
+                }
+            }
+            publish()
+            slice.chunks.forEach { queue.send(it) }
+            queue.close()
+            uploads.joinAll()
+            failure.get()?.let { throw it }
+            val segments = results.toSortedMap().values.flatten()
+            onProgress(
+                CloudAsrProgress(
+                    totalMs, totalMs, client.limiter.limit,
+                    completedChunks = totalChunks, totalChunks = totalChunks, phase = CloudAsrPhase.COMPLETED,
+                ),
+            )
+            segments to totalMs
+        }
+    }
+
     private suspend fun uploadMp3Chunks(
         config: CloudAsrConfig,
         slice: Mp3SliceResult.Success,
@@ -504,9 +666,39 @@ internal class CloudAsrEngine(
 
     private fun purgeChunkArtifacts() {
         chunkDirectory.listFiles().orEmpty()
-            .filter { it.name.startsWith("asr-") && it.extension in setOf("wav", "mp3") }
+            .filter { it.name.startsWith("asr-") && it.extension in setOf("wav", "mp3", "m4a") }
             .forEach { it.delete() }
     }
+
+    private fun prepareContainerSource(source: String): PreparedContainer? {
+        val described = describe(source)
+        val file = runCatching {
+            val uri = URI(source)
+            if (uri.scheme == "file") File(uri) else null
+        }.getOrNull()?.takeIf { it.isFile }
+        val ext = file?.extension?.lowercase().orEmpty().ifBlank { described?.extension.orEmpty() }
+        if (!CONTAINER_EXTENSIONS.contains(ext)) return null
+        if (file != null) return PreparedContainer(file, ext, deleteWhenDone = false)
+        val remote = described ?: return null
+        if (remote.extension !in CONTAINER_EXTENSIONS) return null
+        val temp = File.createTempFile("asr-src-", ".$ext", chunkDirectory)
+        temp.outputStream().buffered().use { output ->
+            remote.open().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+            }
+        }
+        return if (temp.length() > 0) PreparedContainer(temp, ext, deleteWhenDone = true) else {
+            temp.delete()
+            null
+        }
+    }
+
+    private data class PreparedContainer(val file: File, val extension: String, val deleteWhenDone: Boolean)
 
     private fun prepareMp3Source(source: String): PreparedMp3? {
         val described = describe(source)
@@ -539,9 +731,11 @@ internal class CloudAsrEngine(
     }
 
     private companion object {
+        const val SLICE_STRATEGY_M4A = "m4a_lossless_v1"
         const val SLICE_STRATEGY_MP3 = "mp3_direct_v1"
         const val SLICE_STRATEGY_WAV = "wav_silence_v1"
         const val WAV_CHUNK_MS = 90_000L
+        val CONTAINER_EXTENSIONS = setOf("mp4", "m4a", "mov", "3gp")
     }
 }
 
@@ -575,6 +769,26 @@ internal class CloudAsrClient(
         if (verbose && response.unsupportedFields()) {
             lightweightEndpoints.add(mode)
             return request(config, endpoint, audio, false, onThrottled).bodyOrThrow()
+        }
+        return response.bodyOrThrow()
+    }
+
+    suspend fun uploadM4a(
+        config: CloudAsrConfig,
+        audio: AsrAudioInput,
+        onThrottled: (Int, Long) -> Unit = { _, _ -> },
+    ): String {
+        config.validationError()?.let { throw AsrRequestException(it) }
+        val endpoint = checkNotNull(config.endpoint())
+        val mode = endpoint to config.model
+        val verbose = mode !in lightweightEndpoints
+        val response = request(config, endpoint, audio, verbose, onThrottled)
+        if (response.unsupportedAudioFormat()) throw M4aCloudFormatException("云端不支持 m4a（HTTP ${response.status}）")
+        if (verbose && response.unsupportedFields()) {
+            lightweightEndpoints.add(mode)
+            val second = request(config, endpoint, audio, false, onThrottled)
+            if (second.unsupportedAudioFormat()) throw M4aCloudFormatException("云端不支持 m4a（HTTP ${second.status}）")
+            return second.bodyOrThrow()
         }
         return response.bodyOrThrow()
     }
@@ -619,8 +833,16 @@ internal class CloudAsrClient(
                             field("timestamp_granularities[]", "segment")
                         }
                     }
-                    val ext = if (audio.extension == "mp3") "mp3" else "wav"
-                    val mime = if (ext == "mp3") "audio/mpeg" else "audio/wav"
+                    val ext = when (audio.extension) {
+                        "mp3" -> "mp3"
+                        "m4a" -> "m4a"
+                        else -> "wav"
+                    }
+                    val mime = when (ext) {
+                        "mp3" -> "audio/mpeg"
+                        "m4a" -> "audio/mp4"
+                        else -> "audio/wav"
+                    }
                     val filename = audio.uploadName ?: "audio.$ext"
                     append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\n")
                     append("Content-Type: $mime\r\n\r\n")
@@ -672,6 +894,14 @@ internal class CloudAsrClient(
             return (detail.contains("response_format") || detail.contains("timestamp_granularities") ||
                 detail.contains("unknown field") || detail.contains("unexpected parameter") ||
                 detail.contains("extra field") || detail.contains("extra_forbidden") || detail.contains("未知参数"))
+        }
+
+        fun unsupportedAudioFormat(): Boolean {
+            if (status !in setOf(400, 415, 422)) return false
+            val detail = body.lowercase()
+            return detail.contains("format") || detail.contains("extension") || detail.contains("m4a") ||
+                detail.contains("mp4") || detail.contains("file type") || detail.contains("unsupported") ||
+                detail.contains("mime") || detail.contains("格式") || detail.contains("扩展名")
         }
 
         fun bodyOrThrow(): String = when (status) {

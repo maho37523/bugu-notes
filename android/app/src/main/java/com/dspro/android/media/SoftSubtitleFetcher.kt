@@ -3,6 +3,7 @@ package com.dspro.android.media
 import com.dspro.android.domain.media.MediaSource
 import com.dspro.android.domain.media.SoftTranscriptFailureCode
 import com.dspro.android.domain.media.SoftTranscriptResult
+import com.dspro.android.media.DistillTrace
 import com.dspro.android.media.asr.SenseVoiceTextCleaner
 import com.dspro.android.domain.media.TranscriptProvider
 import com.dspro.android.network.LinkMetaExtractor
@@ -59,7 +60,17 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
         for (client in INNERTUBE_CLIENTS) {
             val fromClient = innerTubeAttempt(videoId, client)
             when {
-                fromClient?.hasMediaOrTranscript() == true -> return fromClient
+                fromClient?.hasMediaOrTranscript() == true -> {
+                    DistillTrace.i(
+                        "yt_client_ok",
+                        mapOf(
+                            "client" to client.apiName,
+                            "subs" to fromClient.transcript.length,
+                            "streams" to listOfNotNull(fromClient.audio, fromClient.video).size,
+                        ),
+                    )
+                    return fromClient
+                }
                 fromClient?.failureCode != null -> {
                     if (fromClient.failureCode == SoftTranscriptFailureCode.BOT_CHECK ||
                         fromClient.failureCode == SoftTranscriptFailureCode.UNPLAYABLE) {
@@ -70,11 +81,16 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
             }
         }
         val htmlResult = enrichPageMeta(pageUrl, htmlFallback(pageUrl, lastFailure))
-        if (htmlResult.hasMediaOrTranscript()) return htmlResult
+        if (htmlResult.hasMediaOrTranscript()) {
+            DistillTrace.i("yt_html_ok", mapOf("streams" to listOfNotNull(htmlResult.audio, htmlResult.video).size))
+            return htmlResult
+        }
         if (htmlResult.title.isNotBlank() || htmlResult.pageText.isNotBlank()) return htmlResult
-        return htmlResult.failureCode?.let { htmlResult }
+        val result = htmlResult.failureCode?.let { htmlResult }
             ?: lastFailure
             ?: fail(SoftTranscriptFailureCode.NO_SUBTITLE_OR_STREAM, "无可用字幕且无法获取音视频流")
+        DistillTrace.w("yt_fail", mapOf("code" to result.failureCode?.name, "reason" to result.failureReason))
+        return result
     }
 
     private suspend fun enrichPageMeta(pageUrl: URI, result: SoftTranscriptResult): SoftTranscriptResult {
@@ -103,6 +119,13 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
             currentCoroutineContext().ensureActive()
             return networkFailure(error)
         } ?: return null
+        DistillTrace.i(
+            "yt_playability",
+            mapOf(
+                "client" to client.apiName,
+                "status" to player.optJSONObject("playabilityStatus")?.text("status").orEmpty(),
+            ),
+        )
         val status = player.optJSONObject("playabilityStatus")?.text("status").orEmpty()
         val reason = player.optJSONObject("playabilityStatus")?.text("reason").orEmpty()
         val combined = "$status $reason"
@@ -136,6 +159,13 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
             "X-YouTube-Client-Version" to client.version,
         )
         val response = http.post(uri, headers, body, ::isYouTube, 4 * 1024 * 1024, METADATA_CONNECT_MS, METADATA_READ_MS)
+        DistillTrace.i(
+            "yt_client_http",
+            mapOf(
+                "client" to client.apiName,
+                "status" to response.status,
+            ),
+        )
         when (response.status) {
             in 200..299 -> return runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()
             403, 429 -> throw IOException("HTTP ${response.status}")

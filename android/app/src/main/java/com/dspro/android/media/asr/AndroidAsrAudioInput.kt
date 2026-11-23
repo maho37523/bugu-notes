@@ -18,7 +18,7 @@ internal class AndroidAsrAudioInput(private val context: Context) {
                 if (it.moveToFirst()) it.getString(0) else null
             }.orEmpty()
         }
-        val extension = name.substringAfterLast('.', "").lowercase().takeIf { it in setOf("wav", "mp3") }
+        val extension = name.substringAfterLast('.', "").lowercase().takeIf { it in setOf("wav", "mp3", "m4a") }
             ?: detectExtension(uri, file)
             ?: return null
         val bytes = file?.length() ?: resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: return null

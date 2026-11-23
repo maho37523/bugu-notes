@@ -89,6 +89,13 @@ internal class VideoDistiller(
         val localAudio = note.mediaType == "AUDIO"
         val localOnlyCapture = note.mediaType == "VIDEO" || note.mediaType == "AUDIO" || explicitImport
         val platform = url?.let(GhostSnifferParser::streamPlatform)
+        DistillTrace.i(
+            "distill_platform",
+            mapOf(
+                "noteId" to DistillTrace.shortNoteId(note.id),
+                "platform" to (platform?.name ?: "none"),
+            ),
+        )
         val address = url.takeUnless { localOnlyCapture }
         val share = DouyinXhsShareUrls.distillContextText(note.content)
         if (preferCached) {
@@ -266,6 +273,7 @@ internal class VideoDistiller(
                         return transcriptNote(note, startingConfig, url, resolved, share, cached, false, null, onStage)
                     }
                     onStage(DistillStage.EXTRACTING_MEDIA)
+                    val downloadStarted = System.nanoTime()
                     val file = try {
                         downloadTrack.invoke(track, platform, audioOnly)
                     } catch (error: CancellationException) {
@@ -273,12 +281,30 @@ internal class VideoDistiller(
                     } catch (error: Exception) {
                         lastDownloadError = error.message?.trim()?.takeIf { it.isNotBlank() }
                             ?: error.javaClass.simpleName
+                        DistillTrace.w(
+                            "distill_download_fail",
+                            mapOf(
+                                "noteId" to DistillTrace.shortNoteId(note.id),
+                                "platform" to (platform?.name ?: "none"),
+                                "reason" to lastDownloadError,
+                            ),
+                        )
                         continue
                     }
+                    DistillTrace.i(
+                        "distill_download_ok",
+                        mapOf(
+                            "noteId" to DistillTrace.shortNoteId(note.id),
+                            "bytes" to file.length(),
+                            "ms" to (System.nanoTime() - downloadStarted) / 1_000_000,
+                            "audioOnly" to audioOnly,
+                        ),
+                    )
                     if (!audioOnly) downloaded = file
                     try {
                         checkCurrent(note)
                         val localSource = file.toURI().toASCIIString()
+                        DistillTrace.i("distill_transcribe_start", mapOf("noteId" to DistillTrace.shortNoteId(note.id)))
                         val result = transcriptRouter.transcribe(localSource, note.id, address, key, onProgress)
                         if (result is LocalTranscriptResult.Ready) {
                             val durationSec = transcriptDurationSeconds(localSource, downloaded)
@@ -488,6 +514,7 @@ internal class VideoDistiller(
         val derived = ChaosDerived.parseMedia(response.text, url, truncated = response.truncated,
             fallbackTitle = note.pendingCaptureTitle(), clean = ::cleanDraft)
         require(derived.toMarkdown().isNotBlank()) { "主脑返回的正文为空，请重试" }
+        DistillTrace.i("distill_success", mapOf("noteId" to DistillTrace.shortNoteId(note.id)))
         return ChaosDistillResult.Done(derived)
     }
 

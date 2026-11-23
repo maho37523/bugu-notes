@@ -21,6 +21,7 @@ import com.dspro.android.R
 import com.dspro.android.data.notes.DistillProgress
 import com.dspro.android.data.notes.DistillStage
 import com.dspro.android.media.asr.AsrModelState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,8 @@ internal class DistillForegroundService : Service() {
         get() = active.value
         set(value) { active.value = value }
     private var worker: Job? = null
+    private var activeJob: Job? = null
+    private val cancelling = ConcurrentHashMap.newKeySet<String>()
     private var download: Job? = null
     private var notifications: Job? = null
     private val container get() = (application as DsApplication).container
@@ -60,6 +63,23 @@ internal class DistillForegroundService : Service() {
         super.onCreate()
         running.set(this)
         publishQueue()
+        purgeStaleTrackCaches()
+    }
+
+    internal fun cancelActive(noteId: String) {
+        if (activeId != noteId) return
+        cancelling.add(noteId)
+        DistillTrace.i("distill_cancel", mapOf("noteId" to DistillTrace.shortNoteId(noteId)))
+        activeJob?.cancel()
+    }
+
+    private fun purgeStaleTrackCaches() {
+        val cutoff = System.currentTimeMillis() - 60 * 60 * 1000
+        cacheDir.listFiles().orEmpty()
+            .filter { it.name.startsWith("distill-track-") && it.isFile && it.lastModified() < cutoff }
+            .forEach {
+                runCatching { it.delete() }
+            }
     }
 
     internal fun removeQueued(noteId: String): Boolean {
@@ -83,6 +103,7 @@ internal class DistillForegroundService : Service() {
             CANCEL_TRANSCRIPT -> {
                 intent.getStringExtra(NOTE_ID)?.let { id ->
                     removeQueued(id)
+                    cancelActive(id)
                     container.chaos.cancelDistill(id)
                 }
                 finishIfIdle()
@@ -102,7 +123,8 @@ internal class DistillForegroundService : Service() {
             finishIfIdle()
             return START_NOT_STICKY
         }
-        if (id != null && (id != activeId || force)) {
+            if (id != null && (id != activeId || force)) {
+                DistillTrace.i("distill_enqueue", mapOf("noteId" to DistillTrace.shortNoteId(id)))
             val local = intent.clipData?.takeIf { intent.type == "video/*" && it.itemCount == 1 }
                 ?.getItemAt(0)?.uri?.takeIf { it.scheme == "content" }
             val page = intent.getStringExtra(PAGE_URL)
@@ -145,14 +167,37 @@ internal class DistillForegroundService : Service() {
                     if (next == null) continue
                     val request = queued.remove(next) ?: continue
                     activeId = next
+                    cancelling.remove(next)
                     publishQueue()
                     val lock = getSystemService(PowerManager::class.java)
                         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sujian:media-distill")
                     lock.acquire(6 * 60 * 60 * 1000L)
-                    try {
+                    val started = System.nanoTime()
+                    DistillTrace.i("distill_start", mapOf("noteId" to DistillTrace.shortNoteId(next)))
+                    val runJob = scope.launch {
                         engine.runQueuedDistill(next, request.localVideo, request.direct, request.force)
+                    }
+                    activeJob = runJob
+                    try {
+                        runJob.join()
+                    } catch (error: CancellationException) {
+                        throw error
                     } finally {
+                        if (runJob.isActive) runJob.cancel()
+                        val released = awaitDistillJobCleanup(runJob)
+                        if (!released) {
+                            DistillTrace.w(
+                                "distill_cancel_timeout",
+                                mapOf("noteId" to DistillTrace.shortNoteId(next), "ms" to 2_000),
+                            )
+                        }
+                        activeJob = null
+                        cancelling.remove(next)
                         if (lock.isHeld) lock.release()
+                        DistillTrace.i(
+                            "distill_end",
+                            mapOf("noteId" to DistillTrace.shortNoteId(next), "ms" to (System.nanoTime() - started) / 1_000_000),
+                        )
                         activeId = null
                         publishQueue()
                     }
@@ -205,11 +250,23 @@ internal class DistillForegroundService : Service() {
             .setSilent(true)
             .setOnlyAlertOnce(true)
         if (id != null) {
-            val progress = current ?: DistillProgress(DistillStage.PARSING_LINK)
-            val percent = progress.percent?.coerceIn(0, 100)
-            builder.setContentTitle(progress.label)
-                .setProgress(100, percent ?: 0, percent == null)
-                .addAction(0, "取消", cancelIntent(CANCEL_TRANSCRIPT, NOTE_CANCEL_ID, id))
+            when {
+                cancelling.contains(id) -> {
+                    builder.setContentTitle("正在取消…")
+                        .setProgress(0, 0, true)
+                        .addAction(0, "取消", cancelIntent(CANCEL_TRANSCRIPT, NOTE_CANCEL_ID, id))
+                }
+                current != null -> {
+                    val percent = current.percent?.coerceIn(0, 100)
+                    builder.setContentTitle(current.label)
+                        .setProgress(100, percent ?: 0, percent == null)
+                        .addAction(0, "取消", cancelIntent(CANCEL_TRANSCRIPT, NOTE_CANCEL_ID, id))
+                }
+                else -> {
+                    builder.setContentTitle("素笺正在解析内容")
+                        .addAction(0, "取消", cancelIntent(CANCEL_TRANSCRIPT, NOTE_CANCEL_ID, id))
+                }
+            }
         } else if (model is AsrModelState.Downloading) {
             val percent = (model.bytes.toDouble() / model.total.coerceAtLeast(1) * 100).toInt()
             builder.setContentTitle("正在下载离线语音模型")
@@ -277,6 +334,10 @@ internal class DistillForegroundService : Service() {
         fun removeQueued(noteId: String) {
             purgedQueue.add(noteId)
             running.get()?.removeQueued(noteId)
+        }
+
+        fun cancelActive(noteId: String) {
+            running.get()?.cancelActive(noteId)
         }
         private const val DOWNLOAD_MODELS = "com.dspro.android.DOWNLOAD_ASR_MODELS"
         private const val CANCEL_DOWNLOAD = "com.dspro.android.CANCEL_ASR_MODEL_DOWNLOAD"

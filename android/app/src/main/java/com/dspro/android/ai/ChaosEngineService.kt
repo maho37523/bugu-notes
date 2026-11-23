@@ -119,6 +119,7 @@ internal class ChaosEngineService(
         captures.remove(noteId)?.cancel()
         progresses.update { it - noteId }
         DistillForegroundService.removeQueued(noteId)
+        DistillForegroundService.cancelActive(noteId)
         notes.distillTasks.cancelRunning(noteId)
         scope.launch {
             try {

@@ -33,7 +33,7 @@ internal object AsrProgressFormatter {
         detail: String? = null,
     ): String = buildString {
         when (phase) {
-            CloudAsrPhase.SLICING -> append(detail ?: "音频切片中…")
+            CloudAsrPhase.SLICING -> append(detail ?: "无损提取音轨中…")
             CloudAsrPhase.RETRYING -> append(detail ?: "云端转写重试中")
             CloudAsrPhase.COMPLETED -> append("云端转写完成")
             else -> {
