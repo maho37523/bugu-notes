@@ -155,9 +155,41 @@ internal class VideoDistiller(
                 video = (note.localMediaUri ?: localVideoUri)?.let { MediaSource(it) })
             direct != null -> {
                 require(direct.pageUrl == url && platform != null) { "原始链接已变更，请重新提取" }
-                val source = PlatformMediaResolver.capturedMedia(platform, direct.videoUrl, direct.cookie, direct.pageUrl)
-                    ?: error("页面视频地址无效，请重新提取")
-                ResolvedMedia(ResolvedMediaType.VIDEO, video = source)
+                val sniffed = direct.pageExtractJson?.let { GhostSnifferParser.parse(it, platform, direct.pageUrl) }
+                if (sniffed != null && sniffed.imageUrls.isNotEmpty() && sniffed.videoStreamUrl == null) {
+                    ResolvedMedia(
+                        ResolvedMediaType.IMAGE_POST,
+                        sniffed.title,
+                        sniffed.description,
+                        imageUrls = sniffed.imageUrls,
+                    )
+                } else if (sniffed != null && sniffed.title.isNotBlank()) {
+                    val stream = sniffed.videoStreamUrl?.let {
+                        PlatformMediaResolver.capturedMedia(
+                            platform, it, direct.cookie, direct.pageUrl, direct.captureHeaders,
+                        )
+                    } ?: direct.videoUrl?.let {
+                        PlatformMediaResolver.capturedMedia(
+                            platform, it, direct.cookie, direct.pageUrl, direct.captureHeaders,
+                        )
+                    }
+                    if (stream != null) {
+                        ResolvedMedia(ResolvedMediaType.VIDEO, sniffed.title, sniffed.description, video = stream)
+                    } else {
+                        ResolvedMedia(
+                            ResolvedMediaType.IMAGE_POST,
+                            sniffed.title,
+                            sniffed.description,
+                            imageUrls = sniffed.imageUrls,
+                        )
+                    }
+                } else {
+                    val mediaUrl = requireNotNull(direct.videoUrl) { "页面视频地址无效，请重新提取" }
+                    val source = PlatformMediaResolver.capturedMedia(
+                        platform, mediaUrl, direct.cookie, direct.pageUrl, direct.captureHeaders,
+                    ) ?: error("页面视频地址无效，请重新提取")
+                    ResolvedMedia(ResolvedMediaType.VIDEO, video = source)
+                }
             }
             address != null && platform != null && platform != SocialPlatform.YOUTUBE ->
                 resolve(address) ?: ResolvedMedia(ResolvedMediaType.UNKNOWN,
@@ -421,7 +453,7 @@ internal class VideoDistiller(
     })
 
     private fun substantialSpeech(value: String): Boolean =
-        DistillMediaRouting.effectiveCharCount(value) >= DistillMediaRouting.MIN_EFFECTIVE_CHARS
+        DistillMediaRouting.effectiveCharCount(value) >= VisualPrimaryPolicy.MIN_EFFECTIVE_CHARS
 
     private suspend fun transcriptDurationSeconds(source: String?, downloaded: File?): Long {
         val candidate = downloaded?.toURI()?.toASCIIString() ?: source
