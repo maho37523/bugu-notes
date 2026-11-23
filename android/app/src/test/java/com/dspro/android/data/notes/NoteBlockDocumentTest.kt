@@ -169,6 +169,39 @@ class NoteBlockDocumentTest {
     }
 
     @Test
+    fun dangHongRecordingDragSequencePreservesSingleNewline() {
+        val md = "当红\n当红\n\n${img("pic")}"
+        var blocks = NoteBlockDocument.parse(md)
+        val imageId = blocks.filterIsInstance<NoteDocBlock.ImageBlock>().single().id
+        val textBlock = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first { it.text.contains("当红") }
+        val middle = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            imageId,
+            ImageDropTarget.InText(ParagraphDropSlot(textBlock.id, 0)),
+        )!!
+        blocks = NoteBlockDocument.parse(NoteBlockDocument.serialize(middle))
+        val imageId2 = blocks.filterIsInstance<NoteDocBlock.ImageBlock>().single().id
+        val atHead = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            imageId2,
+            ImageDropTarget.AtBlockIndex(0),
+        )!!
+        val finalText = NoteBlockDocument.serialize(NoteBlockDocument.parse(NoteBlockDocument.serialize(atHead)))
+        val bodyOnly = finalText.replace(Regex("!\\[[^\\]]*]\\(attachment:pic\\)"), "")
+        assertTrue(bodyOnly.contains("当红\n当红"))
+        assertFalse(finalText.contains("当红\n\n当红"))
+        assertFalse(finalText.startsWith("\n"))
+        assertFalse(finalText.contains("当红当红"))
+    }
+
+    @Test
+    fun joinAdjacentBlockTextsTreatsLoneNewlinesAsEmpty() {
+        assertEquals("当红", NoteBlockDocument.joinAdjacentBlockTexts("\n", "当红"))
+        assertEquals("当红", NoteBlockDocument.joinAdjacentBlockTexts("当红", "\n"))
+        assertEquals("当红\n当红", NoteBlockDocument.joinAdjacentBlockTexts("当红\n", "\n当红"))
+    }
+
+    @Test
     fun dropTargetAtBlockZeroIsNotFilteredWhenImageNotAtHead() {
         val md = "当红\n当红\n\n${img("pic")}"
         val blocks = NoteBlockDocument.parse(md)

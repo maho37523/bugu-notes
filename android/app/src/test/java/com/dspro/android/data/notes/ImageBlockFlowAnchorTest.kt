@@ -14,6 +14,28 @@ class ImageBlockFlowAnchorTest {
     }
 
     @Test
+    fun capsuleAboveFirstBodyImageWhenOnlyNavBarIsTopInset() {
+        val imageWindow = androidx.compose.ui.geometry.Rect(40f, 140f, 340f, 440f)
+        val navChromeBottom = 88f
+        val gapPx = 8f
+        val toolbarHeightPx = 38f
+        val placement = ImageBlockFlowAnchor.capsuleWindowPlacement(
+            imageWindow = imageWindow,
+            toolbarWidthPx = 180f,
+            toolbarHeightPx = toolbarHeightPx,
+            topChromeBottomInWindow = navChromeBottom,
+            bottomChromeTopInWindow = 900f,
+            flowWidthPx = 400f,
+            edgePaddingPx = 12f,
+            gapPx = gapPx,
+            chromePaddingPx = 4f,
+        )
+        assertEquals(ImageBlockFlowAnchor.CapsuleVerticalPlacement.Above, placement.mode)
+        assertEquals(imageWindow.top - gapPx - toolbarHeightPx, placement.topPx, 0.01f)
+        assertTrue(placement.topPx + toolbarHeightPx <= imageWindow.top)
+    }
+
+    @Test
     fun capsuleAboveImageWhenTitleChromeLeavesRoomInWindow() {
         val imageWindow = androidx.compose.ui.geometry.Rect(40f, 220f, 340f, 520f)
         val placement = ImageBlockFlowAnchor.capsuleWindowPlacement(

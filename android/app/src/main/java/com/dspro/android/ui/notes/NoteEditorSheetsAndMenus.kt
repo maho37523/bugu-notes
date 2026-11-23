@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +85,7 @@ internal enum class EditorFocusTarget { TITLE, BODY }
 internal fun NoteTitleField(
     title: String, isEditing: Boolean, focusTitle: Boolean, onFocusApplied: () -> Unit,
     onEdit: () -> Unit, onChange: (String) -> Unit,
+    onFocusChange: (Boolean) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.titleLarge.copy(color = colors.onBackground)
@@ -99,7 +101,9 @@ internal fun NoteTitleField(
             value = field, onValueChange = { value = it; onChange(it.text) },
             textStyle = style, cursorBrush = androidx.compose.ui.graphics.SolidColor(Dsh.colors.primary),
             maxLines = 4,
-            modifier = modifier.focusRequester(requester),
+            modifier = modifier
+                .focusRequester(requester)
+                .onFocusChanged { onFocusChange(it.isFocused) },
             decorationBox = { inner ->
                 Box {
                     if (title.isBlank()) Text("无标题笔记", color = colors.paperSecondaryText, style = style)

@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.focus.FocusRequester
@@ -849,11 +852,13 @@ internal fun NoteEditorScreen(
                         },
                         dismissInput = ::dismissInput,
                         header = { clearImageSelection ->
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .pointerInput(Unit) { detectTapGestures { clearImageSelection() } },
-                            ) {
+                            val tapClearSelection = Modifier.pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(pass = PointerEventPass.Initial)
+                                    clearImageSelection()
+                                }
+                            }
+                            Column(Modifier.fillMaxWidth().then(tapClearSelection)) {
                             NoteTitleField(title, isEditing, focusTarget == EditorFocusTarget.TITLE,
                                 onFocusApplied = { focusTarget = null },
                                 onEdit = {
@@ -861,8 +866,8 @@ internal fun NoteEditorScreen(
                                     focusTarget = EditorFocusTarget.TITLE
                                     clearImageSelection()
                                 },
-                                onChange = { title = it; editorDirty = true; if (newDraft != null) titleEdited = true })
-                            }
+                                onChange = { title = it; editorDirty = true; if (newDraft != null) titleEdited = true },
+                                onFocusChange = { if (it) clearImageSelection() })
                             val body = current.value.text
                             val characterCount = remember(body) { body.codePoints().filter { !Character.isWhitespace(it) }.count() }
                             val time = updatedAt
@@ -873,17 +878,12 @@ internal fun NoteEditorScreen(
                                     .widthIn(max = 720.dp)
                                     .fillMaxWidth()
                                     .padding(horizontal = EditorHorizontalPaddingDp.dp)
-                                    .padding(top = 4.dp, bottom = 16.dp)
-                                    .pointerInput(Unit) {
-                                        detectTapGestures { clearImageSelection() }
-                                    },
+                                    .padding(top = 4.dp, bottom = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     "$characterLabel · $groupLabel · ${time?.let { "更新于 ${relativeTime(it)}" } ?: "新笔记"}",
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .pointerInput(Unit) { detectTapGestures { clearImageSelection() } },
+                                    modifier = Modifier.weight(1f, fill = false),
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.paperSecondaryText,
                                     maxLines = 1,
@@ -901,6 +901,7 @@ internal fun NoteEditorScreen(
                                 chaos?.let { Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                                     com.dspro.android.ui.chaos.CapturedMediaPreview(note, it.media)
                                 } }
+                            }
                             }
                         },
                         attachments = noteAttachments,

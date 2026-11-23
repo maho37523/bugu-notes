@@ -445,7 +445,7 @@ internal fun ContinuousNoteEditor(
     var editorViewportInWindow by remember { mutableStateOf<Rect?>(null) }
     var headerBottomInWindow by remember { mutableFloatStateOf(0f) }
     var bottomChromeTopInWindow by remember { mutableFloatStateOf(Float.MAX_VALUE) }
-    val topChromeBottomInWindow = maxOf(navChromeBottomInWindow, headerBottomInWindow)
+    val imageToolbarNavBottomInWindow = navChromeBottomInWindow
     BackHandler(enabled = imageSelection != null) { imageSelection = null }
     val selectedAttachment = remember(imageSelection, attachments) {
         imageSelection?.let { selection ->
@@ -528,7 +528,7 @@ internal fun ContinuousNoteEditor(
                         editorViewportInWindow = editorViewportInWindow,
                         measuredToolbarWidthPx = imageToolbarWidthPx,
                         onImageToolbarOverlay = { imageToolbarOverlay = it },
-                        topChromeBottomInWindow = topChromeBottomInWindow,
+                        topChromeBottomInWindow = imageToolbarNavBottomInWindow,
                         bottomChromeTopInWindow = bottomChromeTopInWindow,
                     )
                 } else if (rendersRichContent || isEditing && editingRichContent) {
@@ -574,10 +574,10 @@ internal fun ContinuousNoteEditor(
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) { undoOverlay() }
             imageToolbarOverlay?.let { overlay ->
                 Popup(
-                    alignment = Alignment.TopStart,
-                    offset = IntOffset(
-                        overlay.placement.leftPx.roundToInt(),
-                        overlay.placement.topPx.roundToInt(),
+                    popupPositionProvider = ImageBlockCapsulePopupPositionProvider(
+                        windowLeftPx = overlay.placement.leftPx,
+                        windowTopPx = overlay.placement.topPx,
+                        edgePaddingPx = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() },
                     ),
                     onDismissRequest = {},
                     properties = PopupProperties(focusable = false, dismissOnBackPress = false),

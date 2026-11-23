@@ -378,10 +378,10 @@ internal object NoteBlockDocument {
 
     /** Joins former block-flow text neighbours after an image block is removed — single `\n` only. */
     internal fun joinAdjacentBlockTexts(left: String, right: String): String {
-        if (left.isEmpty()) return right
-        if (right.isEmpty()) return left
-        val l = left.trimEnd('\n')
-        val r = right.trimStart('\n')
+        val l = left.trimEnd('\r', '\n')
+        val r = right.trimStart('\r', '\n')
+        if (l.isEmpty()) return r
+        if (r.isEmpty()) return l
         return "$l\n$r"
     }
 
@@ -399,7 +399,8 @@ internal object NoteBlockDocument {
                 is NoteDocBlock.TextBlock -> {
                     val last = merged.lastOrNull()
                     if (last is NoteDocBlock.TextBlock) {
-                        merged[merged.lastIndex] = last.copy(text = joinAdjacentBlockTexts(last.text, block.text))
+                        val joined = joinAdjacentBlockTexts(last.text, block.text)
+                        merged[merged.lastIndex] = last.copy(text = joined.trimStart('\r', '\n'))
                     } else {
                         merged += block
                     }
