@@ -719,10 +719,9 @@ private fun NoteDocImageBlock(
     val isDark = androidx.compose.foundation.isSystemInDarkTheme()
 
     val handleCore = if (isDark) Color(0xFFF2EDE4) else Color(0xFF1C1C1E)
-    val handleStroke = if (isDark) Color(0xFF2A2A2C) else Color.White
+    val handleHalo = if (isDark) Color(0xFF2A2A2C) else Color.White
     val handleOnStart = block.alignment == AttachmentAlignment.RIGHT
     val handleAlign = if (handleOnStart) Alignment.CenterStart else Alignment.CenterEnd
-    val handlePadding = Modifier.padding(horizontal = 6.dp)
 
     val latestSelected by rememberUpdatedState(selected)
     val latestDraggingId by rememberUpdatedState(globalDraggingId)
@@ -784,10 +783,6 @@ private fun NoteDocImageBlock(
     Box(modifier.fillMaxWidth(), contentAlignment = align) {
         Box(
             imageFrameModifier
-                .alpha(alpha)
-                .clip(ImageBlockShape)
-                .then(placeholderBorder)
-                .then(selectionBorder)
                 .onGloballyPositioned { imageBoxCoords = it }
                 .pointerInput(block.id, "tap") {
                     detectTapGestures(
@@ -816,6 +811,14 @@ private fun NoteDocImageBlock(
                     )
                 },
         ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .alpha(alpha)
+                    .clip(ImageBlockShape)
+                    .then(placeholderBorder)
+                    .then(selectionBorder),
+            ) {
             when {
                 path == null || probe == null || !probe.valid -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -875,46 +878,52 @@ private fun NoteDocImageBlock(
                     }
                 }
             }
-            if (isResizing) {
-                val percent = ImageLayoutMath.fractionToWidthPercent(liveWidthFraction)
-                Text(
-                    "$percent%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(4.dp)
-                        .background(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                            RoundedCornerShape(999.dp),
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                if (isResizing) {
+                    val percent = ImageLayoutMath.fractionToWidthPercent(liveWidthFraction)
+                    Text(
+                        "$percent%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(4.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                RoundedCornerShape(999.dp),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
-        }
-        if (selected && !ghost && globalDraggingId == null) {
-            Box(imageFrameModifier.zIndex(3f)) {
+            if (selected && !ghost && globalDraggingId == null) {
                 Box(
                     Modifier
                         .align(handleAlign)
-                        .then(handlePadding)
-                        .zIndex(2f)
-                        .size(width = 48.dp, height = 60.dp)
+                        .padding(horizontal = 8.dp)
+                        .zIndex(5f)
+                        .size(width = 48.dp, height = 64.dp)
                         .onGloballyPositioned { handleCoords = it }
                         .systemGestureExclusion { coords ->
                             Rect(0f, 0f, coords.size.width.toFloat(), coords.size.height.toFloat())
                         }
                         .stableResizeHandle(),
-                    contentAlignment = handleAlign,
+                    contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         Modifier
-                            .width(6.dp)
-                            .height(40.dp)
+                            .width(10.dp)
+                            .height(44.dp)
                             .shadow(4.dp, RoundedCornerShape(999.dp))
-                            .border(BorderStroke(2.dp, handleStroke), RoundedCornerShape(999.dp))
-                            .background(handleCore, RoundedCornerShape(999.dp)),
-                    )
+                            .background(handleHalo, RoundedCornerShape(999.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(5.dp)
+                                .height(38.dp)
+                                .background(handleCore, RoundedCornerShape(999.dp)),
+                        )
+                    }
                 }
             }
         }

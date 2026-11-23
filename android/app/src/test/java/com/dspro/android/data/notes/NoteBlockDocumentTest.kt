@@ -195,6 +195,59 @@ class NoteBlockDocumentTest {
     }
 
     @Test
+    fun imageAtHeadDropIntoDangHongParagraphGap() {
+        val md = "${img("pic")}\n\n当红\n当红"
+        val blocks = NoteBlockDocument.parse(md)
+        val imageId = blocks.filterIsInstance<NoteDocBlock.ImageBlock>().single().id
+        val textBlock = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first { it.text.contains("当红") }
+
+        assertTrue(
+            NoteBlockDocument.isDropTargetNoOp(
+                blocks,
+                imageId,
+                ImageDropTarget.InText(ParagraphDropSlot(textBlock.id, -1)),
+            ),
+        )
+
+        val between = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            imageId,
+            ImageDropTarget.InText(ParagraphDropSlot(textBlock.id, 0)),
+        )
+        assertNotNull(between)
+        val movedText = NoteBlockDocument.serialize(between!!)
+        assertTrue(movedText.indexOf("attachment:pic") > movedText.indexOf("当红"))
+        val firstDang = movedText.indexOf("当红")
+        val secondDang = movedText.indexOf("当红", firstDang + 1)
+        assertTrue(secondDang > movedText.indexOf("attachment:pic", firstDang))
+
+        val reparsed = NoteBlockDocument.parse(movedText)
+        val bodyOnly = movedText.replace(Regex("!\\[[^\\]]*]\\(attachment:pic\\)"), "")
+        assertTrue(bodyOnly.contains("当红\n当红"))
+        assertFalse(bodyOnly.contains("当红\n\n当红"))
+        assertEquals(1, reparsed.filterIsInstance<NoteDocBlock.ImageBlock>().size)
+    }
+
+    @Test
+    fun imageDroppedBetweenTwoLabeledParagraphsPreservesSingleNewline() {
+        val md = "前文\n\n${img("pic")}\n\n第一段\n\n第二段"
+        val blocks = NoteBlockDocument.parse(md)
+        val imageId = blocks.filterIsInstance<NoteDocBlock.ImageBlock>().single().id
+        val host = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first { it.text.contains("第一段") }
+        val afterFirst = ParagraphDropSlot(host.id, 0)
+        assertFalse(NoteBlockDocument.isDropTargetNoOp(blocks, imageId, ImageDropTarget.InText(afterFirst)))
+        val moved = NoteBlockDocument.moveImageToDropTarget(blocks, imageId, ImageDropTarget.InText(afterFirst))
+        assertNotNull(moved)
+        val text = NoteBlockDocument.serialize(moved!!)
+        assertTrue(text.contains("前文"))
+        assertTrue(text.indexOf("前文") < text.indexOf("第一段"))
+        assertTrue(text.indexOf("第一段") < text.indexOf("attachment:pic"))
+        assertTrue(text.indexOf("attachment:pic") < text.indexOf("第二段"))
+        assertFalse(text.contains("前文第一段"))
+        assertFalse(text.contains("第一段\n\n第二段"))
+    }
+
+    @Test
     fun joinAdjacentBlockTextsTreatsLoneNewlinesAsEmpty() {
         assertEquals("当红", NoteBlockDocument.joinAdjacentBlockTexts("\n", "当红"))
         assertEquals("当红", NoteBlockDocument.joinAdjacentBlockTexts("当红", "\n"))
