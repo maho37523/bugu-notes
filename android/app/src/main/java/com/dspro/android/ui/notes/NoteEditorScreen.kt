@@ -98,7 +98,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class NoteDraft(val title: String, val folderId: String?, val projectId: String?, val pinned: Boolean, val revision: Int)
 private class AttachmentRequest(val noteId: String, val insertion: AttachmentInsertion) {
     var received = false
 }
@@ -185,6 +184,7 @@ internal fun NoteEditorScreen(
     var attachmentRequest by remember { mutableStateOf<AttachmentRequest?>(null) }
     val activeNoteId by rememberUpdatedState(noteId)
     val saveLock = remember(noteId) { Mutex() }
+    val draftController = remember(repository, noteId) { NoteEditorDraftController(repository, noteId, saveLock) }
     val allTags by repository.tags.collectAsStateWithLifecycle(initialValue = emptyList())
     val revisions by repository.observeRevisions(noteId).collectAsStateWithLifecycle(initialValue = emptyList())
     val manualRevisions = remember(revisions) { revisions.filter { it.kind == "manual" } }
@@ -360,56 +360,18 @@ internal fun NoteEditorScreen(
     }
 
     suspend fun persistDraft(allowDeleting: Boolean = false, force: Boolean = false) {
-        saveLock.withLock {
-            if (!hydrated || deleting && !allowDeleting) return@withLock
-            val current = document ?: return@withLock
-            val draft = NoteDraft(title, folderId, projectId, pinned, current.revision)
-            val markdown = current.readMarkdown()
-            val baseline = persistedEditorText
-            val userCommitted = when {
-                newDraft != null -> true
-                baseline == null -> false
-                else -> markdown != baseline.second || title != baseline.first
-            }
-            val metadataDirty = newDraft == null && storedNote?.let {
-                folderId != it.folderId || pinned != it.pinned
-            } == true
-            if (newDraft == null && !force && !userCommitted && !metadataDirty) return@withLock
-            val savedTitle = if (newDraft != null && !titleEdited || draft.title.isBlank()) {
-                NoteAttachmentMarkdown.automaticTitle(markdown)
-            } else draft.title
-            if (newDraft != null) {
-                val saved = repository.upsertNewNoteDraft(noteId, savedTitle, markdown, draft.folderId, draft.projectId, draft.pinned, titleEdited)
-                draftSaved = saved != null
-                if (saved != null) repository.setTags(noteId, selectedTagIds)
-            } else {
-                val baselineSnapshot = baseline ?: return@withLock
-                if (current.value.composition != null) return@withLock
-                val saved = repository.updateNote(
-                    id = noteId, title = if (draft.title == baselineSnapshot.first) draft.title else savedTitle,
-                    content = markdown, folderId = draft.folderId, pinned = draft.pinned,
-                    previousEditorText = baselineSnapshot,
-                    userCommitted = userCommitted,
-                ) ?: return@withLock
-                adoptSavedText(current, draft.title to markdown, saved)
-                editorDirty = false
-            }
-            if (document === current && draft == NoteDraft(title, folderId, projectId, pinned, current.revision)) {
-                if (newDraft == null && title.isBlank() || newDraft != null && !titleEdited) title = savedTitle
-                saveLabel = "已保存"
-            }
-        }
+        draftController.persistDraft(
+            hydrated, deleting, document, title, folderId, projectId, pinned, newDraft, titleEdited,
+            storedNote, persistedEditorText, allowDeleting, force, ::adoptSavedText,
+            { draftSaved = it }, { title = it }, { saveLabel = it }, { editorDirty = it }, selectedTagIds,
+        )
     }
 
-    suspend fun trySave(): Boolean = try {
-        persistDraft()
-        true
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        saveLabel = "保存失败"
-        false
-    }
+    suspend fun trySave(): Boolean = draftController.trySave(
+        hydrated, deleting, document, title, folderId, projectId, pinned, newDraft, titleEdited,
+        storedNote, persistedEditorText, ::adoptSavedText,
+        { draftSaved = it }, { title = it }, { saveLabel = it }, { editorDirty = it }, selectedTagIds,
+    )
 
     fun queueDerived() {
         val engine = chaos ?: return
@@ -985,12 +947,14 @@ internal fun NoteEditorScreen(
         repository, projectId, folderId, newDraft != null,
         onDismiss = { detailsExpanded = false },
         onMove = { project, destination ->
-            saveLock.withLock {
-                if (newDraft != null) repository.validateMoveDestination(project, destination)
-                else repository.moveToFolder(noteId, destination)
-                projectId = project
-                folderId = destination
-                editorDirty = true
+            scope.launch {
+                saveLock.withLock {
+                    if (newDraft != null) repository.validateMoveDestination(project, destination)
+                    else repository.moveToFolder(noteId, destination)
+                    projectId = project
+                    folderId = destination
+                    editorDirty = true
+                }
             }
         },
     )
@@ -1289,121 +1253,3 @@ internal fun NoteEditorScreen(
 
 }
 
-@Composable
-private fun VersionRow(revision: NoteRevisionEntity, enabled: Boolean, onRename: () -> Unit, onRestore: () -> Unit) {
-    val c = Dsh.colors
-    Surface(
-        color = c.background,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(
-                "v${revision.version} · ${revision.name.ifBlank { revision.reason }}",
-                color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-            )
-            Text(relativeTime(revision.createdAt), color = c.subtle, fontSize = 11.sp)
-            Row(Modifier.align(Alignment.End)) {
-                TextButton(enabled = enabled, onClick = onRename) { Text("重命名") }
-                TextButton(enabled = enabled, onClick = onRestore) { Text("恢复") }
-            }
-        }
-    }
-}
-
-
-private fun relativeTime(time: Long): String {
-    val diff = System.currentTimeMillis() - time
-    return when {
-        diff < 60_000 -> "刚刚"
-        diff < 3_600_000 -> "${diff / 60_000} 分钟前"
-        diff < 86_400_000 -> "${diff / 3_600_000} 小时前"
-        else -> java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(time))
-    }
-}
-
-
-private enum class EditorFocusTarget { TITLE, BODY }
-
-@Composable
-private fun NoteTitleField(
-    title: String, isEditing: Boolean, focusTitle: Boolean, onFocusApplied: () -> Unit,
-    onEdit: () -> Unit, onChange: (String) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.titleLarge.copy(color = colors.onBackground)
-    val keyboard = LocalSoftwareKeyboardController.current
-    val requester = remember { FocusRequester() }
-    var value by remember { mutableStateOf(TextFieldValue(title)) }
-    val field = if (value.text == title) value else TextFieldValue(title,
-        TextRange(value.selection.start.coerceAtMost(title.length), value.selection.end.coerceAtMost(title.length)))
-    val modifier = Modifier.fillMaxWidth()
-        .padding(horizontal = EditorHorizontalPaddingDp.dp).padding(top = 6.dp)
-    if (isEditing) {
-        BasicTextField(
-            value = field, onValueChange = { value = it; onChange(it.text) },
-            textStyle = style, cursorBrush = androidx.compose.ui.graphics.SolidColor(Dsh.colors.primary),
-            maxLines = 4,
-            modifier = modifier.focusRequester(requester),
-            decorationBox = { inner ->
-                Box {
-                    if (title.isBlank()) Text("无标题笔记", color = colors.paperSecondaryText, style = style)
-                    inner()
-                }
-            },
-        )
-        LaunchedEffect(focusTitle) {
-            if (focusTitle) {
-                requester.requestFocus()
-                keyboard?.show()
-                onFocusApplied()
-            }
-        }
-    } else {
-        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-        val activate by rememberUpdatedState<(Int) -> Unit> { offset ->
-            value = TextFieldValue(title, TextRange(offset.coerceIn(0, title.length)))
-            onEdit()
-        }
-        Text(title.ifBlank { "无标题笔记" },
-            modifier.pointerInput(title) {
-                detectTapGestures(onTap = { activate(layout?.getOffsetForPosition(it) ?: 0) })
-            }.semantics { onClick("编辑标题") { activate(title.length); true } },
-            color = if (title.isBlank()) colors.paperSecondaryText else colors.onBackground,
-            style = style, maxLines = 4, overflow = TextOverflow.Ellipsis, onTextLayout = { layout = it })
-    }
-}
-
-@Composable
-private fun EditorMoveLocationDialog(
-    repository: NotesRepository,
-    projectId: String?,
-    folderId: String?,
-    isDraft: Boolean,
-    onDismiss: () -> Unit,
-    onMove: suspend (String?, String?) -> Unit,
-) {
-    var targetProject by remember(projectId) { mutableStateOf(projectId) }
-    val folders by remember(targetProject) { repository.observeFolders(targetProject) }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    MoveLocationDialog(
-        folders, targetProject, folderId.takeIf { targetProject == projectId },
-        onDismiss = onDismiss,
-        onMove = { destination -> onMove(targetProject, destination) },
-        header = if (!isDraft) null else ({
-            val projects by repository.workspaceProjects.collectAsStateWithLifecycle(initialValue = emptyList())
-            var chooseProject by remember { mutableStateOf(false) }
-            Box {
-                TextButton(onClick = { chooseProject = true }) {
-                    Text(projects.firstOrNull { it.id == targetProject }?.name ?: "未分类项目")
-                }
-                DropdownMenu(chooseProject, { chooseProject = false }) {
-                    DropdownMenuItem(text = { Text(com.dspro.android.ui.UNCATEGORIZED_WORKSPACE_LABEL) }, onClick = { targetProject = null; chooseProject = false })
-                    projects.filter { it.archivedAt == null }.forEach { project ->
-                        DropdownMenuItem(text = { Text(project.name) }, onClick = { targetProject = project.id; chooseProject = false })
-                    }
-                }
-            }
-        }),
-    )
-}

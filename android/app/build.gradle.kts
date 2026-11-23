@@ -14,8 +14,9 @@ android {
         applicationId = "com.dspro.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.5.1"
+        versionCode = 38
+        versionName = "0.9.5"
+        ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "com.dspro.android.testing.ChatGptInstrumentation"
     }
 
@@ -40,7 +41,33 @@ android {
     }
 }
 
+ksp {
+    arg("room.schemaLocation", file("schemas").absolutePath)
+}
+
+val gradleLibs = requireNotNull(gradle.gradleHomeDir).resolve("lib")
+val testGson = files(gradleLibs.resolve("gson-2.10.jar"))
+// Reuse the existing JVM adapter for Android's org.json APIs.
+val compileTestJson by tasks.registering(JavaCompile::class) {
+    source(fileTree("../../tools/regression/lifecycle019") { include("JSONObject.java", "JSONArray.java") })
+    classpath = testGson
+    destinationDirectory.set(layout.buildDirectory.dir("classes/test-json"))
+    options.release.set(17)
+}
+val testJsonClasspath = files(compileTestJson.flatMap { it.destinationDirectory }, testGson)
+
+androidComponents {
+    onVariants { variant ->
+        variant.hostTests.values.forEach { hostTest ->
+            hostTest.configureTestTask { test ->
+                test.classpath = testJsonClasspath + test.classpath
+            }
+        }
+    }
+}
+
 dependencies {
+    implementation(files("libs/sherpa-onnx.aar"))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
@@ -55,6 +82,8 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    // Gradle 8.9 already ships the JUnit 4 runner used by these offline tests.
+    testImplementation(files(gradleLibs.resolve("junit-4.13.2.jar"), gradleLibs.resolve("hamcrest-core-1.3.jar")))
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.41.2.2")
 }

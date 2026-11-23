@@ -98,54 +98,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private enum class DshSheet { Attach, Sources, More }
-private const val MAX_MARKDOWN_IMPORT_BYTES = 2L * 1024L * 1024L
-
-private typealias PendingAttachment = ChatAttachment
-
-private data class ChatModelChoice(val provider: String, val model: String, val effort: ThinkingEffort, val budget: Int?)
-
-private data class DraftInput(
-    val owner: AttachmentOwner,
-    val folderId: String?,
-    val text: String,
-    val quote: String?,
-    val noteIds: List<String>,
-    val attachment: PendingAttachment?,
-)
-
-private data class ReviewedSources(
-    val draftKey: String,
-    val target: GenerationTarget,
-    val snapshot: com.dspro.android.data.notes.ContextSnapshot,
-    val turns: List<ChatTurn>,
-    val lines: List<String>,
-)
-
-private data class ReplyFiling(val token: String, val messageId: Long, val session: Session, val body: String, val partial: Boolean)
-private class EditorConversation {
-    var sessionId by mutableLongStateOf(0L)
-    var historyFor by mutableLongStateOf(-1L)
-    var loadFailed by mutableStateOf(false)
-    var loadAttempt by mutableIntStateOf(0)
-    var input by mutableStateOf("")
-    val messages = mutableStateListOf<ChatMessage>()
-    var capture: NoteCollaborationCapture? = null
-}
-
-private data class EditorSend(
-    val conversation: EditorConversation,
-    val capture: NoteCollaborationCapture,
-    val note: NoteEntity,
-    val selection: Boolean,
-) {
-    fun consentKey() = if (conversation.sessionId == 0L) "editor:${note.id}" else "chat:${conversation.sessionId}"
-}
-
-private data class NewWorkspaceContent(
-    val chat: Boolean, val projectId: String?, val folderId: String?, val path: String,
-    val unavailable: Boolean, val temporary: ChatDraft?, val keepActiveDraft: Boolean,
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1212,39 +1164,6 @@ internal fun DshApp(
         drawerState.close()
     }
 
-    fun userPrompt(text: String, quote: String?): String =
-        if (quote == null) text else "引用片段：\n${quote.take(4000)}\n\n用户消息：\n$text"
-
-    fun snapshotContextTurns(snapshotJson: String?): List<ChatTurn> {
-        val snapshot = snapshotJson?.let { runCatching { appContainer.contextSnapshotService.decode(it) }.getOrNull() } ?: return emptyList()
-        return buildList {
-            snapshot.knowledgeManifest?.let { add(ChatTurn("context", it)) }
-            snapshot.notes.takeIf { it.isNotEmpty() }?.let { notes ->
-                add(ChatTurn("context", "用户引用了以下笔记。请结合这些内容回答：\n\n" + notes.joinToString("\n\n---\n\n") {
-                    "《${it.title}》[${it.id}] 来源：${it.source}${if (it.truncated) "（已截断）" else ""}\n${it.content}"
-                }))
-            }
-            snapshot.attachmentText?.takeIf { it.isNotBlank() }?.let { add(ChatTurn("context", "原始附件文本：\n\n$it")) }
-        }
-    }
-
-    fun chatHistory(history: List<ChatMessage>, config: ApiConfig, includeSnapshots: Boolean = true): List<ChatTurn> = history.flatMap { message ->
-        when {
-            message.role == Role.USER && !includeSnapshots -> listOf(ChatTurn("user", message.text))
-            message.role == Role.USER -> {
-                val quote = message.contextSnapshot?.let { raw ->
-                    runCatching { appContainer.contextSnapshotService.decode(raw).quoteText }.getOrNull()
-                } ?: message.quoteText
-                snapshotContextTurns(message.contextSnapshot) +
-                    ChatTurn("user", userPrompt(message.text, quote), quotedText = quote)
-            }
-            message.role == Role.ASSISTANT && config.provider == "moonshot-cn" -> listOf(ChatTurn("assistant", message.text,
-                reasoningContent = message.reasoning.takeIf { message.status == MsgStatus.DONE },
-                protocolTarget = message.protocolTarget))
-            message.role == Role.ASSISTANT && message.text.isNotBlank() -> listOf(ChatTurn("assistant", message.text))
-            else -> emptyList()
-        }
-    }
 
     fun credentialStillAvailable(config: ApiConfig): Boolean {
         val stored = appContainer.loadConfig(config.provider)
@@ -1333,9 +1252,10 @@ internal fun DshApp(
         val settings = if (editor == null) conversationSettings else ConversationSettings()
         val includeProjectKnowledge = editor == null && !inspiration && includeKnowledge
         val sendMessages = editor?.conversation?.messages ?: messages
+        val decodeSnapshot = appContainer.contextSnapshotService::decode
         val history = if (!settings.includeHistory || editor == null && !includeHistoryToday) emptyList() else if (requestConfig.provider == "moonshot-cn") {
-            chatHistory(sendMessages.takeLast(24), requestConfig, includeSnapshots = editor == null && !inspiration)
-        } else chatHistory(sendMessages, requestConfig, includeSnapshots = editor == null && !inspiration).takeLast(24)
+            dshChatHistory(sendMessages.takeLast(24), requestConfig, includeSnapshots = editor == null && !inspiration, decodeSnapshot, ::moonshotProtocolTarget)
+        } else dshChatHistory(sendMessages, requestConfig, includeSnapshots = editor == null && !inspiration, decodeSnapshot, ::moonshotProtocolTarget).takeLast(24)
         val hasSent = sendMessages.any { it.role == Role.USER }
         val referencedNotes = if (editor != null) emptyList() else
             pendingNotes.take(8).filter { (immediate || it.id in validatedNoteIds) && it.projectId == activeProjectId && it.deletedAt == null }.distinctBy { it.id }
@@ -1424,8 +1344,8 @@ internal fun DshApp(
                     return@launch
                 }
                 val snapshotJson = appContainer.contextSnapshotService.encode(snapshot)
-                val turns = history + snapshotContextTurns(snapshotJson) +
-                    ChatTurn("user", userPrompt(prompt, snapshot.quoteText), imageBase64, attachment?.mime ?: "image/jpeg", snapshot.quoteText)
+                val turns = history + dshSnapshotContextTurns(snapshotJson, decodeSnapshot) +
+                    ChatTurn("user", dshUserPrompt(prompt, snapshot.quoteText), imageBase64, attachment?.mime ?: "image/jpeg", snapshot.quoteText)
                 if (!previewOnly && requestConfig.provider == "moonshot-cn" && turns.any { turn ->
                         turn.role == "assistant" && (turn.protocolTarget != moonshotProtocolTarget(requestConfig) || turn.reasoningContent.isNullOrEmpty())
                     }) {
@@ -3272,106 +3192,4 @@ internal fun DshApp(
     }
 
 }
-
-@Composable
-private fun AttachSheet(
-    onNotes: () -> Unit,
-    onReviewSources: () -> Unit,
-    onConversationSettings: () -> Unit,
-    onCancelImport: (() -> Unit)?,
-    onImage: () -> Unit,
-    onFile: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
-        Text("资料与附件", Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.titleMedium)
-        ListItem(
-            headlineContent = { Text("引用笔记") },
-            leadingContent = { Icon(Icons.Outlined.AlternateEmail, null) },
-            modifier = Modifier.clickable(onClick = onNotes),
-        )
-        ListItem(
-            headlineContent = { Text("相册图片") },
-            leadingContent = { Icon(Icons.Outlined.Image, null) },
-            modifier = Modifier.clickable(onClick = onImage),
-        )
-        ListItem(
-            headlineContent = { Text("本地附件") },
-            supportingContent = { Text("PDF、文本或 Markdown") },
-            leadingContent = { Icon(Icons.Outlined.PictureAsPdf, null) },
-            modifier = Modifier.clickable(onClick = onFile),
-        )
-        HorizontalDivider(color = Dsh.colors.hairline)
-        ListItem(
-            headlineContent = { Text("本次使用资料") },
-            modifier = Modifier.clickable(onClick = onReviewSources),
-        )
-        ListItem(
-            headlineContent = { Text("对话设置") },
-            modifier = Modifier.clickable(onClick = onConversationSettings),
-        )
-        if (onCancelImport != null) {
-            TextButton(onClick = onCancelImport) { Text("取消正在处理的附件") }
-        }
-    }
-}
-
-@Composable
-private fun SourcesSheet(message: ChatMessage?, onOpen: (Source) -> Unit) {
-    val c = Dsh.colors
-    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-        Text("来源 · ${message?.sources?.size ?: 0}", color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(3.dp))
-        Text("来自 DeepSeek Search API 的实际网页结果", color = c.muted, fontSize = 11.sp)
-        Spacer(Modifier.height(12.dp))
-        message?.sources?.forEach { source ->
-            SourceRow(source) { onOpen(source) }
-        }
-    }
-}
-
-@Composable
-private fun MoreSheet(
-    onRename: () -> Unit,
-    onCopyAll: () -> Unit,
-    onArchive: () -> Unit,
-    onArchiveAll: () -> Unit,
-    onMove: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val c = Dsh.colors
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-        Text("更多", color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(10.dp))
-        MoreRow(Icons.Outlined.ContentCopy, "复制整段对话", onCopyAll)
-        MoreRow(Icons.Outlined.Description, "重命名对话", onRename)
-        MoreRow(Icons.Outlined.Archive, "归档对话", onArchive)
-        MoreRow(Icons.Outlined.Folder, "移动对话", onMove)
-        MoreRow(Icons.Outlined.Archive, "归档当前范围全部对话", onArchiveAll)
-        MoreRow(Icons.Outlined.DeleteOutline, "移入回收站", onDelete, danger = true)
-    }
-}
-
-@Composable
-private fun MoreRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    onClick: () -> Unit,
-    danger: Boolean = false,
-) {
-    val c = Dsh.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(17.dp), tint = if (danger) MaterialTheme.colorScheme.error else c.muted)
-        Spacer(Modifier.width(10.dp))
-        Text(title, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, fontSize = 12.5.sp)
-    }
-}
-
 
