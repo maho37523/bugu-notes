@@ -69,6 +69,7 @@ internal fun TranscriptSheet(
     repository: NotesRepository,
     onDismiss: () -> Unit,
     onReorganize: (() -> Unit)?,
+    persistBeforeWrite: suspend () -> Boolean,
     onWrittenToBody: (String) -> Unit,
 ) {
     val c = Dsh.colors
@@ -229,7 +230,12 @@ internal fun TranscriptSheet(
                     showWriteChoices = false
                     scope.launch {
                         val updated = withContext(Dispatchers.IO) {
-                            repository.applyTranscriptToBody(noteId, TranscriptWriteMode.Append)
+                            TranscriptWriteBackSync.persistThenApply(
+                                persistBeforeWrite,
+                                repository,
+                                noteId,
+                                TranscriptWriteMode.Append,
+                            )
                         }
                         if (updated != null) {
                             onWrittenToBody(updated.content)
@@ -256,7 +262,12 @@ internal fun TranscriptSheet(
                     showReplaceConfirm = false
                     scope.launch {
                         val updated = withContext(Dispatchers.IO) {
-                            repository.applyTranscriptToBody(noteId, TranscriptWriteMode.Replace)
+                            TranscriptWriteBackSync.persistThenApply(
+                                persistBeforeWrite,
+                                repository,
+                                noteId,
+                                TranscriptWriteMode.Replace,
+                            )
                         }
                         if (updated != null) {
                             onWrittenToBody(updated.content)

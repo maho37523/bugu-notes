@@ -34,7 +34,6 @@ import com.dspro.android.ui.paperAccentText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import com.dspro.android.ai.GhostTriggerGuard
 import com.dspro.android.ai.InlineBusParser
 import com.dspro.android.ui.chaos.insertCalendarEvent
 import androidx.compose.ui.Alignment
@@ -337,7 +336,6 @@ internal fun ContinuousNoteEditor(
     onCollaborate: (TextFieldValue) -> Unit,
     onMarkdownGuide: () -> Unit = {},
     onDerived: () -> Unit = {},
-    ghostRequest: (suspend (String, String) -> String?)? = null,
     undoOverlay: @Composable () -> Unit = {},
     onImageExport: (com.dspro.android.data.notes.AttachmentEntity) -> Unit = {},
     onImageReplace: (AttachmentInsertion) -> Unit = {},
@@ -390,46 +388,7 @@ internal fun ContinuousNoteEditor(
     val lineStart = field.text.lastIndexOf('\n', field.selection.min - 1) + 1
     val lineEnd = field.text.indexOf('\n', lineStart).takeIf { it >= 0 } ?: field.text.length
     val line = field.text.substring(lineStart, lineEnd)
-    val latestGhostRequest by rememberUpdatedState(ghostRequest)
-    val latestEditorFocused by rememberUpdatedState(editorFocused)
-    val ink = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.38f)
-    val scope = rememberCoroutineScope()
-    var suggestion by remember(document) { mutableStateOf<PaperSuggestion?>(null) }
-    var pendingGhost by remember(document) { mutableStateOf<Job?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
-
-    fun invalidateSuggestion() {
-        pendingGhost?.cancel()
-        pendingGhost = null
-        suggestion = null
-    }
-
-    fun acceptSuggestion(phraseOnly: Boolean = false) {
-        val ready = suggestion ?: return
-        invalidateSuggestion()
-        if (document.value != ready.snapshot) return
-        val insertion = if (phraseOnly) GhostTriggerGuard.phrase(ready.text) else ready.text
-        document.insertAt(ready.snapshot.selection.start, insertion)
-    }
-
-    LaunchedEffect(document, field, isEditing, editorFocused, scrolling, ghostRequest != null, ink) {
-        invalidateSuggestion()
-        if (!isEditing || !editorFocused || scrolling || !field.selection.collapsed || field.composition != null || latestGhostRequest == null) {
-            return@LaunchedEffect
-        }
-        val at = field.selection.start
-        val prefix = field.text.substring(0, at)
-        val suffix = field.text.substring(at)
-        if (!GhostTriggerGuard.shouldTrigger(prefix, suffix)) return@LaunchedEffect
-        pendingGhost = scope.launch {
-            delay(900)
-            if (latestScrolling) return@launch
-            val result = latestGhostRequest?.invoke(prefix, suffix)
-            if (!result.isNullOrBlank() && document.value == field && !latestScrolling && latestEditorFocused && latestGhostRequest != null) {
-                suggestion = PaperSuggestion(field, result, ink)
-            }
-        }
-    }
 
     var imageSelection by remember(document) { mutableStateOf<ImageSpanSelection?>(null) }
     val selectedAttachment = remember(imageSelection, attachments) {
@@ -456,15 +415,14 @@ internal fun ContinuousNoteEditor(
         Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth()) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
                 header()
-                val showSuggestion = suggestion?.takeIf { it.snapshot == field && !scrolling && isEditing }
-                val updateFocus: (Boolean) -> Unit = { editorFocused = it; if (!it) invalidateSuggestion() }
+                val updateFocus: (Boolean) -> Unit = { editorFocused = it }
                 if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(
                         document, attachments, attachmentFiles,
                         isEditing = isEditing, focusBody = focusBody, onFocusApplied = onFocusApplied,
                         onEditAt = onEditBody, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-                        onFocus = updateFocus, suggestion = showSuggestion, paperInlineAction = inlineAction,
-                        onInteraction = ::invalidateSuggestion, onAcceptSuggestion = { acceptSuggestion() },
+                        onFocus = updateFocus, suggestion = null, paperInlineAction = inlineAction,
+                        onInteraction = {}, onAcceptSuggestion = {},
                         imageSelection = imageSelection,
                         onImageSelection = { imageSelection = it },
                         imageToolbar = { selection, barModifier ->
@@ -487,7 +445,7 @@ internal fun ContinuousNoteEditor(
                     )
                 } else {
                     ComposeNoteBody(document, isEditing, focusBody, onFocusApplied, onEditBody, updateFocus,
-                        showSuggestion, inlineAction, onAcceptSuggestion = { acceptSuggestion() })
+                        null, inlineAction, onAcceptSuggestion = {})
                 }
                 Spacer(Modifier.height(96.dp))
             }
@@ -642,18 +600,6 @@ internal fun ContinuousNoteEditor(
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.paperAccentText),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) { Text("✦ AI", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
-                }
-            }
-        }
-        if (isEditing && !scrolling && suggestion?.snapshot == field && editorFocused) {
-            Surface(
-                modifier = Modifier.padding(vertical = 4.dp).height(34.dp),
-                shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    GhostAction("⇥ 采纳整句", "采纳整句") { acceptSuggestion() }
-                    GhostAction("+ 采纳词组", "采纳词组") { acceptSuggestion(phraseOnly = true) }
-                    GhostAction("×", "关闭预测", ::invalidateSuggestion)
                 }
             }
         }
@@ -1046,14 +992,3 @@ internal fun wrapLongAsciiRuns(rendered: AnnotatedString, original: String): Tra
     })
 }
 
-@Composable
-private fun GhostAction(label: String, description: String, click: () -> Unit) {
-    Box(
-        Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = click)
-            .semantics { contentDescription = description }.padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary)
-    }
-}

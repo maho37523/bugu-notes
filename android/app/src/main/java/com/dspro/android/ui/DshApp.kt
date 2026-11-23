@@ -309,6 +309,7 @@ internal fun DshApp(
     var filedReply by remember { mutableStateOf<Pair<ReplyFiling, com.dspro.android.data.notes.NoteEntity>?>(null) }
     var showNotePicker by remember { mutableStateOf(false) }
     var notePickerMode by remember { mutableStateOf("reference") }
+    val libraryNoteRows by notesViewModel.libraryNoteRows.collectAsStateWithLifecycle()
     val noteItems by notesViewModel.items.collectAsStateWithLifecycle()
     val pickerNoteItems by notesViewModel.pickerItems.collectAsStateWithLifecycle()
     val pickerFolders by notesViewModel.folders.collectAsStateWithLifecycle()
@@ -2014,9 +2015,7 @@ internal fun DshApp(
                                 )
                             }
                             else -> {
-                        val noteRows by remember(notesRepository, activeProjectId) {
-                            notesRepository.observeLibraryNoteRows(activeProjectId)
-                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                        val noteRows = libraryNoteRows
                         val visibleChats = when (librarySection) {
                             LibrarySection.Library -> sessions.filter { it.boundNoteId == null && it.projectId == activeProjectId && !it.archived && !it.deleted }
                                 .map { row -> titlesById[row.id]?.let { row.copy(title = it) } ?: row }
@@ -2629,7 +2628,6 @@ internal fun DshApp(
             visibleItems = sidebarItems + WorkspaceSidebarItem.Trash, dark = dark,
             trashCount = trashedNotes.size + standaloneTrash.size,
             onSelect = ::selectWorkspaceItem,
-            onHome = ::returnToMainWorkspace,
             onToggleDark = onToggleDark,
         )
     }) { openDrawer ->

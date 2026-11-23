@@ -22,17 +22,6 @@ interface TranscriptDao {
     @Query("SELECT * FROM note_transcripts WHERE noteId = :noteId")
     suspend fun getByNoteId(noteId: String): NoteTranscriptEntity?
 
-    @Query(
-        """
-        UPDATE note_transcripts SET noteId = :newNoteId, updatedAt = :updatedAt
-        WHERE noteId = :oldNoteId
-        """,
-    )
-    suspend fun rebindNoteId(oldNoteId: String, newNoteId: String, updatedAt: Long)
-
     @Query("DELETE FROM note_transcripts WHERE noteId = :noteId")
     suspend fun deleteByNoteId(noteId: String)
-
-    @Query("DELETE FROM note_transcripts WHERE noteId IN (:noteIds)")
-    suspend fun deleteByNoteIds(noteIds: List<String>)
 }

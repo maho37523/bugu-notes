@@ -442,8 +442,8 @@ internal class CloudAsrClient(
                 connection.apply {
                     requestMethod = "POST"
                     instanceFollowRedirects = false
-                    connectTimeout = 30_000
-                    readTimeout = 180_000
+                    connectTimeout = 15_000
+                    readTimeout = 60_000
                     useCaches = false
                     doOutput = true
                     setRequestProperty("Authorization", "Bearer ${config.apiKey}")

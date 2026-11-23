@@ -225,19 +225,23 @@ internal fun NoteEditorScreen(
     val storedNote by remember(repository, noteId) { repository.observeNote(noteId) }.collectAsStateWithLifecycle(initialValue = null)
     val transcriptMeta by repository.observeTranscriptMeta(noteId).collectAsStateWithLifecycle(initialValue = null)
     var showTranscriptSheet by remember(noteId) { mutableStateOf(false) }
-    var reorganizingTranscript by remember(noteId) { mutableStateOf(false) }
+    val distillProgress by chaos?.distillProgress?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(emptyMap()) }
+    val reorganizingTranscript = noteId in distillProgress
     val updatedAt = storedNote?.updatedAt
+    LaunchedEffect(noteId, storedNote?.mediaType, storedNote?.localMediaUri, storedNote?.isChaosEntry, transcriptMeta) {
+        if (newDraft != null || transcriptMeta != null) return@LaunchedEffect
+        val note = storedNote ?: return@LaunchedEffect
+        val media = note.mediaType in setOf("VIDEO", "AUDIO") || note.localMediaUri != null
+        if (!media && !note.isChaosEntry) return@LaunchedEffect
+        withContext(Dispatchers.IO) { repository.backfillTranscriptFromCache(noteId) }
+    }
     val folders by repository.folders.collectAsStateWithLifecycle(initialValue = emptyList())
     val groupLabel = folders.firstOrNull { it.id == folderId }?.name ?: "未分组"
     var showDerived by remember(noteId) { mutableStateOf(false) }
     var derivedLoading by remember(noteId) { mutableStateOf(false) }
-    var fastEnabled by remember(chaos) { mutableStateOf(false) }
     var distillEnabled by remember(chaos) { mutableStateOf(false) }
     LaunchedEffect(chaos) {
-        withContext(Dispatchers.IO) { (chaos?.canPredict() == true) to (chaos?.canDistill() == true) }.let { (fast, main) ->
-            fastEnabled = fast
-            distillEnabled = main
-        }
+        distillEnabled = withContext(Dispatchers.IO) { chaos?.canDistill() == true }
     }
     val derived = remember(storedNote?.derivedJson) { com.dspro.android.ai.ChaosDerived.cached(storedNote?.derivedJson) }
     var matchedDerivedText by remember(noteId) { mutableStateOf<Pair<String, String>?>(null) }
@@ -820,9 +824,7 @@ internal fun NoteEditorScreen(
                                     onClick = {
                                         showMore = false
                                         if (reorganizingTranscript) return@DropdownMenuItem
-                                        reorganizingTranscript = true
                                         chaos.distillChaosItem(noteId, force = true)
-                                        reorganizingTranscript = false
                                     },
                                 )
                             }
@@ -923,9 +925,6 @@ internal fun NoteEditorScreen(
                         onImageReplace = { insertion -> launchAttachmentPicker(insertion, "image/*") },
                         onMarkdownGuide = ::openGuide,
                         onDerived = ::openDerived,
-                        ghostRequest = if (fastEnabled && chaos != null && !showDerived && collaboration == null) {
-                            { prefix, suffix -> chaos.predictGhostText(noteId, projectId, title, prefix, suffix, storedNote?.summary80) }
-                        } else null,
                         onCollaborate = { field ->
                             undoSnapshot = null
                             collaboration = NoteCollaborationCapture(field)
@@ -1245,15 +1244,12 @@ internal fun NoteEditorScreen(
             onDismiss = { showTranscriptSheet = false },
             onReorganize = if (storedNote?.isChaosEntry == true && chaos != null) {
                 {
-                    if (!reorganizingTranscript) {
-                        reorganizingTranscript = true
-                        chaos.distillChaosItem(noteId, force = true)
-                        reorganizingTranscript = false
-                    }
+                    if (!reorganizingTranscript) chaos.distillChaosItem(noteId, force = true)
                 }
             } else {
                 null
             },
+            persistBeforeWrite = { trySave() },
             onWrittenToBody = { content ->
                 val current = document
                 if (current != null) {

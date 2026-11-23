@@ -82,7 +82,11 @@ class AppContainer(context: Context) {
     }
 
     private val database = NotesDatabase.create(context.applicationContext)
-    val notesRepository = NotesRepository(database, context.applicationContext.filesDir)
+    val notesRepository = NotesRepository(database, context.applicationContext.filesDir).also { repo ->
+        val cacheDir = context.applicationContext.cacheDir.resolve("asr_transcripts")
+        val cache = com.dspro.android.media.asr.LocalTranscriptCache(cacheDir)
+        repo.cachedTranscriptLookup = cache::getForCapture
+    }
     val projectsRepository = ProjectsRepository(database)
     val chatRepository = ChatRepository(database)
     internal val noteReminders = NoteReminderScheduler(context.applicationContext, notesRepository)

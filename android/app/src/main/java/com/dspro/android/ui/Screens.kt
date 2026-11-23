@@ -1,12 +1,17 @@
 package com.dspro.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
@@ -25,21 +30,20 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dspro.android.data.AutomationTask
-import com.dspro.android.data.PluginInfo
+import com.dspro.android.ui.settings.PlatformPassportEntry
 
 @Composable
 fun SimpleTopBar(
@@ -76,193 +80,23 @@ fun SimpleTopBar(
 }
 
 @Composable
-fun TasksScreen(
-    tasks: List<AutomationTask>,
-    onToggle: (AutomationTask) -> Unit,
-    onNew: () -> Unit,
-    onBack: () -> Unit,
-    onMenu: (() -> Unit)?,
-) {
-    val c = Dsh.colors
-    Column(Modifier.fillMaxSize().background(c.main)) {
-        SimpleTopBar("自动化任务", onBack = onBack, onMenu = onMenu, action = {
-            DshPill(
-                text = "新建",
-                leading = { Icon(Icons.Outlined.Add, null, Modifier.size(12.dp), tint = c.accent) },
-                onClick = onNew,
-            )
-        })
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(
-                Modifier.widthIn(max = 780.dp).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item {
-                    Text("定时任务", color = MaterialTheme.colorScheme.onSurface, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
-                    Spacer(Modifier.height(4.dp))
-                    Text("用一句话创建，到点自动执行。", color = c.muted, fontSize = 11.5.sp)
-                    Spacer(Modifier.height(16.dp))
-                }
-                items(tasks, key = { it.id }) { task ->
-                    TaskCard(task, onToggle = { onToggle(task) })
-                }
-                item {
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        color = c.chipBg,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, c.hairline),
-                        modifier = Modifier.fillMaxWidth().clickable { onNew() },
-                    ) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp), tint = c.muted)
-                            Spacer(Modifier.width(9.dp))
-                            Text("新建一个任务", color = c.muted, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskCard(task: AutomationTask, onToggle: () -> Unit) {
-    val c = Dsh.colors
-    Surface(
-        color = c.surface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, c.hairline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(c.chipBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (task.active) Icons.Outlined.Schedule else Icons.Outlined.PauseCircle,
-                        null,
-                        Modifier.size(17.dp),
-                        tint = if (task.active) c.accent else c.subtle,
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(task.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(2.dp))
-                    Text(task.schedule, color = c.muted, fontSize = 10.5.sp)
-                }
-                Switch(
-                    checked = task.active,
-                    onCheckedChange = { onToggle() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = c.accent,
-                        uncheckedThumbColor = c.subtle,
-                        uncheckedTrackColor = c.chipBg,
-                        uncheckedBorderColor = c.hairlineStrong,
-                    ),
-                    modifier = Modifier.height(24.dp),
-                )
-            }
-            Spacer(Modifier.height(9.dp))
-            Text(task.prompt, color = c.muted, fontSize = 11.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(9.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(if (task.active) Icons.Outlined.CheckCircle else Icons.Outlined.PauseCircle, null, Modifier.size(12.dp), tint = c.subtle)
-                Text(task.lastRun, color = c.subtle, fontSize = 9.5.sp)
-                Spacer(Modifier.weight(1f))
-                Text(if (task.active) "进行中" else "已暂停", color = if (task.active) c.accent else c.subtle, fontSize = 9.5.sp)
-            }
-        }
-    }
-}
-
-@Composable
-fun PluginsScreen(
-    plugins: List<PluginInfo>,
-    onToggle: (PluginInfo) -> Unit,
-    onBack: () -> Unit,
-    onMenu: (() -> Unit)?,
-) {
-    val c = Dsh.colors
-    Column(Modifier.fillMaxSize().background(c.main)) {
-        SimpleTopBar("插件", onBack = onBack, onMenu = onMenu)
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(
-                Modifier.widthIn(max = 780.dp).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                item {
-                    Text("插件", color = MaterialTheme.colorScheme.onSurface, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
-                    Spacer(Modifier.height(4.dp))
-                    Text("连接数据与工具，让回答有据可查。", color = c.muted, fontSize = 11.5.sp)
-                    Spacer(Modifier.height(16.dp))
-                }
-                items(plugins, key = { it.id }) { plugin ->
-                    Surface(
-                        color = c.surface,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, c.hairline),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(c.chipBg),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(pluginIcon(plugin.icon), null, Modifier.size(17.dp), tint = c.muted)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(plugin.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text(plugin.description, color = c.muted, fontSize = 10.5.sp, lineHeight = 16.sp)
-                            }
-                            Switch(
-                                checked = plugin.enabled,
-                                onCheckedChange = { onToggle(plugin) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = c.accent,
-                                    uncheckedThumbColor = c.subtle,
-                                    uncheckedTrackColor = c.chipBg,
-                                    uncheckedBorderColor = c.hairlineStrong,
-                                ),
-                                modifier = Modifier.height(24.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun pluginIcon(name: String): ImageVector = when (name) {
-    "file" -> Icons.Outlined.Description
-    "globe" -> Icons.Outlined.Language
-    "calendar" -> Icons.Outlined.CalendarMonth
-    "code" -> Icons.Outlined.Code
-    else -> Icons.Outlined.Extension
-}
-
-@Composable
-fun SettingsScreen(
-    dark: Boolean,
-    onToggleDark: () -> Unit,
+internal fun SettingsScreen(
+    onCreationSettings: () -> Unit,
+    onKnowledgeSettings: (() -> Unit)? = null,
+    appearance: AppThemeConfig,
+    onThemeStyle: (AppThemeStyle) -> Unit,
+    onDarkMode: (AppDarkMode) -> Unit,
+    onFontStyle: (AppFontStyle) -> Unit,
     memory: Boolean,
     onToggleMemory: () -> Unit,
     onMemory: () -> Unit,
     onGlobalMemory: () -> Unit,
     inProject: Boolean,
     onApi: () -> Unit,
+    asrModels: com.dspro.android.media.asr.AsrModelManager,
+    asrStore: com.dspro.android.data.ApiConfigStore,
+    cloudAsr: com.dspro.android.media.asr.CloudAsrEngine,
+    showAsrModels: Boolean,
     onBackupExport: () -> Unit,
     onBackupImport: () -> Unit,
     onMarkdownImport: () -> Unit,
@@ -278,52 +112,37 @@ fun SettingsScreen(
         SimpleTopBar("设置", onBack = onBack, onMenu = onMenu)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
-                Modifier.widthIn(max = 780.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth(),
+                state = rememberLazyListState(if (showAsrModels) 2 else 0),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 item {
-                    Text("设置", color = MaterialTheme.colorScheme.onSurface, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+                    PlatformPassportEntry()
+                    Spacer(Modifier.height(18.dp))
+                }
+                item {
+                    AppearanceSettings(appearance, onThemeStyle, onDarkMode, onFontStyle)
+                    Spacer(Modifier.height(18.dp))
+                }
+                item(key = "offline-asr-models") {
+                    AsrSettingsPanel(asrStore, cloudAsr, asrModels)
+                    Spacer(Modifier.height(18.dp))
+                }
+                item {
+                    TextButton(onClick = onCreationSettings) { Text("创作与列表：启动页面、保存位置、长按行为") }
                     Spacer(Modifier.height(18.dp))
                     SectionLabel("记忆")
                     SettingsGroup {
                         SettingsRow(
-                            icon = Icons.Outlined.AutoAwesome,
-                            title = "全局记忆",
-                            subtitle = "用于未分类中的对话",
-                            trailing = { Icon(Icons.Outlined.ChevronRight, null, Modifier.size(13.dp), tint = c.subtle) },
-                            onClick = onGlobalMemory,
-                        )
-                        if (inProject) SettingsRow(
-                            icon = Icons.Outlined.AutoAwesome,
-                            title = "项目记忆",
-                            subtitle = "仅用于当前项目",
-                            onClick = onMemory,
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    SectionLabel("API 与模型")
-                    SettingsGroup {
-                        SettingsRow(
-                            icon = Icons.Outlined.Key,
-                            title = "API 设置",
-                            subtitle = "配置后才能请求真实模型",
-                            trailing = { Icon(Icons.Outlined.ChevronRight, null, Modifier.size(13.dp), tint = c.subtle) },
-                            onClick = onApi,
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    SectionLabel("外观")
-                    SettingsGroup {
-                        SettingsRow(
-                            icon = Icons.Outlined.Settings,
-                            title = "深色模式",
-                            subtitle = "跟随 DSH 的夜间配色",
+                            icon = Icons.Outlined.SmartToy,
+                            title = "在对话中使用记忆",
+                            subtitle = "全局记忆用于未分类，项目记忆用于所属项目",
                             trailing = {
                                 Switch(
-                                    checked = dark,
-                                    onCheckedChange = { onToggleDark() },
+                                    checked = memory,
+                                    onCheckedChange = { onToggleMemory() },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
+                                        checkedThumbColor = c.onPrimary,
                                         checkedTrackColor = c.accent,
                                         uncheckedThumbColor = c.subtle,
                                         uncheckedTrackColor = c.chipBg,
@@ -332,6 +151,38 @@ fun SettingsScreen(
                                     modifier = Modifier.height(24.dp),
                                 )
                             },
+                        )
+                        SettingsRow(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "全局记忆",
+                            subtitle = "用于未分类中的对话",
+                            trailing = { Icon(Icons.Outlined.ChevronRight, null, Modifier.size(13.dp), tint = c.subtle) },
+                            onClick = onGlobalMemory,
+                        )
+
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    if (inProject) {
+                        SectionLabel("当前项目")
+                        SettingsGroup {
+                        if (inProject) SettingsRow(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "项目记忆",
+                            subtitle = "仅用于当前项目",
+                            onClick = onMemory,
+                        )
+                            if (onKnowledgeSettings != null) SettingsRow(Icons.Outlined.Folder, "知识库", "关联目录与排除资料", onClick = onKnowledgeSettings)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    SectionLabel("AI 模型与连接")
+                    SettingsGroup {
+                        SettingsRow(
+                            icon = Icons.Outlined.Key,
+                            title = "AI 模型与连接",
+                            subtitle = "能力槽位、API Key 与 ChatGPT 订阅",
+                            trailing = { Icon(Icons.Outlined.ChevronRight, null, Modifier.size(13.dp), tint = c.subtle) },
+                            onClick = onApi,
                         )
                     }
                     Spacer(Modifier.height(16.dp))
@@ -340,29 +191,6 @@ fun SettingsScreen(
                         SettingsRow(Icons.Outlined.Archive, "导出完整备份", "包含笔记、对话、记忆、附件与草稿", onClick = onBackupExport)
                         SettingsRow(Icons.Outlined.Description, "导入备份", "查看备份内容后，再确认替换当前数据", onClick = onBackupImport)
                         SettingsRow(Icons.Outlined.Description, "导入 Markdown 文件", "保存到当前工作区和选中文件夹", onClick = onMarkdownImport)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    SectionLabel("对话")
-                    SettingsGroup {
-                        SettingsRow(
-                            icon = Icons.Outlined.SmartToy,
-                            title = "记忆",
-                            subtitle = "跨对话记住偏好与项目",
-                            trailing = {
-                                Switch(
-                                    checked = memory,
-                                    onCheckedChange = { onToggleMemory() },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = c.accent,
-                                        uncheckedThumbColor = c.subtle,
-                                        uncheckedTrackColor = c.chipBg,
-                                        uncheckedBorderColor = c.hairlineStrong,
-                                    ),
-                                    modifier = Modifier.height(24.dp),
-                                )
-                            },
-                        )
                     }
                     Spacer(Modifier.height(16.dp))
                     SectionLabel("关于")
@@ -375,7 +203,11 @@ fun SettingsScreen(
                         })
                     }
                     Spacer(Modifier.height(24.dp))
-                    Text("布谷笔记 · AI 笔记与对话", color = c.muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DshWordmark()
+                        Text("AI 笔记与对话", color = c.muted, style = MaterialTheme.typography.labelSmall)
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
             }
@@ -392,6 +224,91 @@ private fun SectionLabel(text: String) {
         letterSpacing = 0.7.sp,
         modifier = Modifier.padding(start = 3.dp, bottom = 6.dp),
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppearanceSettings(
+    appearance: AppThemeConfig,
+    onThemeStyle: (AppThemeStyle) -> Unit,
+    onDarkMode: (AppDarkMode) -> Unit,
+    onFontStyle: (AppFontStyle) -> Unit,
+) {
+    val dark = Dsh.dark
+    val modes = AppDarkMode.entries
+    SectionLabel("外观与主题")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        modes.forEachIndexed { index, mode ->
+            SegmentedButton(
+                selected = appearance.darkMode == mode,
+                onClick = { onDarkMode(mode) },
+                shape = SegmentedButtonDefaults.itemShape(index, modes.size),
+                icon = {},
+            ) {
+                Text(mode.label, textAlign = TextAlign.Center)
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppThemeStyle.entries.forEach { style ->
+            val preview = style.palette(dark)
+            val selected = appearance.style == style
+            val shape = RoundedCornerShape(12.dp)
+            Surface(
+                modifier = Modifier.weight(1f).clip(shape).selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    onClick = { onThemeStyle(style) },
+                ),
+                color = preview.background,
+                contentColor = preview.onSurface,
+                shape = shape,
+                border = BorderStroke(
+                    if (selected) 2.dp else 1.dp,
+                    if (selected) preview.primary else preview.outlineVariant,
+                ),
+            ) {
+                Column(
+                    Modifier.heightIn(min = 76.dp).padding(horizontal = 4.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
+                ) {
+                    Box(Modifier.size(12.dp).background(preview.primary, CircleShape))
+                    Text(style.label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    SectionLabel("字体气质")
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppFontStyle.entries.forEach { style ->
+            val selected = appearance.fontStyle == style
+            Surface(
+                modifier = Modifier.weight(1f).clip(shape).selectable(selected, role = Role.RadioButton) {
+                    onFontStyle(style)
+                },
+                color = colors.surfaceContainer,
+                shape = shape,
+                border = BorderStroke(if (selected) 2.dp else 1.dp,
+                    if (selected) colors.primary else colors.outlineVariant),
+            ) {
+                Column(
+                    Modifier.heightIn(min = 94.dp).padding(horizontal = 6.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                ) {
+                    Text("素笺 ·\n落笔生花", fontFamily = style.titleFamily, fontSize = 16.sp,
+                        lineHeight = 22.sp, textAlign = TextAlign.Center)
+                    Text(style.label, fontFamily = style.bodyFamily, style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
 }
 
 @Composable

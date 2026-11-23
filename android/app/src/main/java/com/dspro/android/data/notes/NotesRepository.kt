@@ -45,6 +45,7 @@ class NotesRepository(private val database: NotesDatabase) {
     internal val distillTasks = NoteDistillTasks()
     private val trashLock = Mutex()
     private var mediaRoot: File? = null
+    internal var cachedTranscriptLookup: (String) -> String? = { null }
 
     internal constructor(database: NotesDatabase, filesDir: File) : this(database) {
         mediaRoot = filesDir
@@ -122,6 +123,16 @@ class NotesRepository(private val database: NotesDatabase) {
     internal suspend fun persistTranscriptCapture(capture: TranscriptCapture) = database.withTransaction {
         val existing = transcriptDao.getByNoteId(capture.noteId)
         transcriptDao.upsert(TranscriptPersistence.toEntity(capture, existing))
+    }
+
+    internal fun transcriptBackfillCapture(noteId: String, cachedText: String?): TranscriptCapture? =
+        TranscriptCacheBackfill.capture(noteId, cachedText)
+
+    suspend fun backfillTranscriptFromCache(noteId: String): Boolean {
+        if (transcriptDao.getByNoteId(noteId) != null) return true
+        val capture = transcriptBackfillCapture(noteId, cachedTranscriptLookup(noteId)) ?: return false
+        persistTranscriptCapture(capture)
+        return true
     }
 
     suspend fun applyTranscriptToBody(

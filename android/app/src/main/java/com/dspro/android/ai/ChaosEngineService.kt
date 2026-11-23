@@ -116,9 +116,10 @@ internal class ChaosEngineService(
 
     fun cancelDistill(noteId: String) {
         if (!cancelling.add(noteId)) return
+        captures.remove(noteId)?.cancel()
+        progresses.update { it - noteId }
         scope.launch {
             try {
-                captures[noteId]?.join()
                 recover {
                     notes.distillTasks.stop(noteId) {
                         val note = dao.getNote(noteId) ?: return@stop
@@ -378,27 +379,7 @@ internal class ChaosEngineService(
             latest.archivedAt == null && latest.distillStatus == "PENDING") { "条目已更新，请重试" }
     }
 
-    fun canPredict(): Boolean = backgroundConfig() != null
-
     fun canDistill(): Boolean = runCatching { mainDistillConfig(loadConfig()) }.isSuccess
-
-    suspend fun predictGhostText(
-        noteId: String, projectId: String?, title: String, prefix: String, suffix: String, summary80: String?,
-    ): String? {
-        if (!GhostTriggerGuard.shouldTrigger(prefix, suffix)) return null
-        val config = backgroundConfig() ?: return null
-        val historyTitle = title.trim().firstCharacters(80)
-        val term = GhostTriggerGuard.historyTerm(prefix)
-        val history = if (historyTitle.isEmpty() && term.isEmpty()) null else try {
-            dao.ghostHistory(noteId, projectId, historyTitle, term)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            null
-        }
-        return DeepSeekClient(config).completeTelegraphic(GHOST_SYSTEM, ghostContext(prefix, suffix, summary80, history),
-            maxTokens = GHOST_MAX_TOKENS, temperature = 0.12f).getOrNull()?.let { ghostCompletion(it, prefix, suffix) }
-    }
 
     fun syncDerivedBlocks(noteId: String, fullText: String, onResult: (Boolean) -> Unit) {
         scope.launch {
@@ -427,8 +408,6 @@ internal class ChaosEngineService(
             onResult(success && refreshed)
         }
     }
-
-    private fun backgroundConfig(): ApiConfig? = runCatching { chaosRequestConfig(loadConfig()) }.getOrNull()
 
     private suspend fun recover(action: suspend () -> Unit): Boolean = try {
         action()

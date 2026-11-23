@@ -40,8 +40,8 @@ class CloudAsrEngineAndParserTest {
             assertTrue(request.form.contains("name=\"model\"\r\n\r\nXingChenAGI/XingChenASR-V3.2-Ultra"))
             assertTrue(request.form.contains("filename=\"audio.wav\""))
             assertTrue(request.form.contains("RIFF"))
-            assertEquals(30_000, request.connectTimeout)
-            assertEquals(180_000, request.readTimeout)
+            assertEquals(15_000, request.connectTimeout)
+            assertEquals(60_000, request.readTimeout)
             assertTrue(request.closed)
         }
         assertTrue(requests.drop(1).none { "response_format" in it.form })
