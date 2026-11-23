@@ -7,7 +7,7 @@ internal data class CapturedMediaRequest(val url: String, val headers: Map<Strin
 
 internal object PlatformMediaSniffer {
   const val XHS_PAGE_SNAPSHOT_JS = """(function() {
-    var wall = /登录后查看|验证码|滑动拼图|滑块验证|安全验证|请完成验证/;
+    var wall = /登录后查看|请登录|验证码|滑动拼图|滑块|滑块验证|拖动验证|安全验证|请完成验证|captcha|verify|secsdk|baxia|passport/;
     var wallText = (document.body && document.body.innerText || '').slice(0, 8000);
     var hitLoginWall = wall.test(wallText);
     var video = document.querySelector('video');
@@ -36,6 +36,29 @@ internal object PlatformMediaSniffer {
   } catch (e) {}
     return JSON.stringify({title: title, description: description, body: body,
       imageUrls: images, videoStreamUrl: videoStreamUrl, wallText: wallText, hitLoginWall: hitLoginWall});
+  })()"""
+
+    const val DOUYIN_PAGE_SNAPSHOT_JS = """(function() {
+    var wall = /滑块|拖动验证|安全验证|请登录|验证码|请完成验证|captcha|verify|secsdk|baxia|passport|安全校验/;
+    var wallText = (document.body && document.body.innerText || '').slice(0, 8000);
+    var hitChallenge = wall.test(wallText);
+    var video = document.querySelector('video');
+    var src = video ? (video.currentSrc || video.src || '') : '';
+    var state = window.__INITIAL_STATE__ || window._ROUTER_DATA;
+    try {
+        var result = JSON.stringify({state: state, src: src, hitChallenge: hitChallenge, wallText: wallText});
+        if (result.length <= 2500000) return result;
+    } catch (e) {}
+    return JSON.stringify({src: src, hitChallenge: hitChallenge, wallText: wallText});
+  })()"""
+
+    const val BILI_PAGE_SNAPSHOT_JS = """(function() {
+    var wall = /滑块|拖动验证|安全验证|请登录|captcha|verify|安全校验|请完成验证/;
+    var wallText = (document.body && document.body.innerText || '').slice(0, 8000);
+    var hitChallenge = wall.test(wallText);
+    var video = document.querySelector('video');
+    var src = video ? (video.currentSrc || video.src || '') : '';
+    return JSON.stringify({src: src, hitChallenge: hitChallenge, wallText: wallText});
   })()"""
 
     fun classifyStream(

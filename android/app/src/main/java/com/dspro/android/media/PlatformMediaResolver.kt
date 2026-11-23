@@ -10,9 +10,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.URI
 import java.net.URLDecoder
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 
 internal enum class ResolvedMediaType { VIDEO, IMAGE_POST, UNKNOWN, NEEDS_FOREGROUND_EXTRACT }
@@ -155,17 +159,29 @@ internal class PlatformMediaResolver(
         val platform = SocialPlatform.XHS
         val headers = platformHeaders(platform, DESKTOP_CHROME_UA)
         val result = try {
-            http.read(uri, headers, platform::acceptsPage, HTML_LIMIT,
+            http.read(
+                uri, headers, platform::acceptsPage, HTML_LIMIT,
                 cookieAllowed = { it.hostWithin("xiaohongshu.com") },
-                cookiesForHop = { cookieFor(it.toASCIIString()) })
+                cookiesForHop = { cookieFor(it.toASCIIString()) },
+                connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = FAST_HTML_READ_TIMEOUT_MS,
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            return needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书分享页读取失败（${networkReason(error)}）")
+            return if (isUnreachableNetwork(error)) {
+                networkFailure("小红书分享页读取失败（${explicitNetworkMessage(error)}）")
+            } else {
+                needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书分享页读取失败（${networkReason(error)}）")
+            }
         }
-        if (result.status !in 200..299) return needsForeground(MediaResolveError.ACCESS_BLOCKED,
-            "小红书分享页访问失败（HTTP ${result.status}），可登录后重试")
+        if (result.status !in 200..299) return when (result.status) {
+            403, 412 -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
+                "小红书分享页访问失败（HTTP ${result.status}），可在前台完成验证后重试")
+            else -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
+                "小红书分享页访问失败（HTTP ${result.status}），可登录后重试")
+        }
         val id = xhsPath.find(result.uri.path.orEmpty())?.groupValues?.get(1)
             ?: return needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书跳转后未找到笔记编号，可能触发风控")
         return parseXiaohongshu(result.body.orEmpty(), id).let { parsed ->
@@ -178,32 +194,74 @@ internal class PlatformMediaResolver(
         val platform = SocialPlatform.DOUYIN
         val headers = platformHeaders(platform, MOBILE_SAFARI_UA)
         val landing = if (douyinPath.containsMatchIn(uri.path.orEmpty())) uri else {
-            attempt { http.read(uri, headers, platform::acceptsPage, 0,
-                stopAt = { douyinPath.containsMatchIn(it.path.orEmpty()) || douyinIdQuery.containsMatchIn(it.rawQuery.orEmpty()) },
-                cookieAllowed = platform::acceptsPage, cookiesForHop = { cookieFor(it.toASCIIString()) }) }?.uri
-                ?: return needsForeground(MediaResolveError.SHARE_REDIRECT, "抖音短链跳转失败，请重试")
+            try {
+                http.read(
+                    uri, headers, platform::acceptsPage, 0,
+                    stopAt = { douyinPath.containsMatchIn(it.path.orEmpty()) || douyinIdQuery.containsMatchIn(it.rawQuery.orEmpty()) },
+                    cookieAllowed = platform::acceptsPage,
+                    cookiesForHop = { cookieFor(it.toASCIIString()) },
+                    connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
+                    readTimeoutMs = FAST_HTML_READ_TIMEOUT_MS,
+                ).uri
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                return if (isUnreachableNetwork(error)) {
+                    networkFailure("抖音短链跳转失败（${explicitNetworkMessage(error)}）")
+                } else {
+                    needsForeground(MediaResolveError.SHARE_REDIRECT, "抖音短链跳转失败（${networkReason(error)}）")
+                }
+            }
         }
         val match = douyinPath.find(landing.path.orEmpty())
         val id = match?.groupValues?.get(2) ?: douyinIdQuery.find(landing.rawQuery.orEmpty())?.groupValues?.get(1)
             ?: return needsForeground(MediaResolveError.SHARE_REDIRECT, "抖音分享链接未解析到作品编号")
         val kind = match?.groupValues?.get(1)?.let { if (it == "slides") "note" else it } ?: "video"
         val page = URI("https://www.iesdouyin.com/share/$kind/$id/")
-        val response = attempt { http.read(page, headers, platform::acceptsPage, HTML_LIMIT,
-            cookieAllowed = platform::acceptsPage, cookiesForHop = { cookieFor(it.toASCIIString()) }) }
-            ?: return needsForeground(MediaResolveError.SSR_MISSING, "抖音分享页读取失败（网络异常或超时）")
-        if (response.status !in 200..299) return needsForeground(MediaResolveError.ACCESS_BLOCKED,
-            "抖音分享页访问失败（HTTP ${response.status}），可登录后重试")
-        val resolved = parseDouyin(response.body.orEmpty(), kind == "video", id).copy(imageHeaders = headers)
-        val source = resolved.video ?: return resolved
-        val mediaHeaders = mapOf("User-Agent" to MOBILE_SAFARI_UA)
-        val final = try {
-            http.get(URI(source.url), mediaHeaders + ("Range" to "bytes=0-0"), platform::acceptsResource) { _, _, _ -> Unit }
+        val response = try {
+            http.read(
+                page, headers, platform::acceptsPage, HTML_LIMIT,
+                cookieAllowed = platform::acceptsPage,
+                cookiesForHop = { cookieFor(it.toASCIIString()) },
+                connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = FAST_HTML_READ_TIMEOUT_MS,
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            return needsForeground(MediaResolveError.VIDEO_REDIRECT,
-                "抖音视频流跳转失败（${networkReason(error)}），可保存视频后用相册导入")
+            return if (isUnreachableNetwork(error)) {
+                networkFailure("抖音分享页读取失败（${explicitNetworkMessage(error)}）")
+            } else {
+                needsForeground(MediaResolveError.SSR_MISSING, "抖音分享页读取失败（${networkReason(error)}）")
+            }
+        }
+        if (response.status !in 200..299) return when (response.status) {
+            403, 412 -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
+                "抖音分享页访问失败（HTTP ${response.status}），可在前台完成验证后重试")
+            else -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
+                "抖音分享页访问失败（HTTP ${response.status}），可登录后重试")
+        }
+        val resolved = parseDouyin(response.body.orEmpty(), kind == "video", id).copy(imageHeaders = headers)
+        val source = resolved.video ?: return resolved
+        val mediaHeaders = mapOf("User-Agent" to MOBILE_SAFARI_UA)
+        val final = try {
+            http.get(
+                URI(source.url), mediaHeaders + ("Range" to "bytes=0-0"), platform::acceptsResource,
+                connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = FAST_CDN_READ_TIMEOUT_MS,
+            ) { _, _, _ -> Unit }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            return if (isUnreachableNetwork(error)) {
+                networkFailure("抖音视频流探测失败（${explicitNetworkMessage(error)}）")
+            } else {
+                needsForeground(MediaResolveError.VIDEO_REDIRECT,
+                    "抖音视频流跳转失败（${networkReason(error)}），可保存视频后用相册导入")
+            }
         }
         if (final.status !in 200..299) return needsForeground(MediaResolveError.VIDEO_REDIRECT,
             "抖音视频流不可用（HTTP ${final.status}），可保存视频后用相册导入")
@@ -236,6 +294,17 @@ internal class PlatformMediaResolver(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         internal const val MOBILE_SAFARI_UA =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+        internal const val FAST_CONNECT_TIMEOUT_MS = 5_000
+        internal const val FAST_HTML_READ_TIMEOUT_MS = 7_000
+        internal const val FAST_CDN_READ_TIMEOUT_MS = 5_000
+        private val sessionCookieDomains = setOf(
+            "douyin.com", "iesdouyin.com", "snssdk.com", "douyinvod.com",
+            "bilibili.com", "bilivideo.com", "xiaohongshu.com", "xhscdn.com",
+        )
+        private val platformChallengePattern = Regex(
+            """滑块|拖动验证|安全验证|请登录|captcha|verify|secsdk|baxia|passport|安全校验|请完成验证""",
+            RegexOption.IGNORE_CASE,
+        )
 
         internal fun bilibiliVideoId(uri: URI): String? =
             uri.takeIf { it.hostWithin("bilibili.com") }?.path?.let(biliPath::find)?.groupValues?.get(1)
@@ -360,7 +429,11 @@ internal class PlatformMediaResolver(
             val path = uri.path.orEmpty().lowercase()
             val xhsVideo = uri.hostWithin("xhscdn.com") &&
                 (uri.host.orEmpty().startsWith("sns-video") || path.contains("/video/") || path.contains("/stream/"))
-            val douyinVideo = uri.hostWithin("douyinvod.com") || path.startsWith("/aweme/v1/play")
+            val host = uri.host.orEmpty().lowercase(Locale.ROOT)
+            val douyinVideo = uri.hostWithin("douyinvod.com") || uri.hostWithin("zjcdn.com") ||
+                host.contains("bytevcloud") ||
+                (uri.hostWithin("snssdk.com") && (path.contains("/play") || path.contains("/aweme/"))) ||
+                path.startsWith("/aweme/v1/play")
             if (path.substringAfterLast('/').substringAfterLast('.', "") in setOf("m3u8", "mpd", "m4s", "jpg", "jpeg", "webp", "png")) return null
             if (!path.endsWith(".mp4") && !(platform == SocialPlatform.XHS && xhsVideo) &&
                 !(platform == SocialPlatform.DOUYIN && douyinVideo)) return null
@@ -387,7 +460,8 @@ internal class PlatformMediaResolver(
                 }
             }
             val scopedCookie = (captureHeaders["Cookie"] ?: cookie)?.takeIf {
-                url.startsWith("https://") && it.length <= 32_768 && '\r' !in it && '\n' !in it
+                url.startsWith("https://") && mediaHostAllowsSessionCookie(url) &&
+                    it.length <= 32_768 && '\r' !in it && '\n' !in it
             }
             return MediaSource(url, if (scopedCookie.isNullOrBlank()) headers else headers + ("Cookie" to scopedCookie))
         }
@@ -416,13 +490,37 @@ internal class PlatformMediaResolver(
             runCatching { JSONObject(it.trim().trimEnd(';').trim()) }.getOrNull()
         }
 
+        internal fun snapshotHitPlatformChallenge(wallText: String): Boolean =
+            platformChallengePattern.containsMatchIn(wallText)
+
+        private fun mediaHostAllowsSessionCookie(mediaUrl: String): Boolean {
+            val host = webUri(mediaUrl)?.host.orEmpty().lowercase(Locale.ROOT)
+            return sessionCookieDomains.any { host == it || host.endsWith(".$it") }
+        }
+
         private fun needsForeground(code: MediaResolveError, message: String) =
             ResolvedMedia(ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT, failure = MediaResolveFailure(code, message))
+
+        private fun networkFailure(message: String) =
+            ResolvedMedia(ResolvedMediaType.UNKNOWN, failure = MediaResolveFailure(MediaResolveError.SHARE_REDIRECT, message))
+
+        private fun isUnreachableNetwork(error: Exception): Boolean = when (error) {
+            is UnknownHostException, is NoRouteToHostException, is ConnectException -> true
+            else -> false
+        }
 
         private fun ResolvedMedia.fail(code: MediaResolveError, message: String) =
             copy(failure = MediaResolveFailure(code, message))
 
-        private fun networkReason(error: Exception) = if (error is SocketTimeoutException) "网络超时" else "网络异常"
+        private fun explicitNetworkMessage(error: Exception) = when (error) {
+            is UnknownHostException -> "域名不可达"
+            is NoRouteToHostException -> "网络不可达"
+            is ConnectException -> "无法连接"
+            is SocketTimeoutException -> "网络超时"
+            else -> "网络异常"
+        }
+
+        private fun networkReason(error: Exception) = explicitNetworkMessage(error)
     }
 }
 

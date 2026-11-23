@@ -21,6 +21,12 @@ class PlatformMediaSnifferTest {
             StreamKind.VIDEO,
             PlatformMediaSniffer.classifyStream(SocialPlatform.DOUYIN, "https://v.douyinvod.com/real.mp4"),
         )
+        assertEquals(
+            StreamKind.VIDEO,
+            PlatformMediaSniffer.classifyStream(SocialPlatform.DOUYIN, "https://v.zjcdn.com/stream.mp4"),
+        )
+        assertTrue(PlatformMediaSniffer.DOUYIN_PAGE_SNAPSHOT_JS.contains("hitChallenge"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("secsdk"))
         assertNull(PlatformMediaSniffer.classifyStream(
             SocialPlatform.DOUYIN, "blob:https://www.douyin.com/temporary",
         ))

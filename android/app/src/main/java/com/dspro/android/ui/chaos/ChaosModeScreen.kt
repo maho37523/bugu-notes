@@ -252,15 +252,25 @@ internal fun ChaosModeScreen(
     passport?.let { PlatformPassportDialog(it, onDismiss = { passport = null }) }
     extracting?.let { (id, url) ->
         key(id, url) {
-            ForegroundMediaExtractDialog(url, onDismiss = { message ->
-                extracting = null
-                if (message != null) scope.launch { snackbar.showSnackbar(message) }
-            }, onExtracted = { payload ->
-                extracting = null
-                if (!DistillForegroundService.start(context, id, direct = payload)) {
-                    scope.launch { snackbar.showSnackbar("系统暂时无法启动整理，请再次提取") }
-                }
-            })
+            ForegroundMediaExtractDialog(
+                url,
+                onDismiss = { message ->
+                    extracting = null
+                    if (message != null) scope.launch { snackbar.showSnackbar(message) }
+                },
+                onExtracted = { payload ->
+                    extracting = null
+                    if (!DistillForegroundService.start(context, id, direct = payload)) {
+                        scope.launch { snackbar.showSnackbar("系统暂时无法启动整理，请再次提取") }
+                    }
+                },
+                onImportLocalVideo = {
+                    extracting = null
+                    importVideoFor = id
+                    runCatching { importPicker.launch(arrayOf("video/*")) }
+                        .onFailure { scope.launch { snackbar.showSnackbar("无法打开文件选择器") } }
+                },
+            )
         }
     }
 
@@ -415,10 +425,10 @@ private fun ChaosCard(
                             ) {
                                 if (needsPage && extract != null) SmallAction("前台重新捕获", selected = true, click = extract)
                                 else if (!needsPage && reExtract != null) SmallAction("前台重新捕获", click = reExtract)
-                                if (importVideo != null) SmallAction("导入已保存视频", click = importVideo)
+                                if (importVideo != null) SmallAction("从相册/文件导入视频", click = importVideo)
                                 SmallAction("重试", click = retry)
                                 if (note.sourceUrl?.let(GhostSnifferParser::platform) != null || message == PLATFORM_LOGIN_ERROR) {
-                                    SmallAction("平台通行证", click = openPassport)
+                                    SmallAction("网页会话", click = openPassport)
                                 }
                                 if (message == MODEL_REQUIRED_MESSAGE || message.contains("转写") || message.startsWith("API Key") ||
                                     message.contains("离线模型")

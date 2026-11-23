@@ -462,7 +462,7 @@ fun ApiSettingsScreen(
                             .padding(vertical = 8.dp),
                     )
                 }
-                TextButton(onClick = { showPassport = true }) { Text("平台通行证", color = scheme.onSurface) }
+                TextButton(onClick = { showPassport = true }) { Text("网页会话", color = scheme.onSurface) }
                 Spacer(Modifier.height(22.dp))
                 Text(
                     "提示：API Key 通过 Android Keystore 加密后保存在本机；请求只会发送到你填写的 Base URL。",

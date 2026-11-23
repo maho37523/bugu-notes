@@ -158,7 +158,7 @@ fun ChatGptSubscriptionPanel(
         }, enabled = !busy && account?.planEnabled == true && account.models.any { it.slug == model } &&
             state.secureStorageAvailable && current.secureStorageAvailable, modifier = Modifier.fillMaxWidth()) { Text("使用此订阅连接") }
         TextButton(onClick = { runCatching { openBrowser(CHATGPT_USAGE_URL) }.onFailure { message = "无法打开用量管理，请启用系统浏览器" } }) { Text("管理 ChatGPT 用量") }
-        TextButton(onClick = onPassport) { Text("平台通行证", color = MaterialTheme.colorScheme.onSurface) }
+        TextButton(onClick = onPassport) { Text("网页会话", color = MaterialTheme.colorScheme.onSurface) }
         if (showApiKeySwitch && onApiKey != null) {
             TextButton(onClick = onApiKey, enabled = !busy) { Text("切换到 API Key 接入设置") }
         }

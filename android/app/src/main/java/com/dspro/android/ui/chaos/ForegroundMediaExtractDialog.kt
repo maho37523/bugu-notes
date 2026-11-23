@@ -48,8 +48,8 @@ import com.dspro.android.network.GhostSnifferParser
 import com.dspro.android.network.PlatformMediaSniffer
 import com.dspro.android.network.PlatformWebViewClient
 import com.dspro.android.network.StreamKind
-import com.dspro.android.network.blockedPlatformRequest
 import com.dspro.android.network.SocialPlatform
+import com.dspro.android.network.blockedPlatformRequest
 import com.dspro.android.network.configurePlatformWebView
 import com.dspro.android.network.destroyPlatformWebView
 import com.dspro.android.network.evaluatePlatformJavascript
@@ -61,7 +61,9 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-private const val PAGE_EXTRACT_TIMEOUT_MS = 120_000L
+private const val DEFAULT_EXTRACT_TIMEOUT_MS = 20_000L
+private const val CHALLENGE_EXTRACT_TIMEOUT_MS = 90_000L
+private const val GENTLE_HINT_DELAY_MS = 10_000L
 private const val AUDIO_SNAPSHOT_JS = """(function() {
     var audio = document.querySelector('audio');
     var flags = /付费试听|购买后收听|订阅后收听|登录后收听|subscribers only/i;
@@ -70,22 +72,13 @@ private const val AUDIO_SNAPSHOT_JS = """(function() {
         src: audio ? (audio.currentSrc || audio.src || '') : ''
     });
 })()"""
-private const val VIDEO_SNAPSHOT_JS = """(function() {
-    var video = document.querySelector('video');
-    var src = video ? (video.currentSrc || video.src || '') : '';
-    var state = window.__INITIAL_STATE__ || window._ROUTER_DATA;
-    try {
-        var result = JSON.stringify({state: state, src: src});
-        if (result.length <= 2500000) return result;
-    } catch (e) {}
-    return JSON.stringify({src: src});
-})()"""
 
 @Composable
 internal fun ForegroundMediaExtractDialog(
     pageUrl: String,
     onDismiss: (String?) -> Unit,
     onExtracted: (DirectMediaPayload) -> Unit,
+    onImportLocalVideo: (() -> Unit)? = null,
 ) {
     val platform = remember(pageUrl) { GhostSnifferParser.platform(pageUrl) }
     val podcast = remember(pageUrl) { PodcastLinkResolver.platformTitle(pageUrl) }
@@ -93,12 +86,17 @@ internal fun ForegroundMediaExtractDialog(
     val audioRequest = remember(pageUrl) { AtomicReference<String?>() }
     val dismiss by rememberUpdatedState(onDismiss)
     val deliver by rememberUpdatedState(onExtracted)
+    val importLocal by rememberUpdatedState(onImportLocalVideo)
     val finished = remember(pageUrl) { AtomicBoolean() }
     val handler = remember(pageUrl) { Handler(Looper.getMainLooper()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val background = MaterialTheme.colorScheme.surface.toArgb()
+    val hintColors = MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
     var web by remember(pageUrl) { mutableStateOf<WebView?>(null) }
     var ready by remember(pageUrl) { mutableStateOf(false) }
+    var challenge by remember(pageUrl) { mutableStateOf(false) }
+    var gentleHint by remember(pageUrl) { mutableStateOf(false) }
+    var timedOut by remember(pageUrl) { mutableStateOf(false) }
 
     fun release(rendererGone: Boolean = false) {
         val view = web ?: return
@@ -125,8 +123,16 @@ internal fun ForegroundMediaExtractDialog(
                     url, cookie, view.settings.userAgentString, referer,
                 ).headers
             }.orEmpty()
+            CookieManager.getInstance().flush()
             release()
             deliver(DirectMediaPayload(pageUrl, streamUrl, cookie, headers, pageExtractJson))
+        }
+    }
+
+    fun noteChallenge(wallText: String, fromWallFlag: Boolean) {
+        if (fromWallFlag || wallText.isNotBlank() && PlatformMediaResolver.snapshotHitPlatformChallenge(wallText)) {
+            challenge = true
+            gentleHint = false
         }
     }
 
@@ -140,9 +146,18 @@ internal fun ForegroundMediaExtractDialog(
             release()
         }
     }
-    LaunchedEffect(pageUrl) {
-        delay(PAGE_EXTRACT_TIMEOUT_MS)
-        close("页面提取超时，可以重试")
+    LaunchedEffect(pageUrl, challenge) {
+        delay(if (challenge) CHALLENGE_EXTRACT_TIMEOUT_MS else DEFAULT_EXTRACT_TIMEOUT_MS)
+        if (!finished.get()) {
+            timedOut = true
+            gentleHint = true
+            close("页面提取超时，可以重试")
+        }
+    }
+    LaunchedEffect(pageUrl, ready, challenge) {
+        if (!ready || challenge) return@LaunchedEffect
+        delay(GENTLE_HINT_DELAY_MS)
+        if (!finished.get() && !challenge) gentleHint = true
     }
     LaunchedEffect(web, ready, pageUrl) {
         val view = web ?: return@LaunchedEffect
@@ -152,11 +167,18 @@ internal fun ForegroundMediaExtractDialog(
             val script = when {
                 podcast != null -> AUDIO_SNAPSHOT_JS
                 platform == SocialPlatform.XHS -> PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS
-                else -> VIDEO_SNAPSHOT_JS
+                platform == SocialPlatform.BILIBILI -> PlatformMediaSniffer.BILI_PAGE_SNAPSHOT_JS
+                else -> PlatformMediaSniffer.DOUYIN_PAGE_SNAPSHOT_JS
             }
             val result = withTimeoutOrNull(2_000) { view.evaluatePlatformJavascript(script) }
             val snapshot = result?.let { runCatching { JSONTokener(it).nextValue() as? String }.getOrNull() }
             if (snapshot != null && view.url == currentPage) {
+                val parsed = runCatching { JSONObject(snapshot) }.getOrNull()
+                if (parsed != null) {
+                    val wallText = parsed.optString("wallText", "")
+                    val hitWall = parsed.optBoolean("hitLoginWall") || parsed.optBoolean("hitChallenge")
+                    if (podcast == null) noteChallenge(wallText, hitWall)
+                }
                 if (podcast == null && platform == SocialPlatform.XHS) {
                     val sniffed = GhostSnifferParser.parse(snapshot, platform, currentPage)
                     when {
@@ -167,12 +189,14 @@ internal fun ForegroundMediaExtractDialog(
                         else -> Unit
                     }
                 } else if (podcast == null && platform != null) {
-                    PlatformMediaResolver.pageVideoUrl(platform, currentPage, snapshot)?.let { capture(it) }
-                } else {
-                    val parsed = runCatching { JSONObject(snapshot) }.getOrNull()
-                    if (parsed?.optBoolean("restricted") == true) {
+                    val resolved = PlatformMediaResolver.pageVideoUrl(platform, currentPage, snapshot)
+                        ?: parsed?.optString("src", "")?.takeIf { it.isNotBlank() && !it.startsWith("blob:", true) }
+                            ?.let { PlatformMediaResolver.networkVideoUrl(platform, it) }
+                    resolved?.let { capture(it) }
+                } else if (parsed != null) {
+                    if (parsed.optBoolean("restricted")) {
                         capture(pageUrl)
-                    } else if (parsed != null) {
+                    } else {
                         val source = webUri(parsed.optString("src", ""))?.takeIf { it.scheme == "https" }
                         (source?.toASCIIString() ?: audioRequest.getAndSet(null))?.let(::capture)
                     }
@@ -182,9 +206,16 @@ internal fun ForegroundMediaExtractDialog(
         }
     }
 
+    val statusBanner = when {
+        challenge -> "检测到平台验证或登录墙，请在下方划过验证，通过后将自动继续抓取"
+        gentleHint || timedOut ->
+            "尚未抓到视频流：可在下方点击播放，或一键从相册/文件导入本地视频"
+        else -> "页面加载或起播后自动捕获，如遇验证请手动完成"
+    }
+
     Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxWidth(0.94f)) {
-            Surface(Modifier.fillMaxWidth().height(maxHeight * 0.55f), shape = MaterialTheme.shapes.large) {
+            Surface(Modifier.fillMaxWidth().height(maxHeight * 0.62f), shape = MaterialTheme.shapes.large) {
                 Column {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("页面提取 · ${podcast ?: platform?.label}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -193,9 +224,10 @@ internal fun ForegroundMediaExtractDialog(
                             Text("关闭")
                         }
                     }
-                    Text(if (podcast == null) "页面加载或起播后自动捕获，如遇验证请手动完成"
-                        else "页面加载或起播后自动捕获，如遇验证请手动完成",
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+                    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = hintColors.first) {
+                        Text(statusBanner, Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall, color = hintColors.second)
+                    }
                     AndroidView(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         factory = { context ->
@@ -280,6 +312,21 @@ internal fun ForegroundMediaExtractDialog(
                         onReset = null,
                         onRelease = { release() },
                     )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (importLocal != null) {
+                            TextButton(
+                                onClick = {
+                                    if (!finished.compareAndSet(false, true)) return@TextButton
+                                    release()
+                                    importLocal?.invoke()
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                            ) { Text("从相册/文件导入视频") }
+                        }
+                    }
                 }
             }
         }
