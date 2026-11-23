@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoveToInbox
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.getValue
@@ -25,13 +26,43 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
-internal data class BatchSelection(val active: Boolean = false, val ids: Set<String> = emptySet()) {
-    fun enter(id: String? = null) = BatchSelection(true, setOfNotNull(id))
+internal data class BatchSelection(
+    val active: Boolean = false,
+    val noteIds: Set<String> = emptySet(),
+    val chatIds: Set<Long> = emptySet(),
+) {
+    val ids: Set<String> get() = noteIds
+    val totalCount: Int get() = noteIds.size + chatIds.size
+    val isEmpty: Boolean get() = totalCount == 0
+
+    fun enter(noteId: String? = null, chatId: Long? = null) =
+        BatchSelection(true, setOfNotNull(noteId), setOfNotNull(chatId))
+
     fun exit() = BatchSelection()
-    fun toggle(id: String) = if (active) copy(ids = if (id in ids) ids - id else ids + id) else this
-    fun allSelected(visible: Set<String>) = active && visible.isNotEmpty() && ids.containsAll(visible)
-    fun toggleAll(visible: Set<String>) =
-        if (active) copy(ids = if (allSelected(visible)) emptySet() else visible) else this
+
+    fun toggleNote(id: String) =
+        if (active) copy(noteIds = if (id in noteIds) noteIds - id else noteIds + id) else this
+
+    fun toggleChat(id: Long) =
+        if (active) copy(chatIds = if (id in chatIds) chatIds - id else chatIds + id) else this
+
+    fun toggle(id: String) = toggleNote(id)
+
+    fun allSelected(visibleNotes: Set<String>, visibleChats: Set<Long> = emptySet()): Boolean =
+        active && (visibleNotes.isNotEmpty() || visibleChats.isNotEmpty()) &&
+            noteIds.containsAll(visibleNotes) && chatIds.containsAll(visibleChats)
+
+    fun toggleAll(visibleNotes: Set<String>, visibleChats: Set<Long> = emptySet()): BatchSelection {
+        if (!active) return this
+        return if (allSelected(visibleNotes, visibleChats)) {
+            copy(noteIds = emptySet(), chatIds = emptySet())
+        } else {
+            copy(noteIds = visibleNotes, chatIds = visibleChats)
+        }
+    }
+
+    fun retainVisible(visibleNotes: Set<String>, visibleChats: Set<Long> = emptySet()) =
+        copy(noteIds = noteIds intersect visibleNotes, chatIds = chatIds intersect visibleChats)
 }
 
 @Composable
@@ -66,6 +97,23 @@ internal fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
             AnimatedVisibility(selected, enter = checkEnter, exit = checkExit) {
                 Icon(Icons.Outlined.Check, "已选中", Modifier.size(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+internal fun BatchArchiveActions(
+    enabled: Boolean,
+    onUnarchive: () -> Unit,
+    onTrash: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(colors.paperBackground)) {
+        PaperDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            BatchAction("取消归档", Icons.Outlined.Restore, enabled, colors.paperAccentText, onUnarchive)
+            BatchAction("移入回收站", Icons.Outlined.DeleteOutline, enabled, colors.error, onTrash)
         }
     }
 }

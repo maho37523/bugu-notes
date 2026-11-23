@@ -53,6 +53,32 @@ internal fun MainShell(
     }
 }
 
+@Composable
+internal fun SelectionTopBar(
+    selection: BatchSelection,
+    visibleNotes: Set<String>,
+    visibleChats: Set<Long>,
+    onCancel: () -> Unit,
+    onToggleAll: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val buttonColors = ButtonDefaults.textButtonColors(contentColor = colors.paperAccentText)
+    val hasVisible = visibleNotes.isNotEmpty() || visibleChats.isNotEmpty()
+    Column(Modifier.fillMaxWidth().background(colors.paperBackground)) {
+        Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp)) {
+            TextButton(onClick = onCancel, colors = buttonColors, modifier = Modifier.align(Alignment.CenterStart)) {
+                Text("取消")
+            }
+            Text("已选 ${selection.totalCount} 项", Modifier.align(Alignment.Center), maxLines = 1)
+            TextButton(onClick = onToggleAll, enabled = hasVisible, colors = buttonColors,
+                modifier = Modifier.align(Alignment.CenterEnd)) {
+                Text(if (selection.allSelected(visibleNotes, visibleChats)) "取消全选" else "全选")
+            }
+        }
+        PaperDivider()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MainTopBar(
@@ -61,7 +87,8 @@ internal fun MainTopBar(
     onOpenDrawer: () -> Unit,
     onSearch: () -> Unit,
     selection: BatchSelection,
-    visibleIds: Set<String>,
+    visibleNotes: Set<String>,
+    visibleChats: Set<Long> = emptySet(),
     onCancel: () -> Unit,
     onToggleAll: () -> Unit,
     onSelect: () -> Unit,
@@ -79,14 +106,15 @@ internal fun MainTopBar(
         ) { batchMode ->
             if (batchMode) {
                 val buttonColors = ButtonDefaults.textButtonColors(contentColor = colors.paperAccentText)
+                val hasVisible = visibleNotes.isNotEmpty() || visibleChats.isNotEmpty()
                 Box(Modifier.fillMaxSize()) {
                     TextButton(onClick = onCancel, colors = buttonColors, modifier = Modifier.align(Alignment.CenterStart)) {
                         Text("取消")
                     }
-                    Text("已选 ${selection.ids.size} 项", Modifier.align(Alignment.Center), maxLines = 1)
-                    TextButton(onClick = onToggleAll, enabled = visibleIds.isNotEmpty(), colors = buttonColors,
+                    Text("已选 ${selection.totalCount} 项", Modifier.align(Alignment.Center), maxLines = 1)
+                    TextButton(onClick = onToggleAll, enabled = hasVisible, colors = buttonColors,
                         modifier = Modifier.align(Alignment.CenterEnd)) {
-                        Text(if (selection.allSelected(visibleIds)) "取消全选" else "全选")
+                        Text(if (selection.allSelected(visibleNotes, visibleChats)) "取消全选" else "全选")
                     }
                 }
             } else {

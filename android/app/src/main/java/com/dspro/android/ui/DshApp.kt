@@ -200,10 +200,13 @@ internal fun DshApp(
     var chaosMode by rememberSaveable { mutableStateOf(false) }
     var batchSelection by remember { mutableStateOf(BatchSelection()) }
     var visibleBatchIds by remember { mutableStateOf(emptySet<String>()) }
-    var batchMove by remember { mutableStateOf<Pair<Boolean, Set<String>>?>(null) }
+    var visibleBatchChatIds by remember { mutableStateOf(emptySet<Long>()) }
+    var batchMove by remember { mutableStateOf<Pair<Boolean, BatchSelection>?>(null) }
     val trashSnackbar = remember { SnackbarHostState() }
     LaunchedEffect(screen, chaosMode, activeProjectId) {
-        batchSelection = BatchSelection()
+        batchSelection = batchSelection.exit()
+        visibleBatchIds = emptySet()
+        visibleBatchChatIds = emptySet()
     }
     val librarySection = when (screen) {
         Screen.Archive -> LibrarySection.Archive
@@ -380,21 +383,6 @@ internal fun DshApp(
                 try { notesRepository.restoreNotes(receipt.keys, receipt) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { trashSnackbar.showSnackbar("还原失败，请在回收站重试") }
-            }
-        }
-    }
-
-    fun trashNotes(ids: Set<String>) {
-        if (ids.isEmpty()) return
-        scope.launch {
-            try {
-                val receipt = notesRepository.moveNotesToTrash(ids)
-                batchSelection = BatchSelection()
-                showTrashUndo(receipt)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                trashSnackbar.showSnackbar("移入回收站失败，请重试")
             }
         }
     }
@@ -860,6 +848,9 @@ internal fun DshApp(
     }
 
     fun returnToMainWorkspace() = workspaceChange {
+        batchSelection = batchSelection.exit()
+        visibleBatchIds = emptySet()
+        visibleBatchChatIds = emptySet()
         archiveFolderId = null
         screen = Screen.Library
         scope.launch { drawerState.close() }
@@ -1133,6 +1124,56 @@ internal fun DshApp(
         if (activeId in ids) {
             activateTemporaryChat(activeProjectId)
             screen = Screen.Library
+        }
+    }
+
+    fun trashSelection(selection: BatchSelection) {
+        val noteIds = selection.noteIds
+        val chatIds = selection.chatIds
+        if (noteIds.isEmpty() && chatIds.isEmpty()) return
+        scope.launch {
+            try {
+                val receipt = if (noteIds.isNotEmpty()) notesRepository.moveNotesToTrash(noteIds) else emptyMap()
+                if (chatIds.isNotEmpty()) {
+                    generation.stopAndJoin(chatIds, "对话已移入回收站")
+                    chatRepository.trash(chatIds)
+                    sessions = sessions.map { if (it.id in chatIds) it.copy(deleted = true) else it }
+                    if (activeId in chatIds) {
+                        activateTemporaryChat(activeProjectId)
+                        screen = Screen.Library
+                    }
+                }
+                batchSelection = batchSelection.exit()
+                when {
+                    receipt.isNotEmpty() -> showTrashUndo(receipt)
+                    chatIds.isNotEmpty() -> toast("已移入回收站")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                trashSnackbar.showSnackbar("移入回收站失败，请重试")
+            }
+        }
+    }
+
+    fun trashNotes(ids: Set<String>) = trashSelection(BatchSelection(noteIds = ids))
+
+    fun batchUnarchive(selection: BatchSelection) {
+        if (selection.noteIds.isEmpty() && selection.chatIds.isEmpty()) return
+        scope.launch {
+            try {
+                selection.noteIds.forEach { notesRepository.unarchive(it) }
+                selection.chatIds.forEach { chatRepository.unarchive(it) }
+                sessions = sessions.map { session ->
+                    if (session.id in selection.chatIds) session.copy(archived = false) else session
+                }
+                batchSelection = batchSelection.exit()
+                toast("已取消归档")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                toast(error.message ?: "取消归档失败")
+            }
         }
     }
 
@@ -1842,13 +1883,36 @@ internal fun DshApp(
         }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.paperBackground)) {
             if (chatLoaded && screen == Screen.Library) {
-                MainTopBar(chaosMode, { chaosMode = it; visibleBatchIds = emptySet() }, openDrawer, openSearch,
-                    batchSelection, visibleBatchIds, { batchSelection = batchSelection.exit() },
-                    { batchSelection = batchSelection.toggleAll(visibleBatchIds) },
-                    { keyboard?.hide(); batchSelection = batchSelection.enter() })
+                MainTopBar(
+                    chaosMode,
+                    {
+                        chaosMode = it
+                        visibleBatchIds = emptySet()
+                        visibleBatchChatIds = emptySet()
+                        batchSelection = batchSelection.exit()
+                    },
+                    openDrawer,
+                    openSearch,
+                    batchSelection,
+                    visibleBatchIds,
+                    visibleBatchChatIds,
+                    { batchSelection = batchSelection.exit() },
+                    { batchSelection = batchSelection.toggleAll(visibleBatchIds, visibleBatchChatIds) },
+                    { keyboard?.hide(); batchSelection = batchSelection.enter() },
+                )
             } else if (chatLoaded && screen == Screen.Archive) {
-                WorkspaceToolTopBar("归档 · $projectLabel", onBack = ::returnToMainWorkspace) {
-                    DshIconButton(Icons.Outlined.Search, "搜索当前工作区", openSearch, size = 48.dp, tint = c.subtle)
+                if (batchSelection.active) {
+                    SelectionTopBar(
+                        batchSelection,
+                        visibleBatchIds,
+                        visibleBatchChatIds,
+                        { batchSelection = batchSelection.exit() },
+                        { batchSelection = batchSelection.toggleAll(visibleBatchIds, visibleBatchChatIds) },
+                    )
+                } else {
+                    WorkspaceToolTopBar("归档 · $projectLabel", onBack = ::returnToMainWorkspace) {
+                        DshIconButton(Icons.Outlined.Search, "搜索当前工作区", openSearch, size = 48.dp, tint = c.subtle)
+                    }
                 }
             }
             if (!draftReady() && draftLoadFailed && screen != Screen.StandaloneChat) {
@@ -1860,29 +1924,16 @@ internal fun DshApp(
                     !chatLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("正在恢复工作区…", color = c.muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    screen == Screen.Trash -> com.dspro.android.ui.notes.TrashScreen(
-                        notes = trashedNotes, chats = standaloneTrash, onBack = ::returnToMainWorkspace,
-                        onRestore = { notes, chats ->
-                            notesRepository.restoreNotes(notes)
-                            chats.forEach { chatRepository.restore(it) }
-                            if (chats.isNotEmpty()) sessions = chatRepository.loadSessions()
-                        },
-                        onDelete = { notes, chats ->
-                            notesRepository.permanentlyDeleteNotes(notes)
-                            chatRepository.permanentlyDelete(chats)
-                            sessions = sessions.filterNot { it.id in chats }
-                        },
-                        onError = ::toast,
-                    )
-                    screen == Screen.Library || screen == Screen.Archive -> {
+                    screen == Screen.Trash || screen == Screen.Library || screen == Screen.Archive -> {
                         val workspacePane = when {
+                            screen == Screen.Trash -> "trash"
                             screen == Screen.Archive -> "archive"
                             chaosMode -> "chaos"
                             else -> "library"
                         }
                         var previousPane by rememberSaveable { mutableStateOf("library") }
                         val forwardTab = remember(workspacePane, previousPane) {
-                            val order = mapOf("library" to 0, "chaos" to 1, "archive" to 2)
+                            val order = mapOf("library" to 0, "chaos" to 1, "archive" to 2, "trash" to 3)
                             (order[workspacePane] ?: 0) >= (order[previousPane] ?: 0)
                         }
                         LaunchedEffect(workspacePane) { previousPane = workspacePane }
@@ -1894,6 +1945,22 @@ internal fun DshApp(
                             label = "libraryWorkspace",
                         ) { pane ->
                         when (pane) {
+                            "trash" -> com.dspro.android.ui.notes.TrashScreen(
+                                notes = trashedNotes,
+                                chats = standaloneTrash,
+                                onBack = ::returnToMainWorkspace,
+                                onRestore = { notes, chats ->
+                                    notesRepository.restoreNotes(notes)
+                                    chats.forEach { chatRepository.restore(it) }
+                                    if (chats.isNotEmpty()) sessions = chatRepository.loadSessions()
+                                },
+                                onDelete = { notes, chats ->
+                                    notesRepository.permanentlyDeleteNotes(notes)
+                                    chatRepository.permanentlyDelete(chats)
+                                    sessions = sessions.filterNot { it.id in chats }
+                                },
+                                onError = ::toast,
+                            )
                             "chaos" -> libraryStateHolder.SaveableStateProvider("black-hole") {
                                 com.dspro.android.ui.chaos.ChaosModeScreen(
                                     notesRepository, appContainer.chaos, ::configureChatConnection,
@@ -1908,21 +1975,24 @@ internal fun DshApp(
                                         else openNoteFromHere(note)
                                     } },
                                     selection = batchSelection,
-                                    onEnterSelection = { batchSelection = batchSelection.enter(it) },
-                                    onToggleSelected = { batchSelection = batchSelection.toggle(it) },
-                                    onVisibleNotes = { visibleBatchIds = it; batchSelection = batchSelection.copy(ids = batchSelection.ids intersect it) },
-                                    onPromote = { batchMove = true to setOf(it) },
+                                    onEnterSelection = { batchSelection = batchSelection.enter(noteId = it) },
+                                    onToggleSelected = { batchSelection = batchSelection.toggleNote(it) },
+                                    onVisibleNotes = {
+                                        visibleBatchIds = it
+                                        batchSelection = batchSelection.retainVisible(it)
+                                    },
+                                    onPromote = { batchMove = true to BatchSelection(noteIds = setOf(it)) },
                                     onTrash = { trashNotes(setOf(it)) },
                                     batchBar = {
-                                        BatchActions(batchSelection.ids.isNotEmpty(),
-                                            onMove = { batchMove = true to batchSelection.ids },
-                                            onTrash = { trashNotes(batchSelection.ids) },
+                                        BatchActions(!batchSelection.isEmpty,
+                                            onMove = { batchMove = true to batchSelection.copy(chatIds = emptySet()) },
+                                            onTrash = { trashSelection(batchSelection) },
                                             onReorganize = {
-                                                val ids = batchSelection.ids
+                                                val ids = batchSelection.noteIds
                                                 scope.launch {
                                                     try {
                                                         appContainer.chaos.reorganize(ids)
-                                                        batchSelection = BatchSelection()
+                                                        batchSelection = batchSelection.exit()
                                                     } catch (cancelled: CancellationException) {
                                                         throw cancelled
                                                     } catch (_: Exception) {
@@ -2017,13 +2087,29 @@ internal fun DshApp(
                             creationEnabled = draftReady() && !workspaceBusy && !backupBusy && !validatingNoteDraft,
                             onNewFolder = { parentId -> folderDialogProjectId = activeProjectId; folderDialogParentId = parentId; folderNameInput = ""; showFolderDialog = true },
                             selection = batchSelection,
-                            onEnterSelection = { batchSelection = batchSelection.enter(it) },
-                            onToggleSelected = { batchSelection = batchSelection.toggle(it) },
-                            onVisibleNotes = { visibleBatchIds = it; batchSelection = batchSelection.copy(ids = batchSelection.ids intersect it) },
+                            onEnterSelection = { batchSelection = batchSelection.enter(noteId = it) },
+                            onEnterSelectionChat = { batchSelection = batchSelection.enter(chatId = it) },
+                            onToggleSelected = { batchSelection = batchSelection.toggleNote(it) },
+                            onToggleChat = { batchSelection = batchSelection.toggleChat(it) },
+                            onVisibleItems = { notes, chats ->
+                                visibleBatchIds = notes
+                                visibleBatchChatIds = chats
+                                batchSelection = batchSelection.retainVisible(notes, chats)
+                            },
                             batchBar = {
-                                BatchActions(batchSelection.ids.isNotEmpty(),
-                                    onMove = { batchMove = false to batchSelection.ids },
-                                    onTrash = { trashNotes(batchSelection.ids) })
+                                if (librarySection == LibrarySection.Archive) {
+                                    BatchArchiveActions(
+                                        !batchSelection.isEmpty,
+                                        onUnarchive = { batchUnarchive(batchSelection) },
+                                        onTrash = { trashSelection(batchSelection) },
+                                    )
+                                } else {
+                                    BatchActions(
+                                        !batchSelection.isEmpty,
+                                        onMove = { batchMove = false to batchSelection },
+                                        onTrash = { trashSelection(batchSelection) },
+                                    )
+                                }
                             },
                         )
                             }
@@ -2555,14 +2641,17 @@ internal fun DshApp(
             SnackbarHost(trashSnackbar, Modifier.align(Alignment.BottomCenter).imePadding())
         }
     }
-    batchMove?.let { (promote, ids) ->
+    batchMove?.let { (promote, selection) ->
         BatchMoveSheet(promote, if (promote) null else activeProjectId, projects, notesRepository,
             onDismiss = { batchMove = null },
             onMove = { project, folder ->
-                if (promote) notesRepository.promoteChaosToFormal(ids, project, folder)
-                else notesRepository.moveNotesToFolder(ids, folder)
+                if (promote) notesRepository.promoteChaosToFormal(selection.noteIds, project, folder)
+                else {
+                    if (selection.noteIds.isNotEmpty()) notesRepository.moveNotesToFolder(selection.noteIds, folder)
+                    selection.chatIds.forEach { chatRepository.moveToFolder(it, folder) }
+                }
                 batchMove = null
-                batchSelection = BatchSelection()
+                batchSelection = batchSelection.exit()
             },
         )
     }

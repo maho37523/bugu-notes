@@ -284,13 +284,8 @@ fun rememberLibraryWorkspaceTransitionSpec(
                     (fadeOut(fade) + slideOutHorizontally(slide) { exitOffset }) using
                     SizeTransform(clip = true)
             } else {
-                val enterOffset = if (forwardTab) slidePx / 2 else -slidePx / 2
-                val exitOffset = if (forwardTab) -slidePx / 2 else slidePx / 2
                 val fade = tween<Float>(durationMillis = ms, easing = FastOutSlowInEasing)
-                val slide = tween<IntOffset>(durationMillis = ms, easing = FastOutSlowInEasing)
-                (fadeIn(fade) + slideInHorizontally(slide) { enterOffset }) togetherWith
-                    (fadeOut(fade) + slideOutHorizontally(slide) { exitOffset }) using
-                    SizeTransform(clip = true)
+                (fadeIn(fade) togetherWith fadeOut(fade)) using SizeTransform(clip = true)
             }
         }
     }

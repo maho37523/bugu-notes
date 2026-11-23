@@ -75,8 +75,10 @@ internal fun LibraryScreen(
     onSelectNotebook: () -> Unit = {},
     selection: BatchSelection = BatchSelection(),
     onEnterSelection: (String) -> Unit = {},
+    onEnterSelectionChat: (Long) -> Unit = {},
     onToggleSelected: (String) -> Unit = {},
-    onVisibleNotes: (Set<String>) -> Unit = {},
+    onToggleChat: (Long) -> Unit = {},
+    onVisibleItems: (Set<String>, Set<Long>) -> Unit = { _, _ -> },
     batchBar: @Composable () -> Unit = {},
 ) {
     val c = Dsh.colors
@@ -95,13 +97,26 @@ internal fun LibraryScreen(
         ?.title?.ifBlank { "无标题笔记" }
     val expandedIds = expandedFolderIds.toSet()
     val visibleTreeFolders = remember(tree, expandedIds) { tree.visible(expandedIds) }
-    val selectableNotes = remember(notes, filter, visibleTreeFolders, expandedIds) {
+    val selectableNotes = remember(notes, filter, visibleTreeFolders, expandedIds, section) {
         val expandedVisible = visibleTreeFolders.map { it.id }.filter { it in expandedIds }.toSet()
-        notes.filter { it.archivedAt == null && (it.folderId == null || it.folderId in expandedVisible) &&
-            filter != ContentFilter.Chats }.map { it.id }.toSet()
+        notes.filter { note ->
+            filter != ContentFilter.Chats && when (section) {
+                LibrarySection.Library -> note.archivedAt == null && (note.folderId == null || note.folderId in expandedVisible)
+                LibrarySection.Archive -> note.deletedAt == null && note.archivedAt != null
+                LibrarySection.Trash -> false
+            }
+        }.map { it.id }.toSet()
     }
-    LaunchedEffect(section, selectableNotes) {
-        if (section == LibrarySection.Library) onVisibleNotes(selectableNotes)
+    val selectableChats = remember(sessions, filter, visibleTreeFolders, expandedIds, section) {
+        val expandedVisible = visibleTreeFolders.map { it.id }.filter { it in expandedIds }.toSet()
+        sessions.filter { session ->
+            filter != ContentFilter.Notes && when (section) {
+                LibrarySection.Library -> !session.archived && !session.deleted &&
+                    (session.folderId == null || session.folderId in expandedVisible)
+                LibrarySection.Archive -> !session.deleted && session.archived
+                LibrarySection.Trash -> false
+            }
+        }.map { it.id }.toSet()
     }
     val visibleFolders = folders.filter { folder ->
         when (section) {
@@ -123,12 +138,20 @@ internal fun LibraryScreen(
         LibrarySection.Archive -> !session.deleted && if (folderId == null) session.archived else session.folderId == folderId && isArchived(folderId)
         LibrarySection.Trash -> session.deleted
     } }
+    LaunchedEffect(section, selectableNotes, selectableChats, visibleNotes, visibleChats, folderId, filter) {
+        when (section) {
+            LibrarySection.Library -> onVisibleItems(selectableNotes, selectableChats)
+            LibrarySection.Archive -> onVisibleItems(visibleNotes.map { it.id }.toSet(), visibleChats.map { it.id }.toSet())
+            LibrarySection.Trash -> Unit
+        }
+    }
     var previewGeneration by remember { mutableIntStateOf(0) }
     var previewTitle by remember { mutableStateOf("") }
     var previewingNote by remember { mutableStateOf<LibraryNoteRow?>(null) }
     var previewText by remember { mutableStateOf<String?>(null) }
     var previewOpen by remember { mutableStateOf<(() -> Unit)?>(null) }
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     fun previewNote(note: LibraryNoteRow) { previewingNote = note }
     fun previewChat(chat: Session) {
         val generation = ++previewGeneration
@@ -190,11 +213,57 @@ internal fun LibraryScreen(
                 }
                 items(visibleNotes, key = { "note:${it.id}" }, contentType = { "note" }) { note ->
                     val restore = if (section == LibrarySection.Trash) ContentAction.Restore else ContentAction.Unarchive
-                    LibraryRow(icon = { Icon(Icons.Outlined.Description, null) }, title = note.title.ifBlank { "无标题笔记" }, subtitle = "", onPreview = if (previewOnLongPress) ({ previewNote(note) }) else null, onOpen = { previewNote(note) }, actions = actionsFor(section), action = { onNoteAction(note, it) }, restoreAction = { onNoteAction(note, restore) }, restoreLabel = actionLabel(restore))
+                    LibraryRow(
+                        icon = { Icon(Icons.Outlined.Description, null) },
+                        title = note.title.ifBlank { "无标题笔记" },
+                        subtitle = "",
+                        onPreview = when {
+                            selection.active -> null
+                            previewOnLongPress -> ({ previewNote(note) })
+                            section == LibrarySection.Archive -> ({
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onEnterSelection(note.id)
+                            })
+                            else -> null
+                        },
+                        onOpen = {
+                            if (selection.active) onToggleSelected(note.id)
+                            else previewNote(note)
+                        },
+                        selected = (note.id in selection.noteIds).takeIf { selection.active },
+                        actions = actionsFor(section),
+                        action = { onNoteAction(note, it) },
+                        restoreAction = if (selection.active) null else { { onNoteAction(note, restore) } },
+                        restoreLabel = actionLabel(restore),
+                    )
                 }
                 items(visibleChats, key = { "chat:${it.id}" }, contentType = { "chat" }) { session ->
                     val restore = if (section == LibrarySection.Trash) ContentAction.Restore else ContentAction.Unarchive
-                    LibraryRow(icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, title = session.title, subtitle = session.updated, onPreview = if (previewOnLongPress) ({ previewChat(session) }) else null, onOpen = { previewChat(session) }, actions = actionsFor(section), action = { onChatAction(session, it) }, restoreAction = { onChatAction(session, restore) }, restoreLabel = actionLabel(restore), paperCard = true, compactCard = true)
+                    LibraryRow(
+                        icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
+                        title = session.title,
+                        subtitle = session.updated,
+                        onPreview = when {
+                            selection.active -> null
+                            previewOnLongPress -> ({ previewChat(session) })
+                            section == LibrarySection.Archive -> ({
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onEnterSelectionChat(session.id)
+                            })
+                            else -> null
+                        },
+                        onOpen = {
+                            if (selection.active) onToggleChat(session.id)
+                            else previewChat(session)
+                        },
+                        selected = (session.id in selection.chatIds).takeIf { selection.active },
+                        actions = actionsFor(section),
+                        action = { onChatAction(session, it) },
+                        restoreAction = if (selection.active) null else { { onChatAction(session, restore) } },
+                        restoreLabel = actionLabel(restore),
+                        paperCard = true,
+                        compactCard = true,
+                    )
                 }
                 if (visibleFolders.isEmpty() && visibleNotes.isEmpty() && visibleChats.isEmpty()) item {
                     Text("这里还没有内容", color = MaterialTheme.colorScheme.paperSecondaryText, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(28.dp))
@@ -202,7 +271,7 @@ internal fun LibraryScreen(
             }
         }
     }
-    if (section == LibrarySection.Library) {
+    if (section == LibrarySection.Library || section == LibrarySection.Archive) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.paperBackground,
@@ -217,7 +286,7 @@ internal fun LibraryScreen(
                 }
             },
             floatingActionButton = {
-                if (!selection.active) Row(
+                if (section == LibrarySection.Library && !selection.active) Row(
                     Modifier.navigationBarsPadding(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -251,22 +320,35 @@ internal fun LibraryScreen(
                 }
             },
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).cancelDirectoryTapOnDrag()) {
-                if (!selection.active) TextButton(onClick = onSelectNotebook, modifier = Modifier.padding(start = 12.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.paperAccentText)) {
-                    Text(notebookLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+            if (section == LibrarySection.Library) {
+                Column(Modifier.fillMaxSize().padding(padding).cancelDirectoryTapOnDrag()) {
+                    if (!selection.active) TextButton(onClick = onSelectNotebook, modifier = Modifier.padding(start = 12.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.paperAccentText)) {
+                        Text(notebookLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+                    }
+                    if (!selection.active) LibraryFilters(filter, onFilter)
+                    FolderTree(
+                        notes = notes.filter { it.archivedAt == null && it.deletedAt == null && filter != ContentFilter.Chats },
+                        sessions = standaloneChats.filter { !it.archived && !it.deleted && filter != ContentFilter.Notes },
+                        onOpenNote = onOpenNote, onOpenChat = onOpenChat,
+                        onNoteAction = onNoteAction, onChatAction = onChatAction,
+                        onPreviewNote = if (previewOnLongPress) ::previewNote else null,
+                        onPreviewChat = if (previewOnLongPress) ::previewChat else null,
+                        tree = tree, rows = visibleTreeFolders, selectedId = folderId, expandedIds = expandedIds,
+                        focusFolderId = focusFolderId, onFolderFocused = onFolderFocused,
+                        onFolder = onFolder, recentNoteTitle = recentNoteTitle, onResumeNote = onResumeNote,
+                        onToggleFolder = onToggleFolder, onFolderAction = onFolderAction, onNewFolder = onNewFolder,
+                        selection = selection,
+                        onEnterSelection = onEnterSelection,
+                        onEnterSelectionChat = onEnterSelectionChat,
+                        onToggleSelected = onToggleSelected,
+                        onToggleChat = onToggleChat,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
                 }
-                if (!selection.active) LibraryFilters(filter, onFilter)
-                FolderTree(notes = notes.filter { it.archivedAt == null && it.deletedAt == null && filter != ContentFilter.Chats },
-                    sessions = standaloneChats.filter { !it.archived && !it.deleted && filter != ContentFilter.Notes }, onOpenNote = onOpenNote, onOpenChat = onOpenChat,
-                    onNoteAction = onNoteAction, onChatAction = onChatAction,
-                    onPreviewNote = if (previewOnLongPress) ::previewNote else null, onPreviewChat = if (previewOnLongPress) ::previewChat else null,
-                    tree = tree, rows = visibleTreeFolders, selectedId = folderId, expandedIds = expandedIds,
-                    focusFolderId = focusFolderId, onFolderFocused = onFolderFocused,
-                    onFolder = onFolder, recentNoteTitle = recentNoteTitle, onResumeNote = onResumeNote,
-                    onToggleFolder = onToggleFolder, onFolderAction = onFolderAction, onNewFolder = onNewFolder,
-                    selection = selection, onEnterSelection = onEnterSelection, onToggleSelected = onToggleSelected, modifier = Modifier.weight(1f).fillMaxWidth())
+            } else {
+                Box(Modifier.fillMaxSize().padding(padding)) { content() }
             }
         }
     } else content()
@@ -308,7 +390,11 @@ private fun FolderTree(
     onFolder: (String?) -> Unit, onToggleFolder: (String) -> Unit, onFolderAction: (FolderEntity, ContentAction) -> Unit,
     recentNoteTitle: String?, onResumeNote: () -> Unit,
     onNewFolder: (String?) -> Unit,
-    selection: BatchSelection, onEnterSelection: (String) -> Unit, onToggleSelected: (String) -> Unit,
+    selection: BatchSelection,
+    onEnterSelection: (String) -> Unit,
+    onEnterSelectionChat: (Long) -> Unit,
+    onToggleSelected: (String) -> Unit,
+    onToggleChat: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = Dsh.colors
@@ -340,14 +426,25 @@ private fun FolderTree(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onEnterSelection(note.id)
                 } },
-                selected = (note.id in selection.ids).takeIf { selection.active }, modifier = indent, paperCard = true)
+                selected = (note.id in selection.noteIds).takeIf { selection.active }, modifier = indent, paperCard = true)
         }
-        if (!selection.active) items(chatsByFolder[parent].orEmpty(), key = { "chat:${it.id}" }, contentType = { "chat" }) { session ->
-            LibraryRow(icon = { Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(18.dp)) },
-                title = session.title, subtitle = if (session.messages.isEmpty()) "未发送" else "",
-                onOpen = { onOpenChat(session) }, actions = actionsFor(LibrarySection.Library),
-                action = { onChatAction(session, it) }, onPreview = onPreviewChat?.let { { it(session) } },
-                modifier = indent, paperCard = true, compactCard = true)
+        items(chatsByFolder[parent].orEmpty(), key = { "chat:${it.id}" }, contentType = { "chat" }) { session ->
+            LibraryRow(
+                icon = { Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(18.dp)) },
+                title = session.title,
+                subtitle = if (session.messages.isEmpty()) "未发送" else "",
+                onOpen = { if (selection.active) onToggleChat(session.id) else onOpenChat(session) },
+                actions = actionsFor(LibrarySection.Library),
+                action = { onChatAction(session, it) },
+                onPreview = { if (!selection.active) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onEnterSelectionChat(session.id)
+                } },
+                selected = (session.id in selection.chatIds).takeIf { selection.active },
+                modifier = indent,
+                paperCard = true,
+                compactCard = true,
+            )
         }
     }
     Column(modifier.background(c.main)) {
