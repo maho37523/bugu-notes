@@ -46,20 +46,35 @@ interface ChatDao {
     @Query("DELETE FROM temporary_chat_drafts WHERE projectId = :projectId")
     suspend fun deleteTemporaryDraftForProject(projectId: String)
 
-    @Query("SELECT * FROM chat_sessions WHERE archivedAt IS NULL AND deletedAt IS NULL ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM chat_sessions WHERE archivedAt IS NULL AND deletedAt IS NULL AND boundNoteId IS NULL ORDER BY updatedAt DESC")
     fun observeSessions(): Flow<List<ChatSessionEntity>>
 
-    @Query("SELECT * FROM chat_sessions WHERE archivedAt IS NOT NULL AND deletedAt IS NULL ORDER BY archivedAt DESC")
+    @Query("SELECT * FROM chat_sessions WHERE archivedAt IS NOT NULL AND deletedAt IS NULL AND boundNoteId IS NULL ORDER BY archivedAt DESC")
     fun observeArchived(): Flow<List<ChatSessionEntity>>
 
-    @Query("SELECT * FROM chat_sessions ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM chat_sessions WHERE boundNoteId IS NULL ORDER BY updatedAt DESC")
     suspend fun allSessions(): List<ChatSessionEntity>
 
-    @Query("SELECT * FROM chat_sessions WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    @Query("SELECT * FROM chat_sessions WHERE deletedAt IS NOT NULL AND boundNoteId IS NULL ORDER BY deletedAt DESC")
     fun observeTrash(): Flow<List<ChatSessionEntity>>
 
     @Query("SELECT * FROM chat_sessions WHERE id = :id LIMIT 1")
     suspend fun getSession(id: Long): ChatSessionEntity?
+
+    @Query("SELECT * FROM chat_sessions WHERE boundNoteId = :noteId AND deletedAt IS NULL ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun getLatestSessionByBoundNoteId(noteId: String): ChatSessionEntity?
+
+    @Query("UPDATE chat_sessions SET boundNoteId = :noteId WHERE id = :sessionId")
+    suspend fun bindSessionToNote(sessionId: Long, noteId: String)
+
+    @Query("SELECT id FROM chat_sessions WHERE boundNoteId = :noteId")
+    suspend fun sessionIdsBoundToNote(noteId: String): List<Long>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM chat_sessions WHERE boundNoteId = :noteId)")
+    suspend fun hasSessionsBoundToNote(noteId: String): Boolean
+
+    @Query("UPDATE chat_sessions SET projectId = :projectId, folderId = :folderId WHERE boundNoteId = :noteId")
+    suspend fun moveSessionsBoundToNote(noteId: String, projectId: String?, folderId: String?)
 
     @Query("UPDATE chat_sessions SET title = :title, titleManuallySet = 1, updatedAt = :time WHERE id = :id")
     suspend fun renameSession(id: Long, title: String, time: Long): Int
@@ -67,16 +82,19 @@ interface ChatDao {
     @Query("UPDATE chat_sessions SET title = :title, updatedAt = :time WHERE id = :id AND titleManuallySet = 0")
     suspend fun setAutoTitle(id: Long, title: String, time: Long): Int
 
+    @Query("UPDATE chat_sessions SET title = :title WHERE id = :id AND title = :expected AND titleManuallySet = 0 AND archivedAt IS NULL AND deletedAt IS NULL")
+    suspend fun replaceAutomaticTitle(id: Long, expected: String, title: String): Int
+
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY createdAt, id")
     fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>>
 
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY createdAt, id")
     suspend fun messages(sessionId: Long): List<ChatMessageEntity>
 
-    @Query("SELECT * FROM chat_sessions WHERE projectId IS :projectId AND deletedAt IS NULL AND (:folderId IS NULL OR folderId = :folderId) AND title LIKE '%' || :query || '%' ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM chat_sessions WHERE projectId IS :projectId AND deletedAt IS NULL AND boundNoteId IS NULL AND (:folderId IS NULL OR folderId = :folderId) AND title LIKE '%' || :query || '%' ORDER BY updatedAt DESC")
     fun searchSessions(projectId: String?, query: String, folderId: String?): Flow<List<ChatSessionEntity>>
 
-    @Query("SELECT m.id AS id, m.sessionId AS sessionId, m.role AS role, m.text AS text, s.title AS sessionTitle FROM chat_messages m JOIN chat_sessions s ON s.id = m.sessionId WHERE s.projectId IS :projectId AND s.deletedAt IS NULL AND (:folderId IS NULL OR s.folderId = :folderId) AND m.text LIKE '%' || :query || '%' ORDER BY m.createdAt DESC")
+    @Query("SELECT m.id AS id, m.sessionId AS sessionId, m.role AS role, m.text AS text, s.title AS sessionTitle FROM chat_messages m JOIN chat_sessions s ON s.id = m.sessionId WHERE s.projectId IS :projectId AND s.deletedAt IS NULL AND s.boundNoteId IS NULL AND (:folderId IS NULL OR s.folderId = :folderId) AND m.text LIKE '%' || :query || '%' ORDER BY m.createdAt DESC")
     fun searchMessages(projectId: String?, query: String, folderId: String?): Flow<List<ChatMessageSearchRow>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -84,6 +102,21 @@ interface ChatDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMessage(message: ChatMessageEntity)
+
+    @Insert
+    suspend fun insertMessage(message: ChatMessageEntity)
+
+    @Query("SELECT * FROM chat_messages WHERE id = :id AND sessionId = :sessionId LIMIT 1")
+    suspend fun message(sessionId: Long, id: Long): ChatMessageEntity?
+
+    @Query("UPDATE chat_sessions SET generationSettings = :settings WHERE id = :sessionId AND deletedAt IS NULL")
+    suspend fun saveGenerationSettings(sessionId: Long, settings: String?): Int
+
+    @Query("UPDATE chat_sessions SET updatedAt = :time WHERE id = :sessionId")
+    suspend fun touchSession(sessionId: Long, time: Long)
+
+    @Query("UPDATE chat_messages SET status = 'stopped', attemptId = NULL, protocolTarget = NULL, failureReason = '生成已中断，请手动重新生成' WHERE status IN ('thinking','streaming')")
+    suspend fun interruptOrphanedGenerations()
 
     @Query("DELETE FROM chat_messages WHERE sessionId = :sessionId")
     suspend fun clearMessages(sessionId: Long)
@@ -94,7 +127,7 @@ interface ChatDao {
     @Query("UPDATE chat_sessions SET deletedAt = :time, updatedAt = :time WHERE id = :id")
     suspend fun trash(id: Long, time: Long)
 
-    @Query("UPDATE chat_sessions SET deletedAt = NULL, updatedAt = :time WHERE id = :id")
+    @Query("UPDATE chat_sessions SET deletedAt = NULL, updatedAt = :time WHERE id = :id AND boundNoteId IS NULL")
     suspend fun restore(id: Long, time: Long)
 
     @Query("UPDATE chat_sessions SET folderId = :folderId, updatedAt = :time WHERE id = :id")
@@ -115,13 +148,13 @@ interface ChatDao {
     @Query("UPDATE chat_sessions SET projectId = :projectId, folderId = :folderId, updatedAt = :time WHERE id = :id")
     suspend fun moveSession(id: Long, projectId: String?, folderId: String?, time: Long)
 
-    @Query("SELECT COUNT(*) FROM chat_sessions WHERE folderId = :folderId")
+    @Query("SELECT COUNT(*) FROM chat_sessions WHERE folderId = :folderId AND boundNoteId IS NULL")
     suspend fun countSessionsInFolder(folderId: String): Int
 
-    @Query("SELECT COUNT(*) FROM chat_sessions WHERE folderId = :folderId AND (archivedAt IS NOT NULL OR deletedAt IS NOT NULL)")
+    @Query("SELECT COUNT(*) FROM chat_sessions WHERE folderId = :folderId AND boundNoteId IS NULL AND (archivedAt IS NOT NULL OR deletedAt IS NOT NULL)")
     suspend fun countHiddenSessionsInFolder(folderId: String): Int
 
-    @Query("SELECT COUNT(*) FROM chat_sessions WHERE folderId = :folderId")
+    @Query("SELECT COUNT(*) FROM chat_sessions WHERE folderId = :folderId AND boundNoteId IS NULL")
     suspend fun countAllSessionsInFolder(folderId: String): Int
 
     @Query("SELECT EXISTS(SELECT 1 FROM chat_drafts d JOIN chat_sessions s ON s.id = d.sessionId WHERE s.projectId = :projectId AND (length(trim(d.text)) > 0 OR d.quoteText IS NOT NULL OR d.quoteMessageId IS NOT NULL OR d.selectedNoteIdsJson != '[]' OR d.pendingAttachmentsJson != '[]'))")
@@ -130,6 +163,6 @@ interface ChatDao {
     @Query("UPDATE chat_sessions SET projectId = :toProjectId, updatedAt = :time WHERE projectId = :fromProjectId")
     suspend fun moveAllToProject(fromProjectId: String, toProjectId: String?, time: Long)
 
-    @Query("UPDATE chat_sessions SET archivedAt = :time, updatedAt = :time WHERE projectId IS :projectId AND archivedAt IS NULL AND deletedAt IS NULL")
+    @Query("UPDATE chat_sessions SET archivedAt = :time, updatedAt = :time WHERE projectId IS :projectId AND archivedAt IS NULL AND deletedAt IS NULL AND boundNoteId IS NULL")
     suspend fun archiveAllInProject(projectId: String?, time: Long)
 }

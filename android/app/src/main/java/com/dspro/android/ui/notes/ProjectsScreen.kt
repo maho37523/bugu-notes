@@ -49,7 +49,7 @@ fun ProjectsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
-                ProjectRow("未分类", "未分类中的对话使用全局记忆", activeProjectId == null, { onSelect(null) })
+                ProjectRow(com.dspro.android.ui.UNCATEGORIZED_WORKSPACE_LABEL, "未分类中的对话使用全局记忆", activeProjectId == null, { onSelect(null) })
             }
             items(projects.filter { it.archivedAt == null }, key = { it.id }) { project ->
                 ProjectRow(project.name, "项目记忆", project.id == activeProjectId, { onSelect(project) }) {

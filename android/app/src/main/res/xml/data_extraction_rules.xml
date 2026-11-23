@@ -4,10 +4,18 @@
         <exclude domain="sharedpref" path="ds_api_secure.xml" />
         <exclude domain="sharedpref" path="ds_api_fallback.xml" />
         <exclude domain="sharedpref" path="ds_chatgpt_secure.xml" />
+        <exclude domain="sharedpref" path="ds_reminder_schedule.xml" />
+        <exclude domain="root" path="app_webview" />
+        <exclude domain="file" path="audio" />
+        <exclude domain="file" path="asr_models" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="ds_api_secure.xml" />
         <exclude domain="sharedpref" path="ds_api_fallback.xml" />
         <exclude domain="sharedpref" path="ds_chatgpt_secure.xml" />
+        <exclude domain="sharedpref" path="ds_reminder_schedule.xml" />
+        <exclude domain="root" path="app_webview" />
+        <exclude domain="file" path="audio" />
+        <exclude domain="file" path="asr_models" />
     </device-transfer>
 </data-extraction-rules>

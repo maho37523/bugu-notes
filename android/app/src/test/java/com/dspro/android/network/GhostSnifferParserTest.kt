@@ -1,0 +1,54 @@
+package com.dspro.android.network
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GhostSnifferParserTest {
+    @Test fun routesOnlyKnownPlatformsAndTheirShortLinks() {
+        assertEquals(SocialPlatform.DOUYIN, GhostSnifferParser.platform("https://v.douyin.com/item"))
+        assertEquals(SocialPlatform.DOUYIN, GhostSnifferParser.platform("https://www.iesdouyin.com/share/item"))
+        assertEquals(SocialPlatform.XHS, GhostSnifferParser.platform("https://xhslink.com/a/item"))
+        assertEquals(SocialPlatform.BILIBILI, GhostSnifferParser.platform("https://b23.tv/item"))
+        assertNull(GhostSnifferParser.platform("https://example.org/news"))
+        assertNull(GhostSnifferParser.platform("https://v.douyin.com.example.org/item"))
+        assertNull(GhostSnifferParser.platform("https://b23.tv@example.org/item"))
+    }
+
+    @Test fun parsesHttpMediaAndCapsDeduplicatedImages() {
+        val images = (1..12).joinToString { "\"https://img.xhscdn.com/n/$it.jpg\"" }
+        val base = """{
+            "title":"纸面笔记","description":"训练日常",
+            "videoStreamUrl":"https://media.xhscdn.com/frame.mp4",
+            "imageUrls":["blob:https://www.xiaohongshu.com/a","https://img.xhscdn.com/avatar/a.jpg",
+                "https://img.xhscdn.com/n/1.jpg", $images],
+            "coverUrl":"https://img.xhscdn.com/cover.jpg"
+        }"""
+        val page = "https://www.xiaohongshu.com/explore/id"
+        val result = requireNotNull(GhostSnifferParser.parse(base, SocialPlatform.XHS, page))
+        assertEquals("纸面笔记", result.title)
+        assertEquals("训练日常", result.description)
+        assertEquals("https://media.xhscdn.com/frame.mp4", result.videoStreamUrl)
+        assertEquals((1..9).map { "https://img.xhscdn.com/n/$it.jpg" }, result.imageUrls)
+        assertEquals("https://img.xhscdn.com/cover.jpg", result.coverUrl)
+        assertEquals(page, result.refererUrl)
+        assertFalse(result.hitLoginWall)
+        assertNull(GhostSnifferParser.parse(base.replace("https://media.xhscdn.com/frame.mp4", "blob:local"),
+            SocialPlatform.XHS, page)?.videoStreamUrl)
+        assertNull(GhostSnifferParser.parse("null", SocialPlatform.XHS, page))
+    }
+
+    @Test fun identifiesLoginWallWithoutTreatingItAsAuthoredText() {
+        for (keyword in listOf("登录后查看", "验证码", "滑动拼图")) {
+            val json = """{"title":"小红书","description":"平台默认文案","wallText":"请完成$keyword"}"""
+            val page = "https://www.xiaohongshu.com/explore/id"
+            val result = requireNotNull(GhostSnifferParser.parse(json, SocialPlatform.XHS, page))
+            assertTrue(result.hitLoginWall)
+            assertEquals("", result.description)
+            val withBody = json.replace("\"wallText\"", "\"body\":\"笔记作者正文\",\"wallText\"")
+            assertEquals("笔记作者正文", GhostSnifferParser.parse(withBody, SocialPlatform.XHS, page)?.description)
+        }
+    }
+}

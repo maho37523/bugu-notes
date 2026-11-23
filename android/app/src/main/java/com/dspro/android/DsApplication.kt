@@ -15,7 +15,13 @@ class DsApplication : Application() {
         super.onCreate()
         container = AppContainer(this)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            container.notesRepository.cleanupTrash(30)
+            try {
+                container.notesRepository.cleanupTrash()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("RecycleBin", "Automatic cleanup could not finish", error)
+            }
         }
     }
 }

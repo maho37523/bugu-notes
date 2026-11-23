@@ -162,7 +162,7 @@ class ChatGptAccounts internal constructor(
                 val cancelHook = job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { if (it is CancellationException) attempt.close() }
                 var returnedClient: String? = null
                 try {
-                    mutableState.update { it.copy(message = "请在系统浏览器完成登录，完成后返回布谷笔记") }
+                    mutableState.update { it.copy(message = "请在系统浏览器完成登录，完成后返回素笺") }
                     openBrowser(attempt.authorizationUrl())
                     val code = withContext(Dispatchers.IO) { attempt.awaitCallback() }
                     returnedClient = code.clientId

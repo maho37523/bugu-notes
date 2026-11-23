@@ -3,13 +3,13 @@ package com.dspro.android.data.notes
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.database.Cursor
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import com.dspro.android.data.ConversationSettings
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -17,76 +17,14 @@ import java.util.UUID
 
 /** Full local user data archive. API configuration lives in secure preferences and is intentionally excluded. */
 class BackupService(private val context: Context, private val database: NotesDatabase) {
-    private val tables = listOf("notes", "folders", "tags", "note_tags", "note_links", "note_revisions", "projects", "chat_sessions", "chat_messages", "memories", "attachments", "chat_drafts", "temporary_chat_drafts")
-    private val maxArchiveBytes = 100L * 1024 * 1024
+    private val tables = backupTables
 
     suspend fun exportTo(uri: Uri): BackupSummary = withContext(Dispatchers.IO) {
       database.withTransaction {
-        val db = database.openHelper.readableDatabase
-        val root = JSONObject().put("format", "dspro-user-backup").put("version", 1).put("databaseVersion", NotesDatabase.SCHEMA_VERSION)
-        val data = JSONObject()
-        val counts = linkedMapOf<String, Int>()
-        tables.forEach { table ->
-            val rows = JSONArray()
-            db.query("SELECT * FROM `$table`").use { cursor -> while (cursor.moveToNext()) rows.put(cursor.toJson()) }
-            data.put(table, rows); counts[table] = rows.length()
-        }
-        root.put("data", data)
-        val attachmentFiles = linkedMapOf<String, File>()
-        val attachmentDir = File(context.filesDir, "attachments")
-        require(!attachmentDir.exists() || attachmentDir.isDirectory) { "Attachment directory is invalid" }
-        val paths = linkedMapOf<String, String>()
-        var totalFileBytes = 0L
-        attachmentDir.walkTopDown().filter { it.isFile }.forEachIndexed { index, file ->
-            require(index < BackupZipCodec.MAX_ENTRIES) { "Too many attachment files" }
-            val size = file.length()
-            require(size <= BackupZipCodec.MAX_ENTRY_BYTES && totalFileBytes + size <= maxArchiveBytes) { "Attachment data exceeds backup size limit" }
-            totalFileBytes += size
-            val name = "files/f${index.toString().padStart(6, '0')}.bin"
-            paths[file.canonicalPath] = name
-            attachmentFiles[name] = file
-        }
-        val attachments = data.getJSONArray("attachments")
-        for (i in 0 until attachments.length()) {
-            val row = attachments.getJSONObject(i)
-            val rawPath = row.optString("localPath")
-            val archivePath = if (rawPath.isBlank()) null else paths[runCatching { File(rawPath).canonicalPath }.getOrDefault("")]
-            require(rawPath.isBlank() || archivePath != null) { "An attachment file is missing or outside the app attachment folder" }
-            row.put("archivePath", archivePath ?: JSONObject.NULL)
-            row.remove("localPath")
-        }
-        val drafts = data.getJSONArray("chat_drafts")
-        for (i in 0 until drafts.length()) {
-            val draft = drafts.getJSONObject(i)
-            val list = JSONArray(draft.optString("pendingAttachmentsJson", "[]"))
-            for (j in 0 until list.length()) {
-                val item = list.getJSONObject(j)
-                val rawPath = item.optString("localPath")
-                val archivePath = if (rawPath.isBlank()) null else paths[runCatching { File(rawPath).canonicalPath }.getOrDefault("")]
-                require(rawPath.isBlank() || archivePath != null) { "A draft attachment file is missing or outside the app attachment folder" }
-                item.put("archivePath", archivePath ?: JSONObject.NULL)
-                item.remove("localPath")
-            }
-            draft.put("pendingAttachmentsJson", list.toString())
-        }
-        rewriteDraftAttachmentPaths(data.getJSONArray("temporary_chat_drafts"), paths)
-        val messages = data.getJSONArray("chat_messages")
-        for (i in 0 until messages.length()) {
-            val message = messages.getJSONObject(i)
-            val rawSnapshot = message.optNullableString("contextSnapshot") ?: continue
-            ContextSnapshotService.decodeJson(rawSnapshot)
-            val snapshot = JSONObject(rawSnapshot)
-            val rawPath = snapshot.optNullableString("imagePath")
-            if (rawPath != null) {
-                val archivePath = paths[runCatching { File(rawPath).canonicalPath }.getOrDefault("")]
-                require(archivePath != null) { "A request image snapshot file is missing or outside the app attachment folder" }
-                snapshot.put("imagePath", archivePath)
-                message.put("contextSnapshot", snapshot.toString())
-            }
-        }
+        val payload = prepareBackupPayload(database, File(context.filesDir, "attachments"))
         val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("Could not open backup destination")
-        BackupZipCodec.write(output, root.toString().toByteArray(Charsets.UTF_8), attachmentFiles)
-        BackupSummary(1, counts, attachmentFiles.size)
+        BackupZipCodec.write(output, payload.manifest, payload.files)
+        BackupSummary(1, payload.counts, payload.files.size)
       }
     }
 
@@ -98,47 +36,56 @@ class BackupService(private val context: Context, private val database: NotesDat
         val db = database.openHelper.writableDatabase
         val attachmentDir = File(context.filesDir, "attachments").apply { mkdirs() }
         val incomingDir = File(attachmentDir, ".restore-${UUID.randomUUID()}").apply { mkdirs() }
+        val data = root.getJSONObject("data")
+        val notes = data.getJSONArray("notes")
+        val covers = (0 until notes.length()).mapNotNull { index ->
+            notes.getJSONObject(index).optNullableString("singleFrameCoverArchivePath")
+        }.toSet()
         val staged = mutableMapOf<String, File>()
         try {
             files.forEach { (archivePath, bytes) ->
                 val id = archivePath.substringAfter("files/").removeSuffix(".bin")
                 require(id.matches(Regex("f[0-9]{6}")))
-                val stage = File(incomingDir, "$id.bin")
+                val stage = File(incomingDir, if (archivePath in covers) "cover_$id.bin" else "$id.bin")
                 stage.writeBytes(bytes); staged[archivePath] = stage
             }
             database.withTransaction {
-                val data = root.getJSONObject("data")
                 tables.asReversed().forEach { db.execSQL("DELETE FROM `$it`") }
                 tables.forEach { table ->
                     val rows = data.getJSONArray(table)
                     for (i in 0 until rows.length()) {
                         val row = rows.getJSONObject(i)
+                        if (table == "chat_messages") sanitizeBackupGenerationState(row)
                         val columns = db.query("PRAGMA table_info(`$table`)").use { c -> buildSet { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) } }
                         val values = ContentValues()
                         row.keys().forEach { key -> if (key in columns) putJson(values, key, row.opt(key)) }
+                        if (table == "notes") {
+                            values.putNull("localMediaUri")
+                            if (row.optBoolean("audioCapture")) values.put("mediaType", "AUDIO")
+                            val legacyPreview = row.optNullableString("mediaPreviewArchivePath")
+                            val singleFrame = row.optNullableString("singleFrameCoverArchivePath")
+                            val preview = (singleFrame ?: legacyPreview)?.let(staged::getValue)
+                            if (preview == null) values.putNull("distilledCollagePath")
+                            else values.put("distilledCollagePath", preview.absolutePath)
+                            if (row.optString("distillStatus") == "PENDING") {
+                                values.put("distillStatus", "FAILED")
+                                values.put("distillError", "整理已中断，请重试")
+                            }
+                            if (row.optBoolean("foregroundExtractRequired")) {
+                                values.put("distillStatus", NEEDS_FOREGROUND_EXTRACT)
+                                values.putNull("distillError")
+                            }
+                        }
                         if (table == "attachments") {
                             val archivePath = row.optNullableString("archivePath")
-                            val diskName = archivePath?.substringAfter("files/")?.removeSuffix(".bin")
-                            values.put("localPath", diskName?.let { File(incomingDir, "$it.bin").absolutePath } ?: "")
+                            values.put("localPath", archivePath?.let(staged::getValue)?.absolutePath.orEmpty())
                         }
-                        if (table == "chat_drafts") {
+                        if (table == "chat_drafts" || table == "temporary_chat_drafts") {
                             val list = JSONArray(row.optString("pendingAttachmentsJson", "[]"))
                             for (j in 0 until list.length()) {
                                 val item = list.getJSONObject(j)
                                 val archivePath = item.optNullableString("archivePath")
-                                val diskName = archivePath?.substringAfter("files/")?.removeSuffix(".bin")
-                                item.put("localPath", diskName?.let { File(incomingDir, "$it.bin").absolutePath } ?: "")
-                                item.remove("archivePath")
-                            }
-                            values.put("pendingAttachmentsJson", list.toString())
-                        }
-                        if (table == "temporary_chat_drafts") {
-                            val list = JSONArray(row.optString("pendingAttachmentsJson", "[]"))
-                            for (j in 0 until list.length()) {
-                                val item = list.getJSONObject(j)
-                                val archivePath = item.optNullableString("archivePath")
-                                val diskName = archivePath?.substringAfter("files/")?.removeSuffix(".bin")
-                                item.put("localPath", diskName?.let { File(incomingDir, "$it.bin").absolutePath } ?: "")
+                                item.put("localPath", archivePath?.let(staged::getValue)?.absolutePath.orEmpty())
                                 item.remove("archivePath")
                             }
                             values.put("pendingAttachmentsJson", list.toString())
@@ -149,14 +96,14 @@ class BackupService(private val context: Context, private val database: NotesDat
                                 ContextSnapshotService.decodeJson(rawSnapshot)
                                 val snapshot = JSONObject(rawSnapshot)
                                 val archivePath = snapshot.optNullableString("imagePath")
-                                val diskName = archivePath?.substringAfter("files/")?.removeSuffix(".bin")
-                                if (archivePath != null) snapshot.put("imagePath", File(incomingDir, "$diskName.bin").absolutePath)
+                                if (archivePath != null) snapshot.put("imagePath", staged.getValue(archivePath).absolutePath)
                                 values.put("contextSnapshot", snapshot.toString())
                             }
                         }
                         check(db.insert(table, 0, values) >= 0) { "Could not restore $table record" }
                     }
                 }
+                if (root.optInt("databaseVersion") == 11) bindLegacyNoteCollaborations(db)
                 staged.values.forEach { check(it.isFile) { "Could not stage attachment" } }
             }
         } catch (e: Exception) {
@@ -164,6 +111,7 @@ class BackupService(private val context: Context, private val database: NotesDat
             throw e
         }
         // The DB now points at incomingDir. Cleanup is best-effort and must never roll back/delete committed files.
+        AttachmentTransfers.clearReservations(database)
         runCatching { attachmentDir.listFiles()?.filter { it != incomingDir }?.forEach { it.deleteRecursively() } }
         summary
     }
@@ -186,11 +134,75 @@ class BackupService(private val context: Context, private val database: NotesDat
                 put("deletedAt", JSONObject.NULL)
             }
         }
+        if (databaseVersion < 11) data.put("note_reminders", JSONArray())
         tables.forEach { table -> require(data.opt(table) is JSONArray && data.getJSONArray(table).length() <= 200000) { "Invalid $table records" } }
         val allowed = tables.toSet()
         require(data.keys().asSequence().all { it in allowed }) { "Unexpected data table" }
-        if (databaseVersion < NotesDatabase.SCHEMA_VERSION) normalizeLegacyFolders(data)
+        if (databaseVersion < 9) normalizeLegacyFolders(data)
+        if (databaseVersion < 10) {
+            val projects = data.getJSONArray("projects")
+            for (i in 0 until projects.length()) projects.getJSONObject(i).put("knowledgeFolderId", JSONObject.NULL).put("knowledgeExcludedIdsJson", "[]")
+        }
+        val sessions = data.getJSONArray("chat_sessions")
+        for (i in 0 until sessions.length()) ConversationSettings.decode(sessions.getJSONObject(i).optNullableString("generationSettings"))
+        val reminders = data.getJSONArray("note_reminders")
+        val noteIds = data.getJSONArray("notes").let { notes ->
+            (0 until notes.length()).map { notes.getJSONObject(it).getString("id") }.toSet()
+        }
+        val activeCollaborationNotes = mutableSetOf<String>()
+        for (i in 0 until sessions.length()) {
+            val row = sessions.getJSONObject(i)
+            if (databaseVersion < 12) row.remove("boundNoteId")
+            val noteId = row.optNullableString("boundNoteId") ?: continue
+            require(noteId in noteIds) { "协作对话引用的笔记不存在" }
+            require(row.optNullableString("deletedAt") != null || activeCollaborationNotes.add(noteId)) {
+                "同一笔记有多个活动协作话题"
+            }
+        }
+        val reminderIds = mutableSetOf<String>()
+        for (i in 0 until reminders.length()) {
+            val row = reminders.getJSONObject(i)
+            val id = row.getString("id")
+            val days = row.optInt("weekdays", -1)
+            val date = row.optNullableString("date")
+            require(id.isNotBlank() && id.length <= 80 && reminderIds.add(id) && row.getString("noteId") in noteIds)
+            require(row.getString("revision").length in 1..80 && row.getString("text").length in 1..240)
+            require(row.optInt("enabled", -1) in 0..1 && row.optInt("minuteOfDay", -1) in 0..1439 && days in 0..127)
+            require((days == 0) == (date != null))
+            if (date != null) java.time.LocalDate.parse(date)
+        }
         validateRelations(data)
+        val noteRows = data.getJSONArray("notes")
+        for (i in 0 until noteRows.length()) {
+            val row = noteRows.getJSONObject(i)
+            val deleted = if (row.optNullableString("deletedAt") != null) 1 else 0
+            if (databaseVersion < 15) row.put("isDeleted", deleted)
+            else require(row.optInt("isDeleted", -1) == deleted) { "回收站标记与删除时间不一致" }
+            if (databaseVersion < 14) row.remove("distillError")
+            if (databaseVersion < 13) {
+                listOf("localMediaUri", "distilledCollagePath", "mediaPreviewArchivePath", "isChaosEntry", "mediaType",
+                    "summary80", "derivedJson", "contentHash", "distillStatus", "foregroundExtractRequired", "singleFrameCoverArchivePath").forEach { row.remove(it) }
+                continue
+            }
+            require(row.optInt("isChaosEntry", 0) in 0..1 && row.optString("mediaType", "TEXT") in setOf("TEXT", "IMAGE", "VIDEO", "LINK"))
+            if (row.has("audioCapture")) {
+                require(databaseVersion >= 15 && row.opt("audioCapture") == true && row.optString("mediaType") == "TEXT")
+            }
+            val status = row.optString("distillStatus", "NONE")
+            require(status in setOf("NONE", "PENDING", "DONE", "FAILED") || databaseVersion >= 14 && status == "SKIPPED")
+            if (row.has("foregroundExtractRequired")) {
+                require(databaseVersion >= 14 && row.opt("foregroundExtractRequired") == true &&
+                    status == "FAILED" && row.optInt("isChaosEntry") == 1 && row.optString("mediaType") in setOf("TEXT", "LINK"))
+            }
+            row.optNullableString("distillError")?.let { require(it.codePointCount(0, it.length) <= 36) }
+            row.optNullableString("singleFrameCoverArchivePath")?.let { path ->
+                require(path.matches(Regex("files/f[0-9]{6}\\.bin")) && path in entries) { "单帧封面数据缺失" }
+            }
+            row.optNullableString("mediaPreviewArchivePath")?.let { path ->
+                require(row.optString("mediaType") in setOf("IMAGE", "VIDEO") &&
+                    path.matches(Regex("files/f[0-9]{6}\\.bin")) && path in entries) { "媒体预览数据缺失" }
+            }
+        }
         val archivePaths = data.getJSONArray("attachments")
         for (i in 0 until archivePaths.length()) {
             val row = archivePaths.getJSONObject(i)
@@ -253,6 +265,14 @@ class BackupService(private val context: Context, private val database: NotesDat
                 parentId = row.optNullableString("parentId"),
             )
         } }
+        val projectRows = data.getJSONArray("projects")
+        for (i in 0 until projectRows.length()) {
+            val project = projectRows.getJSONObject(i)
+            val linked = project.optNullableString("knowledgeFolderId")
+            require(linked == null || folders.any { it.id == linked && it.projectId == project.getString("id") }) { "Invalid knowledge folder association" }
+            val excluded = JSONArray(project.optString("knowledgeExcludedIdsJson", "[]"))
+            require(excluded.length() <= 200000) { "Too many knowledge exclusions" }
+        }
         val tagIds = ids("tags", "id")
         val noteIds = ids("notes", "id")
         val sessionIds = ids("chat_sessions", "id")
@@ -344,30 +364,6 @@ class BackupService(private val context: Context, private val database: NotesDat
                 if (key in plan.referenceFolderIds) row.put("folderId", plan.referenceFolderIds[key] ?: JSONObject.NULL)
             }
         }
-    }
-    private fun rewriteDraftAttachmentPaths(rows: JSONArray, paths: Map<String, String>) {
-        for (i in 0 until rows.length()) {
-            val row = rows.getJSONObject(i)
-            val list = JSONArray(row.optString("pendingAttachmentsJson", "[]"))
-            for (j in 0 until list.length()) {
-                val item = list.getJSONObject(j)
-                val rawPath = item.optString("localPath")
-                val archivePath = if (rawPath.isBlank()) null else paths[runCatching { File(rawPath).canonicalPath }.getOrDefault("")]
-                require(rawPath.isBlank() || archivePath != null) { "A temporary draft attachment file is missing or outside the app attachment folder" }
-                item.put("archivePath", archivePath ?: JSONObject.NULL)
-                item.remove("localPath")
-            }
-            row.put("pendingAttachmentsJson", list.toString())
-        }
-    }
-
-    private fun Cursor.toJson(): JSONObject = JSONObject().also { row ->
-        for (i in 0 until columnCount) if (!isNull(i)) row.put(getColumnName(i), when (getType(i)) {
-            Cursor.FIELD_TYPE_INTEGER -> getLong(i)
-            Cursor.FIELD_TYPE_FLOAT -> getDouble(i)
-            Cursor.FIELD_TYPE_BLOB -> android.util.Base64.encodeToString(getBlob(i), android.util.Base64.NO_WRAP)
-            else -> getString(i)
-        }) else row.put(getColumnName(i), JSONObject.NULL)
     }
     private fun putJson(values: ContentValues, key: String, value: Any?) {
         when (value) {

@@ -16,4 +16,7 @@ interface AttachmentDao {
 
     @Query("DELETE FROM attachments WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM attachments WHERE localPath = :path)")
+    suspend fun hasFileReference(path: String): Boolean
 }
