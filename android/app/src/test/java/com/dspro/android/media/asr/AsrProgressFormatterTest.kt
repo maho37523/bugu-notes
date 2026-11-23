@@ -47,6 +47,34 @@ class AsrProgressFormatterTest {
         assertTrue(percent < 100)
     }
 
+    @Test fun cloudLabelCoversSlicingUploadingRetryingAndCompleted() {
+        val slicing = AsrProgressFormatter.formatCloudLabel(
+            null, null, null, estimatedTotal = false,
+            phase = CloudAsrPhase.SLICING, detail = "音频切片中…",
+        )
+        assertEquals("音频切片中…", slicing)
+
+        val uploading = AsrProgressFormatter.formatCloudLabel(
+            0L, 180_000L, 4, estimatedTotal = false,
+            completedChunks = 0, totalChunks = 3, phase = CloudAsrPhase.UPLOADING, detail = "已等待 6s",
+        )
+        assertTrue(uploading.contains("0/3"))
+        assertTrue(uploading.contains("已等待 6s"))
+
+        val retry = AsrProgressFormatter.formatCloudLabel(
+            null, null, 4, estimatedTotal = false,
+            phase = CloudAsrPhase.RETRYING,
+            detail = AsrProgressFormatter.retryDetail(503, 4_000, 0, 3, 1),
+        )
+        assertTrue(retry.contains("503"))
+
+        val done = AsrProgressFormatter.formatCloudLabel(
+            180_000L, 180_000L, 4, estimatedTotal = false,
+            completedChunks = 3, totalChunks = 3, phase = CloudAsrPhase.COMPLETED,
+        )
+        assertTrue(done.contains("完成"))
+    }
+
     @Test fun distillProgressLabelShowsChunkCountsForCloudStage() {
         val progress = DistillProgress(
             stage = DistillStage.TRANSCRIBING_CLOUD,

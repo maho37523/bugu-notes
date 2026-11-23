@@ -88,8 +88,8 @@ class CloudAsrEngineAndParserTest {
     }
 
     @Test fun shortAudioUploadsOriginalAndDiarizeUsesExpandedThreshold() = runBlocking {
-        assertTrue(input.copy(bytes = 12_000_000, durationMs = 360_000).canUploadDirectly("ASR-Diarize"))
-        assertFalse(input.copy(bytes = 8_000_001).canUploadDirectly(config.model))
+        assertTrue(input.copy(bytes = 6_000_000, durationMs = 120_000).canUploadDirectly("ASR-Diarize"))
+        assertFalse(input.copy(bytes = 3_000_001).canUploadDirectly(config.model))
         val client = CloudAsrClient(open = { Fixture(it.toURL(), 200, """{"text":"原始文件"}""") })
         val engine = CloudAsrEngine(AudioDecoder { _, _ -> error("direct upload must not decode") }, directory.root,
             describe = { input }, client = client)

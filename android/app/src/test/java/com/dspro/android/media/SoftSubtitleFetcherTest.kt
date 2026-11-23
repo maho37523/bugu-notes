@@ -11,7 +11,22 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class SoftSubtitleFetcherTest {
-  @Test fun youtubeRanksLanguagesThenManualAndSkipsEmptyPreferredTrack() = runBlocking {
+    @Test fun innerTubeRequestUsesUsRegionAndChineseLocale() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val fetcher = SoftSubtitleFetcher(HttpRedirectClient(checkHost = {}, open = { url ->
+            when (url.path) {
+                "/youtubei/v1/player" -> CapturingPostConnection(url, innerTubePlayer(), bodies)
+                else -> FixtureConnection(url, "<transcript/>")
+            }
+        }))
+        fetcher.fetch("https://youtu.be/abcdefghijk")
+        val json = JSONObject(bodies.first { it.contains("videoId") })
+        val client = json.getJSONObject("context").getJSONObject("client")
+        assertEquals("US", client.getString("gl"))
+        assertEquals("zh-CN", client.getString("hl"))
+    }
+
+    @Test fun youtubeRanksLanguagesThenManualAndSkipsEmptyPreferredTrack() = runBlocking {
         val hits = mutableListOf<String>()
         val fetcher = SoftSubtitleFetcher(HttpRedirectClient(checkHost = {}, open = { url ->
             hits += url.path
@@ -112,7 +127,20 @@ class SoftSubtitleFetcherTest {
             .toString()
     }
 
-    private class FixtureConnection(url: URL, private val body: String, private val status: Int = 200) : HttpURLConnection(url) {
+    private class CapturingPostConnection(
+        url: URL,
+        body: String,
+        private val sink: MutableList<String>,
+    ) : FixtureConnection(url, body) {
+        override fun getOutputStream() = object : ByteArrayOutputStream() {
+            override fun close() {
+                sink += toString(Charsets.UTF_8)
+                super.close()
+            }
+        }
+    }
+
+    private open class FixtureConnection(url: URL, private val body: String, private val status: Int = 200) : HttpURLConnection(url) {
         private var method: String = "GET"
         override fun connect() = Unit
         override fun disconnect() = Unit

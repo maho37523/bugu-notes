@@ -118,14 +118,15 @@ internal class ChaosEngineService(
         if (!cancelling.add(noteId)) return
         captures.remove(noteId)?.cancel()
         progresses.update { it - noteId }
+        DistillForegroundService.removeQueued(noteId)
+        notes.distillTasks.cancelRunning(noteId)
         scope.launch {
             try {
                 recover {
-                    notes.distillTasks.stop(noteId) {
-                        val note = dao.getNote(noteId) ?: return@stop
-                        dao.cancelDistill(noteId, note.pendingCaptureTitle())
-                    }
+                    val note = dao.getNote(noteId) ?: return@recover
+                    dao.cancelDistill(noteId, note.pendingCaptureTitle())
                 }
+                recover { notes.distillTasks.stop(noteId) { } }
             } finally {
                 cancelling.remove(noteId)
             }

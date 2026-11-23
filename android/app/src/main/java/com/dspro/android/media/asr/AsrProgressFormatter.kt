@@ -33,7 +33,7 @@ internal object AsrProgressFormatter {
         detail: String? = null,
     ): String = buildString {
         when (phase) {
-            CloudAsrPhase.SLICING -> append(detail ?: "音频切片中")
+            CloudAsrPhase.SLICING -> append(detail ?: "音频切片中…")
             CloudAsrPhase.RETRYING -> append(detail ?: "云端转写重试中")
             CloudAsrPhase.COMPLETED -> append("云端转写完成")
             else -> {
@@ -107,8 +107,6 @@ internal object AsrProgressFormatter {
     }
 
     internal fun uploadWaitDetail(completed: Int, total: Int?, waitedSec: Int, activeIndex: Int): String {
-        val chunk = total?.let { "$activeIndex/$it" } ?: "$activeIndex"
-        return if (completed == 0) "云端转写中（$chunk 段 · 已等待 ${waitedSec}s）"
-        else "云端转写 $chunk 段 · 等待返回 ${waitedSec}s"
+        return if (total != null && total > 0) "已等待 ${waitedSec}s" else "已等待 ${waitedSec}s"
     }
 }

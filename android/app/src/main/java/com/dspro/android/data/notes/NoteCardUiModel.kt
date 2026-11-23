@@ -5,6 +5,7 @@ import com.dspro.android.media.asr.CloudAsrPhase
 
 internal enum class DistillStage(val label: String = "", val active: Boolean = false) {
     IDLE,
+    QUEUED("排队等待中…", true),
     PARSING_LINK("正在识别链接…", true),
     EXTRACTING_MEDIA("正在读取字幕与画面…", true),
     DOWNLOADING_AUDIO("正在下载播客音频…", true),

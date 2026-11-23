@@ -126,7 +126,7 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
                 .put("clientName", client.apiName)
                 .put("clientVersion", client.version)
                 .put("hl", "zh-CN")
-                .put("gl", "CN")))
+                .put("gl", "US")))
             .put("videoId", videoId)
             .toString()
         val headers = mapOf(
@@ -256,8 +256,8 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
 
     companion object {
         private const val INNERTUBE_PLAYER = "https://www.youtube.com/youtubei/v1/player"
-        private const val METADATA_CONNECT_MS = 8_000
-        private const val METADATA_READ_MS = 15_000
+        private const val METADATA_CONNECT_MS = 6_000
+        private const val METADATA_READ_MS = 10_000
         private const val CONSENT_COOKIE =
             "CONSENT=PENDING+987; SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg"
 

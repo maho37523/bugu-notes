@@ -2,6 +2,7 @@ package com.dspro.android.media.asr
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -42,6 +43,39 @@ class CloudAsrProgressTest {
         assertTrue(task.await() is LocalTranscriptResult.Ready)
     }
 
+    @Test fun fourMinuteAudioSkipsDirectUpload() {
+        val input = AsrAudioInput(
+            extension = "mp3",
+            bytes = 2_500_000L,
+            durationMs = 240_000L,
+            open = { error("unused") },
+        )
+        assertFalse(input.canUploadDirectly("whisper-large"))
+        assertTrue(input.canUploadDirectly("whisper-large-v3-diarize").not())
+    }
+
+    @Test fun directUploadEmitsHeartbeatWhileWaiting() = runBlocking {
+        val wavs = files.newFolder()
+        val progress = ConcurrentLinkedQueue<CloudAsrProgress>()
+        val delayedClient = CloudAsrClient(open = { uri ->
+            SlowResponse(uri.toURL()) { Thread.sleep(2_600); 200 }
+        }, wait = { })
+        val engine = CloudAsrEngine(
+            decoder = AudioDecoder { _, _ -> AudioDecodeResult.NoAudioTrack },
+            chunkDirectory = wavs,
+            describe = { AsrAudioInput("mp3", 500_000, 30_000, open = { ByteArray(500_000).inputStream() }) },
+            client = delayedClient,
+        )
+        val task = async { engine.transcribe(config, "fixture", onProgress = progress::add) }
+        withTimeout(8_000) {
+            while (!progress.any { it.phase == CloudAsrPhase.UPLOADING && it.detail?.contains("已等待") == true }) {
+                delay(100)
+            }
+        }
+        val result = task.await()
+        assertTrue(result is LocalTranscriptResult.Ready || result is LocalTranscriptResult.Empty)
+    }
+
     @Test fun retryReportsReadableDetailAndAuthFailsFastWithoutDrainingQueue() = runBlocking {
         val wavs = files.newFolder()
         val attempts = AtomicInteger()
@@ -66,6 +100,20 @@ class CloudAsrProgressTest {
         assertTrue(result is LocalTranscriptResult.Error)
         assertTrue(progress.any { it.phase == CloudAsrPhase.RETRYING && it.detail?.contains("429") == true })
         assertTrue(attempts.get() <= 3)
+    }
+
+    private class SlowResponse(url: URL, private val status: () -> Int) : HttpURLConnection(url) {
+        override fun getOutputStream(): OutputStream = object : OutputStream() {
+            override fun write(b: Int) = Unit
+            override fun write(bytes: ByteArray, offset: Int, length: Int) = Unit
+        }
+
+        override fun getResponseCode() = status()
+        override fun getInputStream() = """{"text":"ok","segments":[]}""".byteInputStream()
+        override fun getErrorStream() = """{"error":"fixture"}""".byteInputStream()
+        override fun connect() = Unit
+        override fun disconnect() = Unit
+        override fun usingProxy() = false
     }
 
     private class Response(url: URL, private val status: () -> Int) : HttpURLConnection(url) {

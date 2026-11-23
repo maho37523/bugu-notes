@@ -1,5 +1,7 @@
 package com.dspro.android.media.asr
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -32,7 +34,7 @@ internal object Mp3FrameSlicer {
     private val SAMPLE_RATE_V2 = intArrayOf(22050, 24000, 16000)
     private val SAMPLE_RATE_V25 = intArrayOf(11025, 12000, 8000)
 
-    fun slice(
+    suspend fun slice(
         source: File,
         outputDir: File,
         targetChunkMs: Double = TARGET_CHUNK_MS,
@@ -92,6 +94,7 @@ internal object Mp3FrameSlicer {
                 }
 
                 while (position < audioEnd) {
+                    currentCoroutineContext().ensureActive()
                     val frame = readFrameInfo(input, position, audioEnd)
                     if (frame == null) {
                         position++

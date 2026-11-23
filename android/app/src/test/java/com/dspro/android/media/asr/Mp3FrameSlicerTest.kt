@@ -1,5 +1,6 @@
 package com.dspro.android.media.asr
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -15,7 +16,7 @@ class Mp3FrameSlicerTest {
         val frames = 220
         writeSyntheticMp3(source, frames = frames, id3 = true, xing = false, id3v1 = true)
         val out = dir.newFolder("chunks")
-        val result = Mp3FrameSlicer.slice(source, out, targetChunkMs = 1_500.0, maxChunkBytes = 20_000)
+        val result = runBlocking { Mp3FrameSlicer.slice(source, out, targetChunkMs = 1_500.0, maxChunkBytes = 20_000) }
         assertTrue(result is Mp3SliceResult.Success)
         val success = result as Mp3SliceResult.Success
         assertTrue(success.chunks.size >= 2)
@@ -33,19 +34,19 @@ class Mp3FrameSlicerTest {
     @Test fun stripsXingHeaderFrameAndStillSlices() {
         val source = dir.newFile("vbr.mp3")
         writeSyntheticMp3(source, frames = 80, id3 = false, xing = true, id3v1 = false)
-        val result = Mp3FrameSlicer.slice(source, dir.newFolder("out"), targetChunkMs = 800.0)
+        val result = runBlocking { Mp3FrameSlicer.slice(source, dir.newFolder("out"), targetChunkMs = 800.0) }
         assertTrue(result is Mp3SliceResult.Success)
     }
 
     @Test fun nonMp3AndCorruptDataReturnFallbackWithoutThrowing() {
         val wav = dir.newFile("bad.wav")
         wav.writeBytes("RIFF".toByteArray() + ByteArray(64))
-        val wavResult = Mp3FrameSlicer.slice(wav, dir.newFolder("w"))
+        val wavResult = runBlocking { Mp3FrameSlicer.slice(wav, dir.newFolder("w")) }
         assertTrue(wavResult is Mp3SliceResult.Fallback)
 
         val corrupt = dir.newFile("corrupt.mp3")
         corrupt.writeBytes(ByteArray(4_096) { if (it % 17 == 0) 0xFF.toByte() else 0x00 })
-        val corruptResult = Mp3FrameSlicer.slice(corrupt, dir.newFolder("c"))
+        val corruptResult = runBlocking { Mp3FrameSlicer.slice(corrupt, dir.newFolder("c")) }
         assertTrue(corruptResult is Mp3SliceResult.Fallback)
         assertTrue(dir.getRoot().walk().none { it.name.startsWith("asr-") && it.extension == "mp3" && it.length() > 0 })
     }

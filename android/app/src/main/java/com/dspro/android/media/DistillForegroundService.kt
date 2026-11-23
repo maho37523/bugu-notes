@@ -29,8 +29,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+
+internal data class DistillQueueSnapshot(val activeId: String?, val queuedIds: Set<String>)
 
 internal class DistillForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -50,6 +56,22 @@ internal class DistillForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        running.set(this)
+        publishQueue()
+    }
+
+    internal fun removeQueued(noteId: String): Boolean {
+        val removed = queued.remove(noteId) != null
+        if (removed) publishQueue()
+        return removed
+    }
+
+    private fun publishQueue() {
+        _queue.value = DistillQueueSnapshot(activeId, queued.keys.toSet())
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         when (intent?.action) {
@@ -59,7 +81,10 @@ internal class DistillForegroundService : Service() {
                 return START_NOT_STICKY
             }
             CANCEL_TRANSCRIPT -> {
-                intent.getStringExtra(NOTE_ID)?.let { if (it == activeId) container.chaos.cancelDistill(it) }
+                intent.getStringExtra(NOTE_ID)?.let { id ->
+                    removeQueued(id)
+                    container.chaos.cancelDistill(id)
+                }
                 finishIfIdle()
                 return START_NOT_STICKY
             }
@@ -73,6 +98,10 @@ internal class DistillForegroundService : Service() {
         val id = intent?.getStringExtra(NOTE_ID)
         if (id == null || flags and START_FLAG_REDELIVERY != 0) recoverPending = true
         val force = intent?.getBooleanExtra(FORCE, false) == true
+        if (id != null && purgedQueue.contains(id)) {
+            finishIfIdle()
+            return START_NOT_STICKY
+        }
         if (id != null && (id != activeId || force)) {
             val local = intent.clipData?.takeIf { intent.type == "video/*" && it.itemCount == 1 }
                 ?.getItemAt(0)?.uri?.takeIf { it.scheme == "content" }
@@ -95,6 +124,7 @@ internal class DistillForegroundService : Service() {
                 )
             } else queued.putIfAbsent(id, Request())
         }
+        publishQueue()
         if (worker != null) return START_REDELIVER_INTENT
 
         if (!promote(startId)) return START_NOT_STICKY
@@ -106,9 +136,16 @@ internal class DistillForegroundService : Service() {
                         recoverPending = false
                         engine.pendingIds().filterNot { it == activeId }.forEach { queued.putIfAbsent(it, Request()) }
                     }
-                    val next = queued.keys.firstOrNull() ?: continue
+                    var next: String? = queued.keys.firstOrNull()
+                    while (next != null && purgedQueue.remove(next)) {
+                        queued.remove(next)
+                        publishQueue()
+                        next = queued.keys.firstOrNull()
+                    }
+                    if (next == null) continue
                     val request = queued.remove(next) ?: continue
                     activeId = next
+                    publishQueue()
                     val lock = getSystemService(PowerManager::class.java)
                         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sujian:media-distill")
                     lock.acquire(6 * 60 * 60 * 1000L)
@@ -117,6 +154,7 @@ internal class DistillForegroundService : Service() {
                     } finally {
                         if (lock.isHeld) lock.release()
                         activeId = null
+                        publishQueue()
                     }
                 }
             } finally {
@@ -223,11 +261,23 @@ internal class DistillForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        running.compareAndSet(this, null)
+        publishQueue()
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
+        private val running = AtomicReference<DistillForegroundService?>(null)
+        private val _queue = MutableStateFlow(DistillQueueSnapshot(null, emptySet()))
+        val queueSnapshot: StateFlow<DistillQueueSnapshot> = _queue.asStateFlow()
+
+        private val purgedQueue = ConcurrentHashMap.newKeySet<String>()
+
+        fun removeQueued(noteId: String) {
+            purgedQueue.add(noteId)
+            running.get()?.removeQueued(noteId)
+        }
         private const val DOWNLOAD_MODELS = "com.dspro.android.DOWNLOAD_ASR_MODELS"
         private const val CANCEL_DOWNLOAD = "com.dspro.android.CANCEL_ASR_MODEL_DOWNLOAD"
         private const val CANCEL_TRANSCRIPT = "com.dspro.android.CANCEL_ASR_TRANSCRIPT"

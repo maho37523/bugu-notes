@@ -98,6 +98,7 @@ internal fun ChaosModeScreen(
 ) {
     val cards = remember(repository) { repository.observeChaosCards() }
     val persisted by cards.collectAsStateWithLifecycle(initialValue = emptyList())
+    val distillQueue by DistillForegroundService.queueSnapshot.collectAsStateWithLifecycle()
     val optimistic by engine.optimisticCards.collectAsStateWithLifecycle()
     val progress by engine.distillProgress.collectAsStateWithLifecycle()
     val entries = remember(persisted, optimistic) {
@@ -212,7 +213,15 @@ internal fun ChaosModeScreen(
                 TextButton(colors = inputActionColors, onClick = onConnection) { Text("主脑连接设置") }
             }
             items(if (selection.active) persisted else entries, key = { it.id }, contentType = { "note" }) { entry ->
-                val note = if (entry.stage.active) entry.copy(stage = progress[entry.id]?.stage ?: entry.stage) else entry
+                val note = if (entry.stage.active) {
+                    val running = progress[entry.id]
+                    val queued = entry.stage == DistillStage.PARSING_LINK && running == null &&
+                        entry.id in distillQueue.queuedIds && entry.id != distillQueue.activeId
+                    when {
+                        queued -> entry.copy(stage = DistillStage.QUEUED)
+                        else -> entry.copy(stage = running?.stage ?: entry.stage)
+                    }
+                } else entry
                 val sourceUrl = note.sourceUrl
                 val sourcePlatform = sourceUrl?.let(GhostSnifferParser::platform)
                 val extractionUrl = sourceUrl.takeIf {
@@ -397,8 +406,22 @@ private fun ChaosCard(
                                         strokeWidth = 1.5.dp,
                                         color = colors.paperAccentText,
                                     )
-                                    val label = progress?.takeIf { it.stage == note.stage }?.label ?: note.stage.label
-                                    Text(label, fontSize = 12.sp, color = colors.onSecondaryContainer)
+                                    val capsuleProgress = progress?.takeIf { it.stage == note.stage }
+                                    key(
+                                        capsuleProgress?.cloudPhase,
+                                        capsuleProgress?.cloudDetail,
+                                        capsuleProgress?.completedChunks,
+                                        capsuleProgress?.totalChunks,
+                                        capsuleProgress?.downloadPercent,
+                                        capsuleProgress?.localPercent,
+                                        note.stage,
+                                    ) {
+                                        Text(
+                                            capsuleProgress?.label ?: note.stage.label,
+                                            fontSize = 12.sp,
+                                            color = colors.onSecondaryContainer,
+                                        )
+                                    }
                                 }
                                 SmallAction("取消", click = cancel)
                             }

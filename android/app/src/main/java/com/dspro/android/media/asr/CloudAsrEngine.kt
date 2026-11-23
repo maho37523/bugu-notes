@@ -42,8 +42,9 @@ internal data class AsrAudioInput(
 ) {
     fun canUploadDirectly(model: String): Boolean {
         val diarize = model.contains("diarize", ignoreCase = true)
-        return extension in setOf("wav", "mp3") && bytes in 1..(if (diarize) 12_000_000L else 8_000_000L) &&
-            durationMs in 1..(if (diarize) 360_000L else 240_000L)
+        val maxBytes = if (diarize) 6_000_000L else 3_000_000L
+        val maxDuration = if (diarize) 120_000L else 60_000L
+        return extension in setOf("wav", "mp3") && bytes in 1..maxBytes && durationMs in 1..maxDuration
     }
 }
 
@@ -90,22 +91,43 @@ internal class CloudAsrEngine(
                         phase = CloudAsrPhase.UPLOADING,
                         completedChunks = 0,
                         totalChunks = 1,
-                        detail = "0/1 段 · 上传中",
+                        detail = "上传中",
                     ),
                 )
-                val segments = CloudAsrResponseParser.parse(
-                    client.upload(config, input) { status, waitMs ->
-                        onProgress(
-                            CloudAsrProgress(
-                                0L, input.durationMs.takeIf { it > 0 }, client.limiter.limit,
-                                completedChunks = 0, totalChunks = 1, phase = CloudAsrPhase.RETRYING,
-                                detail = AsrProgressFormatter.retryDetail(status, waitMs, 0, 1),
-                            ),
+                val segments = coroutineScope {
+                    val heartbeat = launch {
+                        delay(2_000)
+                        var waited = 2
+                        while (isActive) {
+                            onProgress(
+                                CloudAsrProgress(
+                                    0L, input.durationMs.takeIf { it > 0 }, client.limiter.limit,
+                                    completedChunks = 0, totalChunks = 1, phase = CloudAsrPhase.UPLOADING,
+                                    detail = "已等待 ${waited}s",
+                                ),
+                            )
+                            delay(1_000)
+                            waited++
+                        }
+                    }
+                    try {
+                        CloudAsrResponseParser.parse(
+                            client.upload(config, input) { status, waitMs ->
+                                onProgress(
+                                    CloudAsrProgress(
+                                        0L, input.durationMs.takeIf { it > 0 }, client.limiter.limit,
+                                        completedChunks = 0, totalChunks = 1, phase = CloudAsrPhase.RETRYING,
+                                        detail = AsrProgressFormatter.retryDetail(status, waitMs, 0, 1),
+                                    ),
+                                )
+                            },
+                            0,
+                            input.durationMs,
                         )
-                    },
-                    0,
-                    input.durationMs,
-                )
+                    } finally {
+                        heartbeat.cancel()
+                    }
+                }
                 client.limiter.succeeded()
                 val total = input.durationMs.coerceAtLeast(1L)
                 onProgress(
@@ -118,6 +140,12 @@ internal class CloudAsrEngine(
             }
             decoding.withLock {
                 purgeChunkArtifacts()
+                onProgress(
+                    CloudAsrProgress(
+                        0L, null, client.limiter.limit,
+                        phase = CloudAsrPhase.SLICING, detail = "音频切片中…",
+                    ),
+                )
                 val prepared = prepareMp3Source(source)
                 if (prepared != null) {
                     val slice = Mp3FrameSlicer.slice(prepared.file, chunkDirectory)
@@ -278,8 +306,21 @@ internal class CloudAsrEngine(
                         }
                     }
                 }
-                val decoded = SilenceValleyWavChunker(chunkDirectory, beforeWritingChunk = { disk.acquire() }).use { chunker ->
-                    decoder.decode(source) { samples, _, duration ->
+                val slicingHeartbeat = launch {
+                    delay(2_000)
+                    var elapsed = 2
+                    while (isActive) {
+                        publish {
+                            phase = CloudAsrPhase.SLICING
+                            detail = "音频切片中…（已耗时 ${elapsed}s）"
+                        }
+                        delay(1_000)
+                        elapsed++
+                    }
+                }
+                val decoded = try {
+                    SilenceValleyWavChunker(chunkDirectory, beforeWritingChunk = { disk.acquire() }).use { chunker ->
+                        decoder.decode(source) { samples, _, duration ->
                         if (totalDurationMs == null && duration > 0) {
                             publish {
                                 totalDurationMs = duration
@@ -291,8 +332,11 @@ internal class CloudAsrEngine(
                                 }
                             }
                         }
-                        chunker.accept(samples, ::submit)
-                    }.also { chunker.finish(::submit) }
+                            chunker.accept(samples, ::submit)
+                        }.also { chunker.finish(::submit) }
+                    }
+                } finally {
+                    slicingHeartbeat.cancel()
                 }
                 totalDurationMs = (decoded as? AudioDecodeResult.Decoded)?.durationMs ?: totalDurationMs
                 publish {
