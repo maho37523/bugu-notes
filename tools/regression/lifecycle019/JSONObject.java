@@ -26,6 +26,7 @@ public class JSONObject {
     public JSONObject put(String key,Object value) { json.add(key,encode(value));return this; }
     public JSONObject put(String key,boolean value) { return put(key,(Object)value); }
     public JSONObject put(String key,int value) { return put(key,(Object)value); }
+    public JSONObject put(String key,double value) { return put(key,(Object)value); }
     public JSONObject put(String key,long value) { return put(key,(Object)value); }
     public Object get(String key) { if(!json.has(key)) throw new IllegalArgumentException(key); return decode(json.get(key)); }
     public Object opt(String key) { return decode(json.get(key)); }

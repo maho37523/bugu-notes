@@ -2,7 +2,7 @@ set -eu
 project_dir=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$project_dir"
 java_dir="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}/bin"
-cache="$HOME/.gradle/caches/modules-2/files-2.1"
+cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 lookup() { find "$cache" -name "$1" | head -1; }
 app_classes="$project_dir/android/app/build/tmp/kotlin-classes/debug"
 run_dir=$(mktemp -d "${TMPDIR:-/tmp}/dspro-network-check.XXXXXX")
@@ -23,8 +23,10 @@ cp_all="$run_dir/classes:$app_classes:$stdlib:$coroutines:$gson"
   android/app/src/main/java/com/dspro/android/data/ApiProtocol.kt \
   android/app/src/main/java/com/dspro/android/data/DeepSeekClient.kt \
   android/app/src/main/java/com/dspro/android/data/DeepSeekSearchClient.kt \
-  tools/regression/network021/ProtocolTest.kt
+  tools/regression/network021/ProtocolTest.kt \
+  tools/regression/network021/WorkspaceHarnessStreamTest.kt
 "$java_dir/java" -cp "$cp_all" com.dspro.android.data.ProtocolTestKt
+"$java_dir/java" -cp "$cp_all" com.dspro.android.data.WorkspaceHarnessStreamTestKt
 mkdir -p "$run_dir/store-classes"
 "$java_dir/java" -cp "$compiler:$stdlib:$trove:$coroutines:$annotations" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -no-stdlib -no-reflect -Xfriend-paths="$app_classes" -classpath "$cp_all" -d "$run_dir/store-classes" \

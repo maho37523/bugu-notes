@@ -172,10 +172,9 @@ def quick(root: Path) -> None:
 def environment() -> dict[str, str]:
     env = os.environ.copy()
     env.setdefault('JAVA_HOME', '/opt/homebrew/opt/openjdk@21')
-    env.setdefault('ANDROID_HOME', str(Path.home() / 'Library/Android/sdk'))
-    cache = Path.home() / '.gradle'
-    if Path(env.get('GRADLE_USER_HOME', str(cache))).resolve() != cache.resolve():
-        raise ValueError('Legacy regression scripts require the existing ~/.gradle cache')
+    env.setdefault('ANDROID_HOME', env.get('ANDROID_SDK_ROOT', str(Path.home() / 'Library/Android/sdk')))
+    cache = Path(env.get('GRADLE_USER_HOME') or Path.home() / '.gradle').expanduser().resolve()
+    env['GRADLE_USER_HOME'] = str(cache)
     required = [Path(env['JAVA_HOME']) / 'bin/java', Path(env['JAVA_HOME']) / 'bin/javac',
                 Path(env['ANDROID_HOME']) / 'platforms/android-35/android.jar',
                 Path(env['ANDROID_HOME']) / 'build-tools/35.0.1',
@@ -199,7 +198,8 @@ def baseline(root: Path) -> int:
     try:
         env = environment()
         isolated = Path(tempfile.mkdtemp(prefix='bugu-baseline-'))
-        summary.update(isolated_directory=str(isolated), java_home=env['JAVA_HOME'], android_home=env['ANDROID_HOME'])
+        summary.update(isolated_directory=str(isolated), java_home=env['JAVA_HOME'], android_home=env['ANDROID_HOME'],
+                       gradle_user_home=env.get('GRADLE_USER_HOME'))
         names = [n for n in project_files(root) if not n.endswith('.apk')]
         fingerprint = {n: sha256(root / n) for n in names}
         (report / 'inputs.json').write_text(json.dumps(fingerprint, ensure_ascii=False, indent=2) + '\n')
@@ -210,7 +210,7 @@ def baseline(root: Path) -> int:
             if sha256(target) != fingerprint[name]:
                 raise ValueError('Source changed during copy: ' + name)
         commands = [('check_tools', [sys.executable, '-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_engineering_checks.py']),
-                    ('build', ['./gradlew', '--offline', '--no-daemon', ':app:assembleDebug', ':app:assembleDebugAndroidTest', ':app:lintDebug']), *SUITES]
+                    ('build', ['./gradlew', '--offline', '--no-daemon', ':app:testDebugUnitTest', ':app:assembleDebug', ':app:assembleDebugAndroidTest', ':app:lintDebug']), *SUITES]
         build_ok = True
         for name, command in commands:
             if not build_ok:
@@ -227,11 +227,23 @@ def baseline(root: Path) -> int:
             print(f'{status.upper()}: {name}; log: {log}', flush=True)
             if name in {'build', 'check_tools'} and result.returncode:
                 build_ok = False
-        if any(sha256(root / n) != digest for n, digest in fingerprint.items()):
+        schema_root = 'android/app/schemas/com.dspro.android.data.notes.NotesDatabase/'
+        schema_path = max(
+            (name for name in fingerprint if name.startswith(schema_root) and Path(name).stem.isdecimal()),
+            key=lambda name: int(Path(name).stem),
+            default=None,
+        )
+        if schema_path in fingerprint and build_ok:
+            if sha256(isolated / schema_path) != fingerprint[schema_path]:
+                raise ValueError('The generated Room schema differs from the project export')
+        if [n for n in project_files(root) if not n.endswith('.apk')] != names or any(sha256(root / n) != digest for n, digest in fingerprint.items()):
             raise ValueError('Project inputs changed during verification; rerun the affected checks')
         apk = isolated / 'android/app/build/outputs/apk/debug/app-debug.apk'
         if apk.is_file():
             summary['apk_sha256'] = sha256(apk)
+        test_apk = isolated / 'android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'
+        if test_apk.is_file():
+            summary['test_apk_sha256'] = sha256(test_apk)
         summary['status'] = 'passed' if all(s['status'] == 'passed' for s in summary['steps']) else 'failed'
     except (ValueError, OSError) as error:
         summary.update(status='blocked', reason=str(error))

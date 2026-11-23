@@ -2,7 +2,7 @@ package androidx.room
 import com.dspro.android.data.notes.NotesDatabase
 annotation class Entity(val tableName:String = "", val indices:Array<Index> = [], val primaryKeys:Array<String> = [])
 annotation class Index(vararg val value:String)
-annotation class ColumnInfo(val defaultValue:String = "")
+annotation class ColumnInfo(val defaultValue:String = "", val index:Boolean = false)
 annotation class PrimaryKey
 annotation class Dao
 annotation class Query(val value:String)

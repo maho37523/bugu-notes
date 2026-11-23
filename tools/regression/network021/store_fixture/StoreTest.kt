@@ -3,6 +3,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.SecurityFixture
 import com.dspro.android.data.chatgpt.*
+import com.dspro.android.media.asr.CloudAsrPreset
 class FakePrefs: SharedPreferences {
     val data = linkedMapOf<String, Any>()
     var failRead = false
@@ -74,6 +75,13 @@ fun main() {
     check(store.load("openai").apiKey == "preserved-synthetic-api-key")
     check(store.load("chatgpt").chatGptAccountId == "registration" && !store.load("chatgpt").isConfigured)
     check(!store.save(ApiConfig(provider = "chatgpt", apiKey = "synthetic-token-misuse")))
+    val fast = store.load("openai").copy(model = "gpt-4o", fastModel = "gpt-5.4-mini", backgroundAiEnabled = true)
+    check(store.save(fast))
+    check(store.load().fastModel == "gpt-5.4-mini" && store.load().backgroundAiEnabled)
+    check(store.save(ApiConfig(provider = "chatgpt", model = "catalog-model", chatGptAccountId = "registration")))
+    check(store.loadBackgroundConfig().provider == "openai" && store.loadBackgroundConfig().backgroundAiEnabled)
+    check(store.save(fast.copy(baseUrl = "https://example.invalid/v1", backgroundAiEnabled = false)))
+    check(!store.load().backgroundAiEnabled && store.load().fastModel == fast.fastModel)
     // Independent provider/model/account preferences, preserving existing credentials.
     check(store.load("openai", "gpt-5.4-mini").effort == ThinkingEffort.Auto)
     check(store.save(store.load("openai", "gpt-5.4-mini").copy(effort = ThinkingEffort.Medium)))
@@ -89,6 +97,15 @@ fun main() {
     check(store.save(store.load("chatgpt").copy(chatGptAccountId = "registration", effort = ThinkingEffort.XHigh)))
     check(store.load("chatgpt", "catalog-model", "registration").effort == ThinkingEffort.XHigh)
     check(store.load("chatgpt", "catalog-model", "different-registration").effort == ThinkingEffort.Auto)
+    val defaultAsr = store.loadCloudAsr()
+    check(!defaultAsr.useCloud && defaultAsr.fallback && defaultAsr.preset == CloudAsrPreset.SILICONFLOW)
+    val asr = defaultAsr.select(CloudAsrPreset.GROQ).copy(useCloud = true, apiKey = "synthetic-asr-token", fallback = false)
+    check(store.saveCloudAsr(asr) && ApiConfigStore(ctx).loadCloudAsr() == asr)
+    check(store.load("openai").apiKey == "preserved-synthetic-api-key" && "asr_api_key" !in ctx.fallback.data)
+    secure.failCommit = true
+    check(!store.saveCloudAsr(defaultAsr) && store.loadCloudAsr() == asr)
+    secure.failCommit = false
+    println("PASS: ASR defaults, independent encrypted preferences and failed write preservation")
     val tokenPrefs = FakePrefs()
     SecurityFixture.byName["ds_chatgpt_secure"] = tokenPrefs
     val credentials = ChatGptCredential("registration", "Account", "issued-client", "subject", "fixture@example.invalid",

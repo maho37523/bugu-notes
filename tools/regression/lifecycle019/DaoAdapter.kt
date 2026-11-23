@@ -20,7 +20,8 @@ fun <T> daoAdapter(type:Class<T>, connection:Connection):T = type.cast(Proxy.new
             val entity=args.first()!!
             val table=entity.javaClass.getAnnotation(Entity::class.java).tableName
             val fields=entity.javaClass.declaredFields.filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
-            val sql="INSERT OR REPLACE INTO `$table` (${fields.joinToString(",") { "`${it.name}`" }}) VALUES (${fields.joinToString(",") { "?" }})"
+            val conflict=if (insert.onConflict==androidx.room.OnConflictStrategy.REPLACE) " OR REPLACE" else ""
+            val sql="INSERT${conflict} INTO `$table` (${fields.joinToString(",") { "`${it.name}`" }}) VALUES (${fields.joinToString(",") { "?" }})"
             connection.prepareStatement(sql).use { stmt -> fields.forEachIndexed { i,f -> f.isAccessible=true;val v=f.get(entity);stmt.setObject(i+1,if(v is Boolean) if(v) 1 else 0 else v) };stmt.executeUpdate() }
             Unit
         }

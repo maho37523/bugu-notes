@@ -6,6 +6,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.dspro.android.ui.MarkdownParser
 
 fun main() {
+    check(MarkdownParser.blocks("alpha\n***\nbeta").any { it is com.dspro.android.ui.MdBlock.Rule })
     val raw = "# 标题\r\n\r\n```kotlin\n\n**raw code**\n```\n\n最后一段  "
     val doc = NoteDocument(raw)
     check(doc.readMarkdown() == raw)
@@ -32,6 +33,9 @@ fun main() {
 
     val fenced = MarkdownParser.blocks("```\n\ncode\n```")
     check((fenced.single { it is com.dspro.android.ui.MdBlock.Code } as com.dspro.android.ui.MdBlock.Code).text == "\ncode")
+    val labeledFence = MarkdownParser.blocks("```kotlin metadata\nval ink = 1\n```")
+        .filterIsInstance<com.dspro.android.ui.MdBlock.Code>().single()
+    check(labeledFence.language == "kotlin" && labeledFence.text == "val ink = 1")
     val indentedFence = MarkdownParser.blocks("    ```\n    text\n    ```")
     check((indentedFence.single { it is com.dspro.android.ui.MdBlock.Code } as com.dspro.android.ui.MdBlock.Code).text == "```\ntext\n```")
     val indented = MarkdownParser.blocks("    # not heading\n    - not list")

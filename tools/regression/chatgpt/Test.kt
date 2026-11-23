@@ -104,7 +104,7 @@ private fun cryptoAndCallbacks() {
     failure { verifyChatGptIdToken(signed(claims("nonce"), JSONObject().put("alg", "RS256").put("kid", "unknown")), jwks(), "issued-client", "nonce", NOW / 1000) }
     OAuthAttempt("urn:uuid:fixture").use { a ->
         val query = params(URI(a.authorizationUrl()).rawQuery)
-        check(query["client_id"] == "dynamic_agent_client" && query["agent_name_hint"] == "布谷笔记")
+        check(query["client_id"] == "dynamic_agent_client" && query["agent_name_hint"] == "素笺")
         check(query["resource"] == CHATGPT_RESOURCE && CHATGPT_PLAN_SCOPE in query.getValue("scope"))
         check(query["code_challenge"] == pkceChallenge(a.verifier) && URI(a.redirectUri).host == "127.0.0.1")
         failure { a.consume("/auth/callback?state=wrong&code=code&client_id=issued-client") }
@@ -158,7 +158,7 @@ private suspend fun loginLifecycle() = coroutineScope {
                 val target = redirect.path + "?" + encodeForm(mapOf("state" to p.getValue("state"), "code" to "fixture-code", "client_id" to "issued-client"))
                 s.getOutputStream().write("GET $target HTTP/1.1\r\nHost: 127.0.0.1:${redirect.port}\r\n\r\n".toByteArray())
                 val page = s.getInputStream().bufferedReader().readText()
-                check(page.startsWith("HTTP/1.1 200") && page.contains("127.0.0.1") && page.contains("返回布谷笔记"))
+                check(page.startsWith("HTTP/1.1 200") && page.contains("127.0.0.1") && page.contains("返回素笺"))
                 check(!page.contains("fixture-code") && !page.contains(p.getValue("state")))
             }
         }

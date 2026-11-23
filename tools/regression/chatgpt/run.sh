@@ -2,7 +2,7 @@ set -eu
 project_dir=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$project_dir"
 java_dir="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}/bin"
-cache="$HOME/.gradle/caches/modules-2/files-2.1"
+cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 lookup() { find "$cache" -name "$1" | head -1; }
 stdlib=$(lookup kotlin-stdlib-2.0.21.jar)
 coroutines=$(lookup kotlinx-coroutines-core-jvm-1.9.0.jar)

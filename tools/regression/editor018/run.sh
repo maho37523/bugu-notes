@@ -1,6 +1,6 @@
 set -eu
 java_dir="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}/bin"
-cache="$HOME/.gradle/caches"
+cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches"
 project_dir=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$project_dir"
 fixtures="$project_dir/tools/regression/editor018"

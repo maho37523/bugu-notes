@@ -1,6 +1,6 @@
 # 本地回归检查
 
-当前目标：Android v0.4.0 / Room schema 9。目录名保留历史，不代表只测对应旧版。新会话以 [质量规则](../../docs/quality.md) 与 [实际基线](../../docs/exec-plans/R02-quality-baseline.md) 为准。
+当前目标：Android 0.6.3 / versionCode 21、Room schema 11、业务 ZIP version 1。目录名保留历史，不代表只测对应旧版。新会话以 [质量规则](../../docs/quality.md) 与 [整改实施记录](../../docs/exec-plans/T-20261116-quality-closure-implementation.md) 为准。
 
 由 Codex 在项目根运行 `python3 tools/check.py baseline`：使用全新隔离副本，先构建同一源码再运行当前六项套件，不混用原目录旧生成类。单独命令仅在明确的同源隔离副本执行。
 
@@ -13,7 +13,7 @@
 | `bash tools/regression/network021/run.sh` | 离线配置迁移/供应商隔离、请求体、SSE、搜索与来源夹具；不调用真实 API |
 | `python3 android/tools/regression/test_backup_zip_codec.py` | 生产 Java ZIP Codec：往返、错误路径、重复条目与大小限制 |
 
-`lifecycle019` 现含 schema 8→9 的真实迁移入口合成执行及 v0.4 目录 scope/旧备份回归，覆盖 schema 8 ZIP 的共享目录拆分、隐藏内容、临时草稿和恢复失败附件保护。2026-11-07 的完整离线基线报告见 `.engineering/reports/20261107-115155-862644/summary.json`。JVM runner 需要现有 JDK 21 和 ~/.gradle 缓存；部分套件读取同次构建生成类/schema。合成旧库/备份不能冒充真实历史用户文件，JDBC 适配器不等于 Android Room 的完整运行环境。设备触摸/中文 IME、进程恢复、真实在线、磁盘耗尽和全部 1→9 仍需后续验证。
+`lifecycle019` 从生产迁移构造合成 1—10 起点并验证到 11 的完整链，另有旧 ZIP 6—11 兼容和中途故障回滚场景。JVM runner 需要现有 JDK 21 和 Gradle 缓存（支持 `GRADLE_USER_HOME`）；部分套件读取同次构建生成类/schema。合成旧库和 JDBC 适配器用于定向检查，真实历史文件及设备环境需单独验收。
 
 `backup018/`、`migration018.py` 是历史 v0.1.8 套件，原样保留，不纳入当前六项通过数。测试夹具不打包到 APK，不读真实 Key 或笔记。
 
@@ -40,3 +40,36 @@ python3 tools/regression/chatgpt/android_callback.py --adb /Users/cris/Library/A
 ```
 
 脚本核对 emulator 序号、AVD 名称及 qemu 属性，运行器核对 ranchu/goldfish 和合成标记；只写随机合成凭据，拒绝已有账号，验证密文文件不含合成令牌明文并恢复空账号状态。报告不输出凭据。它不打开真实 OAuth，不读取本机 Codex 登录，也不发推理。Android 17 默认 `am instrument -w` 会只输出 stream 文本，脚本采用 `-r` 原始结果码；第一轮包装器误报失败的原始 PASS 记录保留，不作为产品失败。
+
+## 创作工作区的隔离 UI 与文件回归
+
+先在同一BuguSmoke合成AVD对最终同哈希主APK运行 `android_startup.py --creation-home --expected-schema 10 --previous /absolute/schema8.apk --dangling-draft-folder`，它创建下列UI脚本要求的A/B项目、Shared synthetic folder与测试笔记。已有测试应用只能在核实该专用AVD均为合成数据后加 `--reset-synthetic`。
+
+```sh
+python3 tools/regression/creation_ui.py --adb /Users/cris/Library/Android/sdk/platform-tools/adb --serial emulator-5584 --avd BuguSmoke35 --report /absolute/new-ui-report
+python3 tools/regression/chatgpt/android_callback.py --adb /Users/cris/Library/Android/sdk/platform-tools/adb --serial emulator-5584 --avd BuguSmoke35 --test-apk /absolute/app-debug-androidTest.apk --workspace-data --report /absolute/new-file-report
+```
+
+UI脚本只操作合成编辑内容、正式/恢复版本、默认位置/启动/长按设置、目录树与暗色品牌；不发送消息、不刷新外部模型目录、不引入账号。每步保存XML/PNG与summary。文件测试使用真实Android ContentResolver/FileProvider和临时in-memory Room，校验复制导入、单篇附件ZIP、备份恢复/历史/源文件不变。全部结果只对应隔离AVD与合成资料，不能代替真实IME、在线模型和用户数据验收。
+
+## v0.6.2 连续编辑与导航
+
+原生框架门槛通过 `python3 tools/regression/chatgpt/android_callback.py --adb <已有adb> --serial emulator-<端口> --avd BuguSmokeV062<名称> --refinement-ui --test-apk <同源测试APK> --report <新报告目录>` 执行。实际界面使用 `python3 tools/regression/refinement_ui.py --adb <已有adb> --serial emulator-<端口> --avd BuguSmokeV062<名称> --seed-synthetic --report <新报告目录>`，仅可丢弃合成设备；`--resume-search` 供诊断续跑，不能替代全量通过。启动器新增 `--refinement-home` 不改变旧首页分支。详情、精确输入及未覆盖项见 [v0.6.2记录](../../docs/exec-plans/T-20261108-v062-implementation.md)。
+
+### 质量整改 W1
+
+`lifecycle019` 新增 `AttachmentCapacityChecks.kt`，使用生产归档投影与 Repository 检查 25 MiB/100 MiB/文件数量/manifest、共享去重、字节哈希往返、保全与比较更新失败；有界流检查覆盖未知长度、阻塞取消、Unicode 边界和操作代次。旧 v6 检查继续保留删除事务/悬空草稿保护；会话不存在改为明确保存失败，由实际 Kotlin 回归验证。
+
+`android_callback.py --workspace-data` 继续只允许 BuguSmoke 合成 AVD，并增加真实 ContentResolver、内存 Room 的聊天附件提取、失效操作、并发等待/取消、数据库插入故障与备份检查。它不覆盖全部真实导航、系统通知、旋转或中文 IME；完整验收分母见 [实施记录](../../docs/exec-plans/T-20261116-quality-closure-implementation.md)。
+
+### 质量整改界面及后台回归
+
+仅在可丢弃、只有合成资料的 Android 15 BuguSmoke AVD 上运行。指定经校验的主 APK 及新的报告目录。脚本会安装该 APK、置为离线并写入固定夹具，记录 UI 树、截图、通过步骤与安装哈希：
+
+```sh
+python3 tools/regression/quality_closure_ui.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5582 --avd BuguSmokeInteraction35 --seed-synthetic --apk /absolute/candidate.apk --report /absolute/new-report-directory
+```
+
+用 `--versions-only` 单独检查手动保存、改名与恢复：在合成记录上注入写入失败，解除故障后核对重试、原文与检查点。
+
+`android_callback.py --background-features --synthetic-tls <fixture.p12>` 需要同源测试 APK、预置合成证书及专用 AVD。夹具用 JDK `keytool` 创建临时 PKCS12，别名 `loopback`、密码 `syntheticFixtureOnly`，证书 SAN 仅 `IP:127.0.0.1`。测试保留平台默认的证书与主机名拒绝检查，只在正向环回阶段给测试进程配置信任。测试展开 Android 通知栏并实际点按生成完成与笔记提醒，核对目标与对话的返回现场。实际输入法、TalkBack、完整设备矩阵和在线任务另行验收。

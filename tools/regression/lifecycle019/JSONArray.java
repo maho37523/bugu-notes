@@ -10,6 +10,10 @@ public class JSONArray {
     public JSONArray put(Object o) { json.add(JSONObject.encode(o));return this; }
     public int length() { return json.size(); }
     public JSONObject optJSONObject(int i) { try { return new JSONObject(json.get(i).getAsJsonObject()); } catch(Exception e) { return null; } }
+    public JSONArray optJSONArray(int i) {
+        if (i < 0 || i >= json.size() || !json.get(i).isJsonArray()) return null;
+        return new JSONArray(json.get(i).getAsJsonArray());
+    }
     public String optString(int i) { try { return json.get(i).getAsString(); } catch(Exception e) { return ""; } }
     public JSONObject getJSONObject(int i) { return new JSONObject(json.get(i).getAsJsonObject()); }
     public String getString(int i) { return json.get(i).getAsString(); }
