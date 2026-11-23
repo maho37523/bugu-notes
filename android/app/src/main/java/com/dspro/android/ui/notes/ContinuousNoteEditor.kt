@@ -63,10 +63,15 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.dspro.android.data.notes.AttachmentAlignment
 import com.dspro.android.data.notes.ImageLayoutMath
 import com.dspro.android.data.notes.AttachmentWidthPreset
@@ -433,6 +438,9 @@ internal fun ContinuousNoteEditor(
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     var imageSelection by remember(document) { mutableStateOf<ImageSpanSelection?>(null) }
+    var imageToolbarOverlay by remember { mutableStateOf<ImageBlockToolbarOverlay?>(null) }
+    var imageToolbarWidthPx by remember { mutableFloatStateOf(0f) }
+    var editorViewportInWindow by remember { mutableStateOf<Rect?>(null) }
     BackHandler(enabled = imageSelection != null) { imageSelection = null }
     val selectedAttachment = remember(imageSelection, attachments) {
         imageSelection?.let { selection ->
@@ -455,7 +463,22 @@ internal fun ContinuousNoteEditor(
     }
 
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth()) {
+        Box(
+            Modifier
+                .weight(1f)
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    val topLeft = coords.localToWindow(Offset.Zero)
+                    val size = coords.size
+                    editorViewportInWindow = Rect(
+                        topLeft.x,
+                        topLeft.y,
+                        topLeft.x + size.width,
+                        topLeft.y + size.height,
+                    )
+                },
+        ) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -495,6 +518,9 @@ internal fun ContinuousNoteEditor(
                             }
                         },
                         onImageDragActive = { blockImageDragging = it },
+                        editorViewportInWindow = editorViewportInWindow,
+                        measuredToolbarWidthPx = imageToolbarWidthPx,
+                        onImageToolbarOverlay = { imageToolbarOverlay = it },
                     )
                 } else if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(
@@ -537,6 +563,24 @@ internal fun ContinuousNoteEditor(
                 Spacer(Modifier.height(96.dp))
             }
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) { undoOverlay() }
+            imageToolbarOverlay?.let { overlay ->
+                Popup(
+                    alignment = Alignment.TopStart,
+                    offset = IntOffset(
+                        overlay.placement.leftPx.roundToInt(),
+                        overlay.placement.topPx.roundToInt(),
+                    ),
+                    onDismissRequest = {},
+                    properties = PopupProperties(focusable = false, dismissOnBackPress = false),
+                ) {
+                    NoteImageBlockCapsuleToolbar(
+                        activeAlignment = overlay.activeAlignment,
+                        onAlign = overlay.onAlign,
+                        onDelete = overlay.onDelete,
+                        modifier = Modifier.onSizeChanged { imageToolbarWidthPx = it.width.toFloat() },
+                    )
+                }
+            }
         }
         if (attachmentFiles != null) {
             galleryViewing?.let { (index, images) ->

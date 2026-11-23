@@ -117,6 +117,36 @@ class NoteBlockDocumentTest {
     }
 
     @Test
+    fun mergeAdjacentTextBlocksNeverSticksDangHongParagraphs() {
+        val md = "当红\n\n${img("pic")}\n\n当红"
+        val blocks = NoteBlockDocument.parse(md)
+        val movedHead = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            "pic",
+            ImageDropTarget.AtBlockIndex(0),
+        )!!
+        assertFalse(NoteBlockDocument.serialize(movedHead).contains("当红当红"))
+        val reparsed = NoteBlockDocument.splitParagraphs(
+            NoteBlockDocument.serialize(movedHead).trim(),
+        ).filter { it.contains("当红") }
+        assertEquals(2, reparsed.size)
+
+        val movedTail = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            "pic",
+            ImageDropTarget.AtBlockIndex(blocks.size),
+        )!!
+        assertFalse(NoteBlockDocument.serialize(movedTail).contains("当红当红"))
+    }
+
+    @Test
+    fun joinAdjacentBlockTextsInsertsParagraphGap() {
+        assertEquals("当红\n\n当红", NoteBlockDocument.joinAdjacentBlockTexts("当红", "当红"))
+        assertEquals("a\n\nb", NoteBlockDocument.joinAdjacentBlockTexts("a", "b"))
+        assertEquals("a\n\nb", NoteBlockDocument.joinAdjacentBlockTexts("a\n", "b"))
+    }
+
+    @Test
     fun moveImageBeforeFirstBlockAndAfterLastBlock() {
         val md = "当红\n\n${img("pic")}\n\n桑弘"
         val blocks = NoteBlockDocument.parse(md)

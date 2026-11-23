@@ -842,6 +842,11 @@ internal fun NoteEditorScreen(
                         },
                         dismissInput = ::dismissInput,
                         header = { clearImageSelection ->
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(Unit) { detectTapGestures { clearImageSelection() } },
+                            ) {
                             NoteTitleField(title, isEditing, focusTarget == EditorFocusTarget.TITLE,
                                 onFocusApplied = { focusTarget = null },
                                 onEdit = {
@@ -850,19 +855,28 @@ internal fun NoteEditorScreen(
                                     clearImageSelection()
                                 },
                                 onChange = { title = it; editorDirty = true; if (newDraft != null) titleEdited = true })
+                            }
                             val body = current.value.text
                             val characterCount = remember(body) { body.codePoints().filter { !Character.isWhitespace(it) }.count() }
                             val time = updatedAt
                             val characterLabel = if (characterCount == 0L && storedNote?.distillStatus == "PENDING")
                                 "正在整理" else "$characterCount 字"
                             Row(
-                                Modifier.widthIn(max = 720.dp).fillMaxWidth()
-                                    .padding(horizontal = EditorHorizontalPaddingDp.dp).padding(top = 4.dp, bottom = 16.dp),
+                                Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = EditorHorizontalPaddingDp.dp)
+                                    .padding(top = 4.dp, bottom = 16.dp)
+                                    .pointerInput(Unit) {
+                                        detectTapGestures { clearImageSelection() }
+                                    },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     "$characterLabel · $groupLabel · ${time?.let { "更新于 ${relativeTime(it)}" } ?: "新笔记"}",
-                                    modifier = Modifier.weight(1f, fill = false),
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .pointerInput(Unit) { detectTapGestures { clearImageSelection() } },
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.paperSecondaryText,
                                     maxLines = 1,

@@ -376,6 +376,24 @@ internal object NoteBlockDocument {
         return mergeAdjacentText(result)
     }
 
+    /**
+     * Joins text from two former block-flow text blocks separated by an image (or other boundary).
+     * Preserves paragraph structure per [paragraphSplit] (blank-line between paragraphs).
+     */
+    internal fun joinAdjacentBlockTexts(left: String, right: String): String {
+        if (left.isEmpty()) return right
+        if (right.isEmpty()) return left
+        return when {
+            left.endsWith("\n\n") -> left + right
+            right.startsWith("\n\n") -> left + right
+            left.endsWith('\n') && right.startsWith('\n') -> left + right.trimStart('\n').let { tail ->
+                if (tail.isEmpty()) left.trimEnd('\n', '\n') else "$left\n\n$tail"
+            }
+            left.endsWith('\n') -> "$left\n${right.trimStart('\n')}"
+            else -> "$left\n\n$right"
+        }
+    }
+
     private fun mergeAdjacentText(blocks: List<NoteDocBlock>): List<NoteDocBlock> {
         if (blocks.isEmpty()) return blocks
         val merged = mutableListOf<NoteDocBlock>()
@@ -385,7 +403,7 @@ internal object NoteBlockDocument {
                 is NoteDocBlock.TextBlock -> {
                     val last = merged.lastOrNull()
                     if (last is NoteDocBlock.TextBlock) {
-                        merged[merged.lastIndex] = last.copy(text = last.text + block.text)
+                        merged[merged.lastIndex] = last.copy(text = joinAdjacentBlockTexts(last.text, block.text))
                     } else {
                         merged += block
                     }
