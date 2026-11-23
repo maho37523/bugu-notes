@@ -376,23 +376,19 @@ internal object NoteBlockDocument {
         return mergeAdjacentText(result)
     }
 
-    /**
-     * Joins text from two former block-flow text blocks separated by an image (or other boundary).
-     * Preserves paragraph structure per [paragraphSplit] (blank-line between paragraphs).
-     */
+    /** Joins former block-flow text neighbours after an image block is removed — single `\n` only. */
     internal fun joinAdjacentBlockTexts(left: String, right: String): String {
         if (left.isEmpty()) return right
         if (right.isEmpty()) return left
-        return when {
-            left.endsWith("\n\n") -> left + right
-            right.startsWith("\n\n") -> left + right
-            left.endsWith('\n') && right.startsWith('\n') -> left + right.trimStart('\n').let { tail ->
-                if (tail.isEmpty()) left.trimEnd('\n', '\n') else "$left\n\n$tail"
-            }
-            left.endsWith('\n') -> "$left\n${right.trimStart('\n')}"
-            else -> "$left\n\n$right"
-        }
+        val l = left.trimEnd('\n')
+        val r = right.trimStart('\n')
+        return "$l\n$r"
     }
+
+    fun imageBlockIdForAttachment(blocks: List<NoteDocBlock>, attachmentId: String): String? =
+        blocks.filterIsInstance<NoteDocBlock.ImageBlock>().firstOrNull {
+            it.id == attachmentId || it.attachmentId == attachmentId
+        }?.id
 
     private fun mergeAdjacentText(blocks: List<NoteDocBlock>): List<NoteDocBlock> {
         if (blocks.isEmpty()) return blocks

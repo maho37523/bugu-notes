@@ -41,6 +41,7 @@ import com.dspro.android.ui.chaos.insertCalendarEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.Layout
@@ -369,6 +370,7 @@ internal fun ContinuousNoteEditor(
     onImageExport: (com.dspro.android.data.notes.AttachmentEntity) -> Unit = {},
     onImageReplace: (AttachmentInsertion) -> Unit = {},
     onAttachmentPrune: () -> Unit = {},
+    navChromeBottomInWindow: Float = 0f,
 ) {
     val c = Dsh.colors
     var activeToolPanel by remember(document) { mutableStateOf(EditorToolPanel.NONE) }
@@ -441,6 +443,9 @@ internal fun ContinuousNoteEditor(
     var imageToolbarOverlay by remember { mutableStateOf<ImageBlockToolbarOverlay?>(null) }
     var imageToolbarWidthPx by remember { mutableFloatStateOf(0f) }
     var editorViewportInWindow by remember { mutableStateOf<Rect?>(null) }
+    var headerBottomInWindow by remember { mutableFloatStateOf(0f) }
+    var bottomChromeTopInWindow by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    val topChromeBottomInWindow = maxOf(navChromeBottomInWindow, headerBottomInWindow)
     BackHandler(enabled = imageSelection != null) { imageSelection = null }
     val selectedAttachment = remember(imageSelection, attachments) {
         imageSelection?.let { selection ->
@@ -490,7 +495,9 @@ internal fun ContinuousNoteEditor(
                         }
                     },
             ) {
-                header { imageSelection = null }
+                Box(Modifier.onGloballyPositioned { headerBottomInWindow = it.boundsInWindow().bottom }) {
+                    header { imageSelection = null }
+                }
                 val updateFocus: (Boolean) -> Unit = { editorFocused = it }
                 if (blockFlowImages) {
                     NoteBlockFlowBody(
@@ -521,6 +528,8 @@ internal fun ContinuousNoteEditor(
                         editorViewportInWindow = editorViewportInWindow,
                         measuredToolbarWidthPx = imageToolbarWidthPx,
                         onImageToolbarOverlay = { imageToolbarOverlay = it },
+                        topChromeBottomInWindow = topChromeBottomInWindow,
+                        bottomChromeTopInWindow = bottomChromeTopInWindow,
                     )
                 } else if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(
@@ -622,6 +631,7 @@ internal fun ContinuousNoteEditor(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
+                .onGloballyPositioned { bottomChromeTopInWindow = it.boundsInWindow().top }
                 .pointerInput(imageSelection) {
                     if (imageSelection != null) {
                         detectTapGestures { imageSelection = null }

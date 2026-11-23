@@ -140,10 +140,42 @@ class NoteBlockDocumentTest {
     }
 
     @Test
-    fun joinAdjacentBlockTextsInsertsParagraphGap() {
-        assertEquals("当红\n\n当红", NoteBlockDocument.joinAdjacentBlockTexts("当红", "当红"))
-        assertEquals("a\n\nb", NoteBlockDocument.joinAdjacentBlockTexts("a", "b"))
-        assertEquals("a\n\nb", NoteBlockDocument.joinAdjacentBlockTexts("a\n", "b"))
+    fun joinAdjacentBlockTextsUsesSingleNewline() {
+        assertEquals("当红\n当红", NoteBlockDocument.joinAdjacentBlockTexts("当红", "当红"))
+        assertEquals("a\nb", NoteBlockDocument.joinAdjacentBlockTexts("a", "b"))
+        assertEquals("a\nb", NoteBlockDocument.joinAdjacentBlockTexts("a\n\n", "\n\nb"))
+    }
+
+    @Test
+    fun imageMiddleInsertRoundTripRestoresSingleNewlineBetweenDangHong() {
+        val original = "当红\n当红\n\n${img("pic")}"
+        val blocks = NoteBlockDocument.parse(original)
+        val imageId = blocks.filterIsInstance<NoteDocBlock.ImageBlock>().single().id
+        val textBlock = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first { it.text.contains("当红") }
+        val middle = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            imageId,
+            ImageDropTarget.InText(ParagraphDropSlot(textBlock.id, 0)),
+        )!!
+        val backAtEnd = NoteBlockDocument.moveImageToDropTarget(
+            middle,
+            imageId,
+            ImageDropTarget.AtBlockIndex(middle.size),
+        )!!
+        val serialized = NoteBlockDocument.serialize(backAtEnd)
+        assertTrue(serialized.contains("当红\n当红"))
+        assertFalse(serialized.contains("当红\n\n当红"))
+        assertFalse(serialized.contains("当红当红"))
+    }
+
+    @Test
+    fun dropTargetAtBlockZeroIsNotFilteredWhenImageNotAtHead() {
+        val md = "当红\n当红\n\n${img("pic")}"
+        val blocks = NoteBlockDocument.parse(md)
+        val imageId = blocks.filterIsInstance<NoteDocBlock.ImageBlock>().single().id
+        assertFalse(NoteBlockDocument.isDropTargetNoOp(blocks, imageId, ImageDropTarget.AtBlockIndex(0)))
+        val moved = NoteBlockDocument.moveImageToDropTarget(blocks, imageId, ImageDropTarget.AtBlockIndex(0))!!
+        assertTrue(NoteBlockDocument.serialize(moved).indexOf("attachment:pic") < NoteBlockDocument.serialize(moved).indexOf("当红"))
     }
 
     @Test

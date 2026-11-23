@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -210,6 +211,7 @@ internal fun NoteEditorScreen(
     var attachmentMenu by remember(noteId, document) { mutableStateOf<AttachmentInsertion?>(null) }
     var attachmentAnchor by remember { mutableStateOf(IntRect.Zero) }
     var editorOrigin by remember { mutableStateOf(IntOffset.Zero) }
+    var navChromeBottomInWindow by remember { mutableFloatStateOf(0f) }
     var folderId by remember(noteId, newDraft, newDraftState) { mutableStateOf(if (newDraftState != null) newDraftState.folderId else newDraft?.folderId) }
     var projectId by remember(noteId, newDraft, newDraftState) { mutableStateOf(if (newDraftState != null) newDraftState.projectId else newDraft?.projectId) }
     var pinned by remember(noteId, newDraft, newDraftState) { mutableStateOf(newDraftState?.pinned ?: newDraft?.pinned ?: false) }
@@ -694,7 +696,12 @@ internal fun NoteEditorScreen(
             editorOrigin = IntOffset(origin.x.roundToInt(), origin.y.roundToInt())
         }, horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                Modifier.widthIn(max = 720.dp).fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 6.dp),
+                Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 6.dp)
+                    .onGloballyPositioned { navChromeBottomInWindow = it.boundsInWindow().bottom },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 DshIconButton(Icons.AutoMirrored.Outlined.ArrowBack, backLabel, { saveAndLeave { onBack() } }, size = 48.dp)
@@ -947,6 +954,7 @@ internal fun NoteEditorScreen(
                             }
                         },
                         modifier = Modifier.weight(1f),
+                        navChromeBottomInWindow = navChromeBottomInWindow,
                     )
                 }
             } else {

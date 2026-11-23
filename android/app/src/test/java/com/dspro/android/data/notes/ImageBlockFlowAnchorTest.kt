@@ -6,12 +6,29 @@ import org.junit.Test
 
 class ImageBlockFlowAnchorTest {
     @Test
-    fun startDropLineSitsAboveFirstLineTop() {
+    fun startDropLineSitsAboveBlockTop() {
         val blockTop = 48f
-        val lineTop = 6f
-        val y = ImageBlockFlowAnchor.blockStartDropLineY(blockTop, lineTop, gapAbovePx = 8f, minYInFlow = 2f)
-        assertTrue(y < blockTop + lineTop)
-        assertEquals(46f, y, 0.01f)
+        val y = ImageBlockFlowAnchor.blockStartDropLineY(blockTop, gapAbovePx = 6f, minYInFlow = 2f)
+        assertEquals(42f, y, 0.01f)
+        assertTrue(y < blockTop)
+    }
+
+    @Test
+    fun capsuleAboveImageWhenTitleChromeLeavesRoomInWindow() {
+        val imageWindow = androidx.compose.ui.geometry.Rect(40f, 220f, 340f, 520f)
+        val placement = ImageBlockFlowAnchor.capsuleWindowPlacement(
+            imageWindow = imageWindow,
+            toolbarWidthPx = 200f,
+            toolbarHeightPx = 38f,
+            topChromeBottomInWindow = 110f,
+            bottomChromeTopInWindow = 900f,
+            flowWidthPx = 400f,
+            edgePaddingPx = 12f,
+            gapPx = 8f,
+            chromePaddingPx = 4f,
+        )
+        assertEquals(ImageBlockFlowAnchor.CapsuleVerticalPlacement.Above, placement.mode)
+        assertTrue(placement.topPx + 38f <= imageWindow.top - 8f + 0.5f)
     }
 
     @Test

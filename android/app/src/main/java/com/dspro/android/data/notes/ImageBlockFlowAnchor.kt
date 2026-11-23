@@ -16,7 +16,7 @@ internal object ImageBlockFlowAnchor {
         return (imageCenterX - toolbarWidthPx / 2f).coerceIn(edgePaddingPx, maxLeft)
     }
 
-    enum class CapsuleVerticalPlacement { Above, Below, InsideTop }
+    enum class CapsuleVerticalPlacement { Above, Below }
 
     data class CapsuleWindowPlacement(
         val leftPx: Float,
@@ -28,38 +28,35 @@ internal object ImageBlockFlowAnchor {
         imageWindow: Rect,
         toolbarWidthPx: Float,
         toolbarHeightPx: Float,
-        viewportTopPx: Float,
-        viewportBottomPx: Float,
+        topChromeBottomInWindow: Float,
+        bottomChromeTopInWindow: Float,
         flowWidthPx: Float,
         edgePaddingPx: Float,
         gapPx: Float,
-        insideInsetPx: Float,
+        chromePaddingPx: Float,
     ): CapsuleWindowPlacement {
         val centerX = imageWindow.left + imageWindow.width / 2f
         val left = toolbarLeftPx(centerX, toolbarWidthPx, flowWidthPx, edgePaddingPx)
         val aboveTop = imageWindow.top - gapPx - toolbarHeightPx
         val belowTop = imageWindow.bottom + gapPx
-        val fitsAbove = aboveTop >= viewportTopPx
-        val fitsBelow = belowTop + toolbarHeightPx <= viewportBottomPx
-        val top = when {
-            fitsAbove -> aboveTop
-            fitsBelow -> belowTop
-            else -> imageWindow.top + insideInsetPx
+        val fitsAbove = aboveTop >= topChromeBottomInWindow + chromePaddingPx
+        val fitsBelow = belowTop + toolbarHeightPx <= bottomChromeTopInWindow - chromePaddingPx
+        return when {
+            fitsAbove -> CapsuleWindowPlacement(left, aboveTop, CapsuleVerticalPlacement.Above)
+            fitsBelow -> CapsuleWindowPlacement(left, belowTop, CapsuleVerticalPlacement.Below)
+            else -> {
+                val preferAbove = (aboveTop - topChromeBottomInWindow) >= (bottomChromeTopInWindow - belowTop - toolbarHeightPx)
+                if (preferAbove) {
+                    CapsuleWindowPlacement(left, aboveTop.coerceAtLeast(topChromeBottomInWindow + chromePaddingPx), CapsuleVerticalPlacement.Above)
+                } else {
+                    CapsuleWindowPlacement(left, belowTop, CapsuleVerticalPlacement.Below)
+                }
+            }
         }
-        val mode = when {
-            fitsAbove -> CapsuleVerticalPlacement.Above
-            fitsBelow -> CapsuleVerticalPlacement.Below
-            else -> CapsuleVerticalPlacement.InsideTop
-        }
-        return CapsuleWindowPlacement(left, top, mode)
     }
 
-    fun blockStartDropLineY(
-        blockTopInFlow: Float,
-        firstLineTopInBlock: Float,
-        gapAbovePx: Float,
-        minYInFlow: Float,
-    ): Float = (blockTopInFlow + firstLineTopInBlock - gapAbovePx).coerceAtLeast(minYInFlow)
+    fun blockStartDropLineY(blockTopInFlow: Float, gapAbovePx: Float, minYInFlow: Float): Float =
+        (blockTopInFlow - gapAbovePx).coerceAtLeast(minYInFlow)
 
     fun blockEndDropLineY(blockBottomInFlow: Float, gapBelowPx: Float): Float =
         blockBottomInFlow + gapBelowPx
