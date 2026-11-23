@@ -34,6 +34,12 @@ internal data class ParagraphDropSlot(
     val afterParagraphIndex: Int,
 )
 
+internal sealed class ImageDropTarget {
+    data class InText(val slot: ParagraphDropSlot) : ImageDropTarget()
+    /** Insert before [insertAt] in the block list (after removing the dragged image). */
+    data class AtBlockIndex(val insertAt: Int) : ImageDropTarget()
+}
+
 internal object NoteBlockDocument {
     private val paragraphSplit = Regex("\n\n+")
 
@@ -116,6 +122,57 @@ internal object NoteBlockDocument {
         return slots.distinct()
     }
 
+    fun buildImageDropTargets(blocks: List<NoteDocBlock>, draggingImageId: String): List<ImageDropTarget> {
+        val targets = mutableListOf<ImageDropTarget>()
+        buildParagraphDropSlots(blocks, draggingImageId).forEach { targets += ImageDropTarget.InText(it) }
+        for (insertAt in 0..blocks.size) {
+            targets += ImageDropTarget.AtBlockIndex(insertAt)
+        }
+        return targets
+    }
+
+    fun imageBlockIndex(blocks: List<NoteDocBlock>, imageId: String): Int =
+        blocks.indexOfFirst { it is NoteDocBlock.ImageBlock && it.id == imageId }
+
+    fun isDropTargetNoOp(blocks: List<NoteDocBlock>, imageId: String, target: ImageDropTarget): Boolean {
+        val idx = imageBlockIndex(blocks, imageId)
+        if (idx < 0) return true
+        return when (target) {
+            is ImageDropTarget.AtBlockIndex -> target.insertAt == idx || target.insertAt == idx + 1
+            is ImageDropTarget.InText -> false
+        }
+    }
+
+    fun moveImageToBlockIndex(
+        blocks: List<NoteDocBlock>,
+        imageId: String,
+        insertAt: Int,
+    ): List<NoteDocBlock>? {
+        val idx = imageBlockIndex(blocks, imageId)
+        if (idx < 0) return null
+        if (insertAt == idx || insertAt == idx + 1) return null
+        val image = blocks[idx] as NoteDocBlock.ImageBlock
+        val without = blocks.toMutableList().also { it.removeAt(idx) }
+        var at = insertAt
+        if (at > idx) at--
+        at = at.coerceIn(0, without.size)
+        without.add(at, image)
+        val merged = normalizeAdjacentImages(without)
+        return merged.takeIf { serialize(merged) != serialize(blocks) }
+    }
+
+    fun moveImageToDropTarget(
+        blocks: List<NoteDocBlock>,
+        imageId: String,
+        target: ImageDropTarget,
+    ): List<NoteDocBlock>? {
+        if (isDropTargetNoOp(blocks, imageId, target)) return null
+        return when (target) {
+            is ImageDropTarget.InText -> moveImageToParagraphSlot(blocks, imageId, target.slot)
+            is ImageDropTarget.AtBlockIndex -> moveImageToBlockIndex(blocks, imageId, target.insertAt)
+        }
+    }
+
     fun moveImageToParagraphSlot(
         blocks: List<NoteDocBlock>,
         draggingImageId: String,
@@ -140,7 +197,8 @@ internal object NoteBlockDocument {
         chunk += image
         chunk += NoteDocBlock.TextBlock(newTextId(), rightText)
         rebuilt.addAll(insertAt, chunk)
-        return normalizeAdjacentImages(mergeAdjacentText(rebuilt))
+        val merged = normalizeAdjacentImages(mergeAdjacentText(rebuilt))
+        return merged.takeIf { serialize(merged) != serialize(blocks) }
     }
 
     fun stepMoveImage(blocks: List<NoteDocBlock>, imageId: String, direction: Int): List<NoteDocBlock>? {

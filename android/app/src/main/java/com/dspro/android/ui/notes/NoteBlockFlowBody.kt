@@ -2,13 +2,21 @@ package com.dspro.android.ui.notes
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +29,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,8 +62,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -68,10 +80,12 @@ import androidx.compose.ui.unit.dp
 import com.dspro.android.data.notes.AttachmentAlignment
 import com.dspro.android.data.notes.AttachmentEntity
 import com.dspro.android.data.notes.AttachmentImage
+import com.dspro.android.data.notes.ImageBlockFlowAnchor
 import com.dspro.android.data.notes.ImageLayoutMath
 import com.dspro.android.data.notes.NoteAttachmentFiles
 import com.dspro.android.data.notes.NoteBlockDocument
 import com.dspro.android.data.notes.NoteDocBlock
+import com.dspro.android.data.notes.ImageDropTarget
 import com.dspro.android.data.notes.ParagraphDropSlot
 import com.dspro.android.ui.LocalImageDecode
 import com.dspro.android.ui.LongImageTilePlanner
@@ -117,21 +131,28 @@ internal fun NoteBlockFlowBody(
     val containerWidthPx = with(density) { (configuration.screenWidthDp.dp - EditorHorizontalPaddingDp.dp * 2).roundToPx() }
         .coerceAtLeast(1)
     var draggingImageId by remember { mutableStateOf<String?>(null) }
-    var dropSlot by remember { mutableStateOf<ParagraphDropSlot?>(null) }
-    var dropLineY by remember { mutableFloatStateOf(0f) }
-    var flowTopY by remember { mutableFloatStateOf(0f) }
+    var dropTarget by remember { mutableStateOf<ImageDropTarget?>(null) }
+    var dropLineYInFlow by remember { mutableFloatStateOf(0f) }
+    var flowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val flowWidthPx = with(density) { containerWidthPx.toFloat() }
     val blockBoundsInFlow = remember { mutableStateMapOf<String, Rect>() }
     val thumbBitmaps = remember { mutableStateMapOf<String, ImageBitmap>() }
-    val slots = remember(blocks, draggingImageId) {
-        draggingImageId?.let { NoteBlockDocument.buildParagraphDropSlots(blocks, it) }.orEmpty()
+    val dropTargets = remember(blocks, draggingImageId) {
+        draggingImageId?.let { NoteBlockDocument.buildImageDropTargets(blocks, it) }.orEmpty()
     }
-    val slotCenters = remember { mutableStateOf<Map<ParagraphDropSlot, Float>>(emptyMap()) }
+    val slotYInFlow = remember { mutableStateOf<Map<ImageDropTarget, Float>>(emptyMap()) }
     val textLayouts = remember { mutableStateOf<Map<String, TextLayoutResult>>(emptyMap()) }
-    val textBlockTops = remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
-    var dragFingerYInFlow by remember { mutableFloatStateOf(0f) }
+    var dragFingerInFlow by remember { mutableStateOf(Offset.Zero) }
     var isResizingImage by remember { mutableStateOf(false) }
-    val animatedDropLine by animateFloatAsState(dropLineY, label = "dropLine")
+  var toolbarWidthPx by remember { mutableFloatStateOf(0f) }
+    var lastHapticTarget by remember { mutableStateOf<ImageDropTarget?>(null) }
+    val animatedDropLine by animateFloatAsState(
+        dropLineYInFlow,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "dropLine",
+    )
+    val gap4Px = with(density) { 4.dp.toPx() }
+    val liftPx = with(density) { 12.dp.toPx() }
     val view = LocalView.current
     val safeInsetPx = with(density) { 12.dp.toPx() }
     val toolbarReservePx = with(density) { 52.dp.toPx() }
@@ -144,19 +165,58 @@ internal fun NoteBlockFlowBody(
 
     LaunchedEffect(draggingImageId) {
         onImageDragActive(draggingImageId != null)
+        if (draggingImageId == null) lastHapticTarget = null
     }
 
-    LaunchedEffect(draggingImageId, slots, textLayouts.value, textBlockTops.value, blocks) {
-        if (draggingImageId == null) return@LaunchedEffect
-        val mapping = mutableMapOf<ParagraphDropSlot, Float>()
-        slots.forEach { slot ->
+    fun recordBoundsInFlow(blockId: String, coords: LayoutCoordinates) {
+        val flow = flowCoords ?: return
+        val topLeft = flow.localPositionOf(coords, Offset.Zero)
+        val size = coords.size
+        blockBoundsInFlow[blockId] = Rect(
+            topLeft.x,
+            topLeft.y,
+            topLeft.x + size.width,
+            topLeft.y + size.height,
+        )
+    }
+
+  fun recomputeSlotPositions() {
+        val mapping = mutableMapOf<ImageDropTarget, Float>()
+        val blockRects = blocks.mapNotNull { blockBoundsInFlow[it.id] }
+        if (blockRects.size == blocks.size) {
+            dropTargets.filterIsInstance<ImageDropTarget.AtBlockIndex>().forEach { target ->
+                val y = when {
+                    target.insertAt <= 0 -> blockRects.first().top - gap4Px
+                    target.insertAt >= blocks.size -> blockRects.last().bottom + gap4Px
+                    else -> (blockRects[target.insertAt - 1].bottom + blockRects[target.insertAt].top) / 2f
+                }
+                mapping[target] = y
+            }
+        }
+        dropTargets.filterIsInstance<ImageDropTarget.InText>().forEach { target ->
+            val slot = target.slot
             val textBlock = blocks.filterIsInstance<NoteDocBlock.TextBlock>().firstOrNull { it.id == slot.textBlockId }
                 ?: return@forEach
             val layout = textLayouts.value[slot.textBlockId] ?: return@forEach
-            val top = textBlockTops.value[slot.textBlockId] ?: return@forEach
-            mapping[slot] = dropSlotYInRoot(slot, textBlock.text, layout, top)
+            val rect = blockBoundsInFlow[slot.textBlockId] ?: return@forEach
+            mapping[target] = dropSlotYInFlow(slot, textBlock.text, layout, rect.top, gap4Px)
         }
-        if (mapping.isNotEmpty()) slotCenters.value = mapping
+        if (mapping.isNotEmpty()) slotYInFlow.value = mapping
+    }
+
+    LaunchedEffect(draggingImageId, dropTargets, textLayouts.value, blockBoundsInFlow.size, blocks) {
+        if (draggingImageId == null) return@LaunchedEffect
+        recomputeSlotPositions()
+    }
+
+    LaunchedEffect(dropTarget, draggingImageId) {
+        val id = draggingImageId ?: return@LaunchedEffect
+        val target = dropTarget ?: return@LaunchedEffect
+        if (NoteBlockDocument.isDropTargetNoOp(blocks, id, target)) return@LaunchedEffect
+        if (target != lastHapticTarget) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            lastHapticTarget = target
+        }
     }
 
     fun commit(next: List<NoteDocBlock>, selection: TextRange = document.value.selection) {
@@ -177,62 +237,74 @@ internal fun NoteBlockFlowBody(
         Column(
             Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { flowTopY = it.positionInRoot().y },
+                .onGloballyPositioned {
+                    flowCoords = it
+                    if (draggingImageId != null) recomputeSlotPositions()
+                },
         ) {
             blocks.forEach { block ->
                 when (block) {
                     is NoteDocBlock.TextBlock -> {
-                        if (isEditing) {
-                            var field by remember(block.id) {
-                                mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length)))
-                            }
-                            LaunchedEffect(block.text, document.revision) {
-                                if (field.text != block.text) {
-                                    field = field.copy(text = block.text)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { recordBoundsInFlow(block.id, it) },
+                        ) {
+                            if (isEditing) {
+                                var field by remember(block.id) {
+                                    mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length)))
                                 }
-                            }
-                            BasicTextField(
-                                value = field,
-                                onValueChange = { next ->
-                                    field = next
-                                    document.blockFlowCaret = block.id to next.selection.start
-                                    val index = blocks.indexOfFirst { it.id == block.id }
-                                    if (index < 0) return@BasicTextField
-                                    val nextBlocks = blocks.toMutableList()
-                                    nextBlocks[index] = block.copy(text = next.text)
-                                    commit(nextBlocks)
-                                },
-                                textStyle = style.copy(color = colors.onBackground),
-                                cursorBrush = SolidColor(colors.primary),
-                                onTextLayout = { layout ->
-                                    textLayouts.value = textLayouts.value + (block.id to layout)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 24.dp)
-                                    .onFocusChanged { state ->
-                                        if (state.isFocused) {
-                                            onImageSelection(null)
-                                            document.blockFlowCaret = block.id to field.selection.start
-                                            onFocus(true)
-                                        }
+                                LaunchedEffect(block.text, document.revision) {
+                                    if (field.text != block.text) {
+                                        field = field.copy(text = block.text)
                                     }
-                                    .onGloballyPositioned { coords ->
-                                        textBlockTops.value = textBlockTops.value + (block.id to coords.positionInRoot().y)
+                                }
+                                BasicTextField(
+                                    value = field,
+                                    onValueChange = { next ->
+                                        field = next
+                                        document.blockFlowCaret = block.id to next.selection.start
+                                        val index = blocks.indexOfFirst { it.id == block.id }
+                                        if (index < 0) return@BasicTextField
+                                        val nextBlocks = blocks.toMutableList()
+                                        nextBlocks[index] = block.copy(text = next.text)
+                                        commit(nextBlocks)
                                     },
-                            )
-                        } else if (block.text.isNotEmpty()) {
-                            Text(
-                                block.text,
-                                style = style,
-                                color = colors.onBackground,
-                                modifier = Modifier.pointerInput(block.id) {
-                                    detectTapGestures {
-                                        onImageSelection(null)
-                                        onEditAt(null)
-                                    }
-                                },
-                            )
+                                    textStyle = style.copy(color = colors.onBackground),
+                                    cursorBrush = SolidColor(colors.primary),
+                                    onTextLayout = { layout ->
+                                        textLayouts.value = textLayouts.value + (block.id to layout)
+                                        if (draggingImageId != null) recomputeSlotPositions()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 24.dp)
+                                        .onFocusChanged { state ->
+                                            if (state.isFocused) {
+                                                onImageSelection(null)
+                                                document.blockFlowCaret = block.id to field.selection.start
+                                                onFocus(true)
+                                            }
+                                        },
+                                )
+                            } else {
+                                BasicText(
+                                    text = block.text,
+                                    style = style.copy(color = colors.onBackground),
+                                    onTextLayout = { layout ->
+                                        textLayouts.value = textLayouts.value + (block.id to layout)
+                                        if (draggingImageId != null) recomputeSlotPositions()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pointerInput(block.id) {
+                                            detectTapGestures {
+                                                onImageSelection(null)
+                                                onEditAt(null)
+                                            }
+                                        },
+                                )
+                            }
                         }
                     }
                     is NoteDocBlock.ImageBlock -> {
@@ -243,18 +315,10 @@ internal fun NoteBlockFlowBody(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .onGloballyPositioned { coords ->
-                                    val p = coords.positionInParent()
-                                    val size = coords.size
-                                    blockBoundsInFlow[block.id] = Rect(
-                                        p.x,
-                                        p.y,
-                                        p.x + size.width,
-                                        p.y + size.height,
-                                    )
-                                },
+                                .onGloballyPositioned { recordBoundsInFlow(block.id, it) },
                         ) {
                             NoteDocImageBlock(
+                                flowCoords = flowCoords,
                                 block = block,
                                 row = row,
                                 files = files,
@@ -289,31 +353,35 @@ internal fun NoteBlockFlowBody(
                                         .indexOfFirst { it.id == block.attachmentId }.coerceAtLeast(0)
                                     onOpenGallery(index)
                                 },
-                                onDragStart = {
+                                onDragStart = { fingerInFlow ->
                                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                     draggingImageId = block.id
+                                    dragFingerInFlow = fingerInFlow
                                     selectImage(block.id)
+                                    recomputeSlotPositions()
                                 },
-                                onDragMove = { fingerYRoot ->
-                                    dragFingerYInFlow = fingerYRoot - flowTopY
-                                    val nearest = slotCenters.value.minByOrNull { abs(it.value - fingerYRoot) }
+                                onDragMove = { fingerInFlow ->
+                                    dragFingerInFlow = fingerInFlow
+                                    val fingerRootY = flowCoords?.localToRoot(fingerInFlow)?.y
+                                        ?: (fingerInFlow.y + (flowCoords?.positionInRoot()?.y ?: 0f))
+                                    val nearest = slotYInFlow.value.minByOrNull { abs(it.value - fingerInFlow.y) }
                                     if (nearest != null) {
-                                        dropSlot = nearest.key
-                                        dropLineY = nearest.value
+                                        dropTarget = nearest.key
+                                        dropLineYInFlow = nearest.value
                                     }
-                                    onDragEdgeScroll(fingerYRoot)
+                                    onDragEdgeScroll(fingerRootY)
                                 },
                                 onDragEnd = { committed ->
                                     if (committed) {
-                                        val target = dropSlot
+                                        val target = dropTarget
                                         val dragging = draggingImageId
                                         if (dragging != null && target != null) {
-                                            NoteBlockDocument.moveImageToParagraphSlot(blocks, dragging, target)?.let { commit(it) }
+                                            NoteBlockDocument.moveImageToDropTarget(blocks, dragging, target)?.let { commit(it) }
                                         }
                                     }
                                     draggingImageId = null
-                                    dropSlot = null
-                                    dropLineY = 0f
+                                    dropTarget = null
+                                    dropLineYInFlow = 0f
                                 },
                                 onThumbBitmap = { bmp ->
                                     if (bmp != null) thumbBitmaps[block.id] = bmp else thumbBitmaps.remove(block.id)
@@ -328,69 +396,71 @@ internal fun NoteBlockFlowBody(
         val overlaySelected = selectedImageId?.let { id ->
             blocks.filterIsInstance<NoteDocBlock.ImageBlock>().firstOrNull { it.id == id }
         }
-        if (
-            overlaySelected != null &&
-            draggingImageId == null &&
-            !isResizingImage &&
-            imageSelection != null
+        val showIndicator = draggingImageId != null && dropTarget != null &&
+            draggingImageId?.let { NoteBlockDocument.isDropTargetNoOp(blocks, it, dropTarget!!) } == false
+        AnimatedVisibility(
+            visible = overlaySelected != null && draggingImageId == null && !isResizingImage && imageSelection != null,
+            enter = fadeIn(androidx.compose.animation.core.tween(120)) + scaleIn(initialScale = 0.95f, animationSpec = androidx.compose.animation.core.tween(120)),
+            exit = fadeOut(androidx.compose.animation.core.tween(100)) + scaleOut(targetScale = 0.95f, animationSpec = androidx.compose.animation.core.tween(100)),
+            modifier = Modifier.zIndex(20f),
         ) {
-            val bounds = blockBoundsInFlow[overlaySelected.id]
-            if (bounds != null) {
+            val bounds = overlaySelected?.let { blockBoundsInFlow[it.id] }
+            if (bounds != null && overlaySelected != null) {
                 val placeAbove = bounds.top >= toolbarReservePx
                 val yPx = if (placeAbove) {
                     bounds.top - toolbarGapPx - toolbarHeightPx
                 } else {
                     bounds.bottom + toolbarGapPx
                 }
-                val centerXPx = (bounds.left + bounds.width / 2f).coerceIn(safeInsetPx, flowWidthPx - safeInsetPx)
+                val centerXPx = bounds.left + bounds.width / 2f
+                val leftPx = ImageBlockFlowAnchor.toolbarLeftPx(
+                    centerXPx,
+                    toolbarWidthPx,
+                    flowWidthPx,
+                    safeInsetPx,
+                )
                 Box(
                     Modifier
-                        .fillMaxWidth()
-                        .zIndex(20f)
-                        .offset { IntOffset(0, yPx.roundToInt()) },
-                    contentAlignment = Alignment.TopCenter,
+                        .offset { IntOffset(leftPx.roundToInt(), yPx.roundToInt()) },
                 ) {
-                    Box(
-                        Modifier.graphicsLayer { translationX = centerXPx - flowWidthPx / 2f },
-                    ) {
-                        NoteImageBlockCapsuleToolbar(
-                            activeAlignment = overlaySelected.alignment,
-                            onAlign = { align ->
-                                NoteBlockDocument.withImageAlignment(blocks, overlaySelected.id, align)?.let { commit(it) }
-                            },
-                            onDelete = { onDetachImage(overlaySelected.id) },
-                        )
-                    }
+                    NoteImageBlockCapsuleToolbar(
+                        activeAlignment = overlaySelected.alignment,
+                        onAlign = { align ->
+                            NoteBlockDocument.withImageAlignment(blocks, overlaySelected.id, align)?.let { commit(it) }
+                        },
+                        onDelete = { onDetachImage(overlaySelected.id) },
+                        modifier = Modifier.onSizeChanged { toolbarWidthPx = it.width.toFloat() },
+                    )
                 }
             }
         }
 
-        if (draggingImageId != null && animatedDropLine > 0f) {
-            val lineY = (animatedDropLine - flowTopY).roundToInt()
+        if (showIndicator) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-                    .graphicsLayer { translationY = lineY.toFloat() }
+                    .graphicsLayer { translationY = animatedDropLine }
                     .zIndex(15f)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 4.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier
-                            .size(10.dp)
-                            .background(colors.primary, RoundedCornerShape(5.dp)),
+                            .size(7.dp)
+                            .border(BorderStroke(1.5.dp, colors.background), CircleShape)
+                            .background(colors.primary, CircleShape),
                     )
                     Box(
                         Modifier
                             .weight(1f)
-                            .height(2.dp)
-                            .background(colors.primary.copy(alpha = 0.92f)),
+                            .height(2.5.dp)
+                            .background(colors.primary),
                     )
                     Box(
                         Modifier
-                            .size(10.dp)
-                            .background(colors.primary, RoundedCornerShape(5.dp)),
+                            .size(7.dp)
+                            .border(BorderStroke(1.5.dp, colors.background), CircleShape)
+                            .background(colors.primary, CircleShape),
                     )
                 }
             }
@@ -400,24 +470,26 @@ internal fun NoteBlockFlowBody(
             val thumb = blocks.filterIsInstance<NoteDocBlock.ImageBlock>().firstOrNull { it.id == draggingId }
             val bmp = thumbBitmaps[draggingId]
             if (thumb != null) {
-                val maxW = with(density) { 160.dp.toPx() }
-                val maxH = with(density) { 120.dp.toPx() }
+                val maxEdge = with(density) { 112.dp.toPx() }
                 val aspect = bmp?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: (4f / 3f)
-                val (thumbW, thumbH) = if (aspect >= maxW / maxH) {
-                    maxW to (maxW / aspect)
+                val (thumbW, thumbH) = if (aspect >= 1f) {
+                    maxEdge to (maxEdge / aspect)
                 } else {
-                    (maxH * aspect) to maxH
+                    (maxEdge * aspect) to maxEdge
                 }
-                val thumbHeightPx = thumbH
+                val clampedY = dragFingerInFlow.y.coerceIn(-maxEdge, flowCoords?.size?.height?.toFloat() ?: 10_000f)
+                val fingerForThumb = Offset(dragFingerInFlow.x, clampedY)
+                val thumbShape = RoundedCornerShape(10.dp)
                 Box(
                     Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .zIndex(30f)
                         .graphicsLayer {
-                            translationY = dragFingerYInFlow - thumbHeightPx / 2f
+                            translationX = fingerForThumb.x - thumbW / 2f
+                            translationY = fingerForThumb.y - thumbH / 2f - liftPx
+                            rotationZ = 1.5f
                             alpha = 0.92f
                         },
-                    contentAlignment = Alignment.Center,
                 ) {
                     if (bmp != null) {
                         Image(
@@ -426,21 +498,10 @@ internal fun NoteBlockFlowBody(
                             Modifier
                                 .width(with(density) { thumbW.toDp() })
                                 .height(with(density) { thumbH.toDp() })
-                                .shadow(12.dp, ImageBlockShape)
-                                .border(
-                                    BorderStroke(1.5.dp, colors.primary.copy(alpha = 0.45f)),
-                                    ImageBlockShape,
-                                )
-                                .clip(ImageBlockShape),
+                                .shadow(12.dp, thumbShape)
+                                .border(BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)), thumbShape)
+                                .clip(thumbShape),
                             contentScale = ContentScale.Crop,
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .width(with(density) { thumbW.toDp() })
-                                .height(with(density) { thumbH.toDp() })
-                                .shadow(12.dp, ImageBlockShape)
-                                .background(colors.surfaceContainerHigh, ImageBlockShape),
                         )
                     }
                 }
@@ -449,21 +510,27 @@ internal fun NoteBlockFlowBody(
     }
 }
 
-private fun dropSlotYInRoot(
+private fun dropSlotYInFlow(
     slot: ParagraphDropSlot,
     text: String,
     layout: TextLayoutResult,
-    blockTopInRoot: Float,
+    blockTopInFlow: Float,
+    gapBeforePx: Float,
 ): Float {
     val safeLen = layout.layoutInput.text.length.coerceAtLeast(1)
+    val paragraphs = NoteBlockDocument.splitParagraphs(text)
     return when (slot.afterParagraphIndex) {
-        -1 -> blockTopInRoot + layout.getLineTop(0)
+        -1 -> blockTopInFlow - gapBeforePx
+        paragraphs.lastIndex -> blockTopInFlow + layout.size.height + gapBeforePx
         else -> {
             val offsets = NoteBlockDocument.paragraphInsertOffsets(text)
             val charOff = offsets.getOrElse(slot.afterParagraphIndex) { text.length }
                 .coerceIn(0, (safeLen - 1).coerceAtLeast(0))
             val line = layout.getLineForOffset(charOff)
-            blockTopInRoot + layout.getLineBottom(line)
+            val bottom = blockTopInFlow + layout.getLineBottom(line)
+            val nextChar = offsets.getOrElse(slot.afterParagraphIndex + 1) { text.length }.coerceIn(0, safeLen - 1)
+            val nextTop = blockTopInFlow + layout.getLineTop(layout.getLineForOffset(nextChar))
+            (bottom + nextTop) / 2f
         }
     }
 }
@@ -479,13 +546,14 @@ private fun NoteDocImageBlock(
     ghost: Boolean,
     globalDraggingId: String?,
     globalIsResizing: Boolean,
+    flowCoords: LayoutCoordinates?,
     modifier: Modifier = Modifier,
     onPersistWidth: (widthPercent: Int) -> Unit,
     onSelect: () -> Unit,
     onOpenGallery: () -> Unit,
     onResizingChanged: (Boolean) -> Unit,
-    onDragStart: () -> Unit,
-    onDragMove: (Float) -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
     onDragEnd: (committed: Boolean) -> Unit,
     onThumbBitmap: (ImageBitmap?) -> Unit,
 ) {
@@ -533,11 +601,13 @@ private fun NoteDocImageBlock(
     val placeholderBorder = if (ghost) {
         Modifier.border(BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)), ImageBlockShape)
     } else Modifier
-    var boxTopInRoot by remember { mutableFloatStateOf(0f) }
-  var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var imageBoxCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
 
-    val handleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
-    val handleStroke = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    val handleColor = if (isDark) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f)
+    val handleStroke = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
     val handleOnStart = block.alignment == AttachmentAlignment.RIGHT
     val handleAlign = if (handleOnStart) Alignment.CenterStart else Alignment.CenterEnd
     val handlePadding = Modifier.padding(
@@ -553,7 +623,8 @@ private fun NoteDocImageBlock(
     val latestOnDragStart by rememberUpdatedState(onDragStart)
     val latestOnDragMove by rememberUpdatedState(onDragMove)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
-    val latestBoxTop by rememberUpdatedState(boxTopInRoot)
+    val latestImageBoxCoords by rememberUpdatedState(imageBoxCoords)
+    val latestFlowCoords by rememberUpdatedState(flowCoords)
     val latestHandleCoords by rememberUpdatedState(handleCoords)
     val latestAlignment by rememberUpdatedState(block.alignment)
 
@@ -608,7 +679,7 @@ private fun NoteDocImageBlock(
                 .clip(ImageBlockShape)
                 .then(placeholderBorder)
                 .then(selectionBorder)
-                .onGloballyPositioned { boxTopInRoot = it.positionInRoot().y }
+                .onGloballyPositioned { imageBoxCoords = it }
                 .pointerInput(block.id, "tap") {
                     detectTapGestures(
                         onTap = {
@@ -619,13 +690,17 @@ private fun NoteDocImageBlock(
                 }
                 .pointerInput(block.id, "reorder") {
                     detectDragGesturesAfterLongPress(
-                        onDragStart = {
+                        onDragStart = { startOffset ->
                             if (latestDraggingId != null || latestIsResizing) return@detectDragGesturesAfterLongPress
-                            latestOnDragStart()
+                            val flow = latestFlowCoords ?: return@detectDragGesturesAfterLongPress
+                            val box = latestImageBoxCoords ?: return@detectDragGesturesAfterLongPress
+                            latestOnDragStart(flow.localPositionOf(box, startOffset))
                         },
                         onDrag = { change, _ ->
                             change.consume()
-                            latestOnDragMove(latestBoxTop + change.position.y)
+                            val flow = latestFlowCoords ?: return@detectDragGesturesAfterLongPress
+                            val box = latestImageBoxCoords ?: return@detectDragGesturesAfterLongPress
+                            latestOnDragMove(flow.localPositionOf(box, change.position))
                         },
                         onDragEnd = { latestOnDragEnd(true) },
                         onDragCancel = { latestOnDragEnd(false) },
@@ -707,13 +782,29 @@ private fun NoteDocImageBlock(
                 ) {
                     Box(
                         Modifier
-                            .width(4.dp)
-                            .height(32.dp)
-                            .shadow(2.dp, RoundedCornerShape(999.dp))
+                            .width(4.5.dp)
+                            .height(34.dp)
+                            .shadow(3.dp, RoundedCornerShape(999.dp))
                             .background(handleColor, RoundedCornerShape(999.dp))
                             .border(BorderStroke(1.5.dp, handleStroke), RoundedCornerShape(999.dp)),
                     )
                 }
+            }
+            if (isResizing) {
+                val percent = ImageLayoutMath.fractionToWidthPercent(liveWidthFraction)
+                Text(
+                    "$percent%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(4.dp)
+                        .background(
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            RoundedCornerShape(999.dp),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
         }
     }

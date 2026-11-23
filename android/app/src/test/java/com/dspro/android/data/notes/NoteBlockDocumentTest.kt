@@ -117,6 +117,45 @@ class NoteBlockDocumentTest {
     }
 
     @Test
+    fun moveImageBeforeFirstBlockAndAfterLastBlock() {
+        val md = "当红\n\n${img("pic")}\n\n桑弘"
+        val blocks = NoteBlockDocument.parse(md)
+        val beforeFirst = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            "pic",
+            ImageDropTarget.AtBlockIndex(0),
+        )!!
+        val beforeText = NoteBlockDocument.serialize(beforeFirst)
+        assertTrue(beforeText.indexOf("attachment:pic") < beforeText.indexOf("当红"))
+        assertTrue(beforeText.contains("桑弘"))
+
+        val afterLast = NoteBlockDocument.moveImageToDropTarget(
+            blocks,
+            "pic",
+            ImageDropTarget.AtBlockIndex(blocks.size),
+        )!!
+        val afterText = NoteBlockDocument.serialize(afterLast)
+        assertTrue(afterText.indexOf("桑弘") < afterText.indexOf("attachment:pic"))
+
+        val noOp = NoteBlockDocument.moveImageToDropTarget(blocks, "pic", ImageDropTarget.AtBlockIndex(1))
+        assertEquals(null, noOp)
+    }
+
+    @Test
+    fun moveImageIntoMultiParagraphTextMiddle() {
+        val md = "第一段\n\n第二段\n\n${img("mid")}\n\n尾段"
+        val blocks = NoteBlockDocument.parse(md)
+        val textId = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first { it.text.contains("第一段") }.id
+        val slot = ParagraphDropSlot(textId, 0)
+        val moved = NoteBlockDocument.moveImageToDropTarget(blocks, "mid", ImageDropTarget.InText(slot))!!
+        val serialized = NoteBlockDocument.serialize(moved)
+        assertTrue(serialized.contains("第一段"))
+        assertTrue(serialized.contains("第二段"))
+        assertTrue(serialized.indexOf("第一段") < serialized.indexOf("attachment:mid"))
+        assertTrue(serialized.indexOf("attachment:mid") < serialized.indexOf("第二段"))
+    }
+
+    @Test
     fun moveImageBetweenMultiParagraphSlots() {
         val md = "段一\n\n段二\n\n${img("x")}\n\n段三"
         val blocks = NoteBlockDocument.parse(md)
