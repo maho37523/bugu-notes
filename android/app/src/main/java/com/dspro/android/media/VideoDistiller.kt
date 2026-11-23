@@ -100,6 +100,10 @@ internal class VideoDistiller(
         val share = DouyinXhsShareUrls.distillContextText(note.content)
         if (preferCached) {
             loadPersistedTranscript(note.id)?.takeIf(::substantialSpeech)?.let { text ->
+                DistillTrace.i(
+                    "distill_cache_hit",
+                    mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "persisted", "chars" to text.length),
+                )
                 onStage(DistillStage.DISTILLING)
                 return distillTranscript(
                     note, startingConfig, url, ResolvedMedia(ResolvedMediaType.UNKNOWN), share,
@@ -112,6 +116,10 @@ internal class VideoDistiller(
         val asrSource = if (transcriptRouter.usesCloud()) "ASR_CLOUD" else "ASR_LOCAL"
         if (address != null && (podcastCandidate || preferCached)) {
             transcriptRouter.cachedRemote(address, note.id)?.let { text ->
+                DistillTrace.i(
+                    "distill_cache_hit",
+                    mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "remote", "chars" to text.length),
+                )
                 onStage(DistillStage.DISTILLING)
                 return distillTranscript(note, startingConfig, url, ResolvedMedia(ResolvedMediaType.UNKNOWN), share, text, soft = false, sourceType = asrSource)
             }
@@ -125,6 +133,12 @@ internal class VideoDistiller(
                 is PodcastLink.Audio -> {
                     val key = TranscriptFingerprint.remote(podcast.url.toASCIIString())
                     val cached = transcriptRouter.cachedMedia(key, address, note.id)
+                    if (cached != null) {
+                        DistillTrace.i(
+                            "distill_cache_hit",
+                            mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "media", "chars" to cached.length),
+                        )
+                    }
                     val result = if (cached != null) LocalTranscriptResult.Ready(cached) else {
                         if (transcriptRouter.usesCloud()) mainDistillConfig(startingConfig)
                         checkCurrent(note)
@@ -230,6 +244,10 @@ internal class VideoDistiller(
         }
         if (address != null && !podcastCandidate && !preferCached) {
             transcriptRouter.cachedRemote(address, note.id)?.takeIf(::substantialSpeech)?.let { text ->
+                DistillTrace.i(
+                    "distill_cache_hit",
+                    mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "remote", "chars" to text.length),
+                )
                 return transcriptNote(note, startingConfig, url, resolved, share, text, false, null, onStage)
             }
         }
@@ -270,6 +288,10 @@ internal class VideoDistiller(
                     val key = TranscriptFingerprint.remote(track.url)
                     val cached = transcriptRouter.cachedMedia(key, address, note.id)
                     if (cached != null && substantialSpeech(cached)) {
+                        DistillTrace.i(
+                            "distill_cache_hit",
+                            mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "media", "chars" to cached.length),
+                        )
                         return transcriptNote(note, startingConfig, url, resolved, share, cached, false, null, onStage)
                     }
                     onStage(DistillStage.EXTRACTING_MEDIA)
@@ -321,7 +343,12 @@ internal class VideoDistiller(
                     }
                 }
                 if (transcriptError == null && lastDownloadError != null) {
-                    transcriptError = LocalTranscriptResult.Error("音轨下载失败：$lastDownloadError")
+                    val message = if (platform == SocialPlatform.YOUTUBE && lastDownloadError.contains("403", ignoreCase = true)) {
+                        "YouTube 音轨下载受限（HTTP 403），可切换干净代理节点，或点击导入本地视频"
+                    } else {
+                        "音轨下载失败：$lastDownloadError"
+                    }
+                    transcriptError = LocalTranscriptResult.Error(message)
                 }
             }
             val fallback = downloaded?.let { active.copy(video = MediaSource(it.toURI().toASCIIString())) } ?: active

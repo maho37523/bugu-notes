@@ -115,7 +115,8 @@ internal class CloudAsrEngine(
                             waited++
                         }
                     }
-                    try {
+                    val uploadStarted = System.nanoTime()
+                    val parsed = try {
                         CloudAsrResponseParser.parse(
                             client.upload(config, input) { status, waitMs ->
                                 onProgress(
@@ -132,6 +133,17 @@ internal class CloudAsrEngine(
                     } finally {
                         heartbeat.cancel()
                     }
+                    DistillTrace.i(
+                        "cloud_asr_upload",
+                        mapOf(
+                            "ext" to input.extension,
+                            "status" to 200,
+                            "bytes" to input.bytes,
+                            "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
+                            "chunks" to 1,
+                        ),
+                    )
+                    parsed
                 }
                 client.limiter.succeeded()
                 val total = input.durationMs.coerceAtLeast(1L)
@@ -288,6 +300,7 @@ internal class CloudAsrEngine(
                                 val segments = cached ?: run {
                                     val audio = AsrAudioInput("wav", wav.file.length(), wav.durationMs, open = wav.file::inputStream)
                                     val chunkTotal = totalChunks
+                                    val uploadStarted = System.nanoTime()
                                     val response = coroutineScope {
                                         val heartbeat = launch {
                                             delay(2_000)
@@ -312,6 +325,16 @@ internal class CloudAsrEngine(
                                             heartbeat.cancel()
                                         }
                                     }
+                                    DistillTrace.i(
+                                        "cloud_asr_upload",
+                                        mapOf(
+                                            "ext" to "wav",
+                                            "status" to 200,
+                                            "bytes" to wav.file.length(),
+                                            "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
+                                            "chunks" to index,
+                                        ),
+                                    )
                                     val parsed = CloudAsrResponseParser.parse(response, wav.offsetMs, wav.durationMs)
                                         .map { segment ->
                                             segment.copy(speaker = segment.speaker?.let { "$index:$it" })
@@ -484,7 +507,13 @@ internal class CloudAsrEngine(
                                 }
                                 DistillTrace.i(
                                     "cloud_asr_upload",
-                                    mapOf("ext" to "m4a", "status" to 200, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000),
+                                    mapOf(
+                                        "ext" to "m4a",
+                                        "status" to 200,
+                                        "bytes" to audio.bytes,
+                                        "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
+                                        "chunks" to index,
+                                    ),
                                 )
                                 val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
                                     .map { segment ->
@@ -584,6 +613,7 @@ internal class CloudAsrEngine(
                                     open = chunk.file::inputStream,
                                     uploadName = "chunk_%03d.mp3".format(index),
                                 )
+                                val uploadStarted = System.nanoTime()
                                 val response = coroutineScope {
                                     val heartbeat = launch {
                                         delay(2_000)
@@ -608,6 +638,16 @@ internal class CloudAsrEngine(
                                         heartbeat.cancel()
                                     }
                                 }
+                                DistillTrace.i(
+                                    "cloud_asr_upload",
+                                    mapOf(
+                                        "ext" to "mp3",
+                                        "status" to 200,
+                                        "bytes" to chunk.byteSize,
+                                        "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
+                                        "chunks" to index,
+                                    ),
+                                )
                                 val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
                                     .map { segment ->
                                         segment.copy(speaker = segment.speaker?.let { "$index:$it" })

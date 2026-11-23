@@ -2,6 +2,7 @@ package com.dspro.android.media.asr
 
 import com.dspro.android.data.notes.DistillStage
 import com.dspro.android.data.notes.DistillProgress
+import com.dspro.android.media.DistillTrace
 
 internal class UnifiedTranscriptRouter(
     private val local: LocalMediaTranscriptProvider,
@@ -24,6 +25,8 @@ internal class UnifiedTranscriptRouter(
         source: String?, captureId: String? = null, remoteAddress: String? = null, remoteKey: String? = null,
         progress: (DistillProgress) -> Unit,
     ): LocalTranscriptResult {
+        val config = loadConfig()
+        DistillTrace.i("asr_route", mapOf("useCloud" to config.useCloud, "hasSource" to (source != null)))
         val key = remoteKey ?: source?.let(fingerprint)
         val reference = if (remoteAddress != null && captureId != null) cacheReference(remoteAddress, captureId) else captureId
         (key?.let { cache?.get(it) } ?: reference?.let { cache?.getForCapture(it) }?.takeIf { source == null })
@@ -31,7 +34,6 @@ internal class UnifiedTranscriptRouter(
                 if (key != null && reference != null) cache?.rememberCapture(key, reference)
                 return LocalTranscriptResult.Ready(cached)
             }
-        val config = loadConfig()
         // A capture reference stays stable when a refreshed media URL has a different signature.
         // Each reused chunk is verified against the actual decoded WAV.
         val resumeKey = reference ?: key

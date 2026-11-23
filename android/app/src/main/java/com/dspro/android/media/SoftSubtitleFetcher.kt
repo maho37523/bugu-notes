@@ -56,9 +56,10 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
         } else uri.https()
         val videoId = videoIdFrom(pageUrl)
             ?: return fail(SoftTranscriptFailureCode.NO_SUBTITLE_OR_STREAM, "无法解析视频 ID")
+        val bootstrap = bootstrapWatch(pageUrl)
         var lastFailure: SoftTranscriptResult? = null
         for (client in INNERTUBE_CLIENTS) {
-            val fromClient = innerTubeAttempt(videoId, client)
+            val fromClient = innerTubeAttempt(videoId, client, bootstrap)
             when {
                 fromClient?.hasMediaOrTranscript() == true -> {
                     DistillTrace.i(
@@ -80,7 +81,7 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
                 }
             }
         }
-        val htmlResult = enrichPageMeta(pageUrl, htmlFallback(pageUrl, lastFailure))
+        val htmlResult = enrichPageMeta(pageUrl, bootstrap, htmlFallback(pageUrl, lastFailure, bootstrap))
         if (htmlResult.hasMediaOrTranscript()) {
             DistillTrace.i("yt_html_ok", mapOf("streams" to listOfNotNull(htmlResult.audio, htmlResult.video).size))
             return htmlResult
@@ -93,8 +94,18 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
         return result
     }
 
-    private suspend fun enrichPageMeta(pageUrl: URI, result: SoftTranscriptResult): SoftTranscriptResult {
+    private suspend fun enrichPageMeta(
+        pageUrl: URI,
+        bootstrap: YouTubeWatchBootstrap?,
+        result: SoftTranscriptResult,
+    ): SoftTranscriptResult {
         if (result.title.isNotBlank() && result.pageText.isNotBlank()) return result
+        if (bootstrap != null) {
+            return result.copy(
+                title = result.title.ifBlank { bootstrap.pageTitle },
+                pageText = result.pageText.ifBlank { bootstrap.pageText },
+            )
+        }
         return try {
             val html = read(pageUrl, 512 * 1024, extraHeaders = mapOf("Cookie" to CONSENT_COOKIE))
             val (title, text) = LinkMetaExtractor.parse(html)
@@ -110,9 +121,34 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
         }
     }
 
-    private suspend fun innerTubeAttempt(videoId: String, client: InnerTubeClient): SoftTranscriptResult? {
+    private suspend fun bootstrapWatch(pageUrl: URI): YouTubeWatchBootstrap? = try {
+        val html = read(
+            pageUrl,
+            limit = 3 * 1024 * 1024,
+            extraHeaders = mapOf("Cookie" to CONSENT_COOKIE),
+        )
+        val (title, text) = LinkMetaExtractor.parse(html)
+        YouTubeWatchBootstrap(
+            apiKey = extractEmbeddedValue(html, INNERTUBE_API_KEY_PATTERN),
+            visitorData = extractEmbeddedValue(html, VISITOR_DATA_PATTERN),
+            pageTitle = title,
+            pageText = text,
+            embeddedPlayer = playerResponse(html),
+        )
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        null
+    }
+
+    private suspend fun innerTubeAttempt(
+        videoId: String,
+        client: InnerTubeClient,
+        bootstrap: YouTubeWatchBootstrap?,
+    ): SoftTranscriptResult? {
         val player = try {
-            fetchInnerTubePlayer(videoId, client)
+            fetchInnerTubePlayer(videoId, client, bootstrap)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -142,38 +178,79 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
         return buildFromPlayer(player, client)
     }
 
-    private suspend fun fetchInnerTubePlayer(videoId: String, client: InnerTubeClient): JSONObject? {
-        val uri = URI("$INNERTUBE_PLAYER?prettyPrint=false")
+    private suspend fun fetchInnerTubePlayer(
+        videoId: String,
+        client: InnerTubeClient,
+        bootstrap: YouTubeWatchBootstrap?,
+    ): JSONObject? {
+        val apiKey = bootstrap?.apiKey?.takeIf { it.isNotBlank() }
+        val endpoint = if (apiKey != null) {
+            "$INNERTUBE_PLAYER?key=$apiKey&prettyPrint=false"
+        } else {
+            "$INNERTUBE_PLAYER?prettyPrint=false"
+        }
+        val uri = URI(endpoint)
+        val clientJson = JSONObject()
+            .put("clientName", client.apiName)
+            .put("clientVersion", client.version)
+            .put("hl", "zh-CN")
+            .put("gl", "US")
+            .put("deviceMake", client.deviceMake)
+            .put("deviceModel", client.deviceModel)
+            .put("osName", client.osName)
+            .put("osVersion", client.osVersion)
+        client.androidSdkVersion?.let { clientJson.put("androidSdkVersion", it) }
         val body = JSONObject()
-            .put("context", JSONObject().put("client", JSONObject()
-                .put("clientName", client.apiName)
-                .put("clientVersion", client.version)
-                .put("hl", "zh-CN")
-                .put("gl", "US")))
+            .put("context", JSONObject().put("client", clientJson))
             .put("videoId", videoId)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
             .toString()
-        val headers = mapOf(
-            "User-Agent" to client.userAgent,
-            "Content-Type" to "application/json",
-            "X-YouTube-Client-Name" to client.clientNameHeader,
-            "X-YouTube-Client-Version" to client.version,
-        )
+        val headers = buildMap {
+            put("User-Agent", client.userAgent)
+            put("Content-Type", "application/json")
+            put("X-YouTube-Client-Name", client.clientNameHeader)
+            put("X-YouTube-Client-Version", client.version)
+            put("Origin", "https://www.youtube.com")
+            bootstrap?.visitorData?.takeIf { it.isNotBlank() }?.let { put("X-Goog-Visitor-Id", it) }
+        }
         val response = http.post(uri, headers, body, ::isYouTube, 4 * 1024 * 1024, METADATA_CONNECT_MS, METADATA_READ_MS)
-        DistillTrace.i(
-            "yt_client_http",
-            mapOf(
-                "client" to client.apiName,
-                "status" to response.status,
-            ),
-        )
         when (response.status) {
-            in 200..299 -> return runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()
-            403, 429 -> throw IOException("HTTP ${response.status}")
-            else -> return null
+            in 200..299 -> {
+                DistillTrace.i(
+                    "yt_client_http",
+                    mapOf("client" to client.apiName, "status" to response.status),
+                )
+                return runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()
+            }
+            else -> {
+                val message = parseInnerTubeErrorMessage(response.body.orEmpty())
+                DistillTrace.w(
+                    "yt_client_http",
+                    mapOf(
+                        "client" to client.apiName,
+                        "status" to response.status,
+                        "message" to message,
+                    ),
+                )
+                if (response.status in setOf(403, 429)) throw IOException("HTTP ${response.status}")
+                return null
+            }
         }
     }
 
-    private suspend fun htmlFallback(pageUrl: URI, prior: SoftTranscriptResult?): SoftTranscriptResult {
+    private suspend fun htmlFallback(
+        pageUrl: URI,
+        prior: SoftTranscriptResult?,
+        bootstrap: YouTubeWatchBootstrap?,
+    ): SoftTranscriptResult {
+        bootstrap?.embeddedPlayer?.let { player ->
+            val built = buildFromPlayer(player, HtmlClient)
+            return built.copy(
+                title = built.title.ifBlank { bootstrap.pageTitle },
+                pageText = built.pageText.ifBlank { bootstrap.pageText },
+            )
+        }
         return try {
             val html = read(
                 pageUrl,
@@ -211,8 +288,13 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
         )
         val tracks = player.optJSONObject("captions")?.optJSONObject("playerCaptionsTracklistRenderer")
             ?.optJSONArray("captionTracks").objects()
-        for (track in youtubeTracks(tracks).take(5)) {
-            val address = webUri(track.text("baseUrl"))?.takeIf { it.scheme == "https" && isYouTube(it) } ?: continue
+        val ranked = youtubeTracks(tracks).take(5)
+        DistillTrace.i("yt_captions", mapOf("tracks" to tracks.size, "trying" to ranked.size))
+        for (track in ranked) {
+            val lang = track.text("languageCode")
+            val rawUrl = track.text("baseUrl")
+            val cleaned = cleanCaptionUrl(rawUrl)
+            val address = webUri(cleaned)?.takeIf { it.scheme == "https" && isYouTube(it) } ?: continue
             val text = try {
                 parseYouTubeCaptions(
                     read(address, SOFT_SUBTITLE_BYTES, client.userAgent),
@@ -221,10 +303,15 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
                 )
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
+                DistillTrace.w(
+                    "yt_captions",
+                    mapOf("lang" to lang, "error" to error.javaClass.simpleName),
+                )
                 ""
             }
+            DistillTrace.i("yt_captions", mapOf("lang" to lang, "chars" to text.length))
             if (text.isNotBlank()) return anchor.copy(transcript = text)
         }
         val streaming = player.optJSONObject("streamingData")
@@ -273,10 +360,23 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
 
     private fun URI.https() = URI(toASCIIString().replaceFirst(Regex("^https?:", RegexOption.IGNORE_CASE), "https:"))
 
+    private data class YouTubeWatchBootstrap(
+        val apiKey: String?,
+        val visitorData: String?,
+        val pageTitle: String,
+        val pageText: String,
+        val embeddedPlayer: JSONObject?,
+    )
+
     private data class InnerTubeClient(
         val apiName: String,
         val version: String,
         val clientNameHeader: String,
+        val deviceMake: String,
+        val deviceModel: String,
+        val osName: String,
+        val osVersion: String,
+        val androidSdkVersion: Int? = null,
         override val userAgent: String,
     ) : StreamClient
 
@@ -293,18 +393,41 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
 
         private val INNERTUBE_CLIENTS = listOf(
             InnerTubeClient(
+                apiName = "ANDROID_VR",
+                version = "1.71.26",
+                clientNameHeader = "28",
+                deviceMake = "Oculus",
+                deviceModel = "Quest 3",
+                osName = "Android",
+                osVersion = "12L",
+                androidSdkVersion = 32,
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            ),
+            InnerTubeClient(
                 apiName = "ANDROID",
-                version = "19.09.37",
+                version = "20.10.38",
                 clientNameHeader = "3",
-                userAgent = "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
+                deviceMake = "Google",
+                deviceModel = "Pixel 8",
+                osName = "Android",
+                osVersion = "14",
+                androidSdkVersion = 34,
+                userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
             ),
             InnerTubeClient(
                 apiName = "IOS",
-                version = "19.44.4",
+                version = "20.10.4",
                 clientNameHeader = "5",
-                userAgent = "com.google.ios.youtube/19.44.4 (iPhone14,3; U; CPU iOS 15_6 like Mac OS X)",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82",
+                userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
             ),
         )
+
+        private val INNERTUBE_API_KEY_PATTERN = Regex("""\"INNERTUBE_API_KEY\"\s*:\s*\"([^\"]+)\"""")
+        private val VISITOR_DATA_PATTERN = Regex("""\"VISITOR_DATA\"\s*:\s*\"([^\"]+)\"""")
 
         private val HtmlClient = object : StreamClient {
             override val userAgent: String = MOBILE_UA
@@ -315,6 +438,23 @@ internal class SoftSubtitleFetcher(private val http: HttpRedirectClient = HttpRe
         private val whitespace = Regex("""\s+""")
         private fun isYouTube(uri: URI) = SocialPlatform.YOUTUBE.acceptsPage(uri)
         private fun isYouTubeId(value: String) = value.matches(Regex("[a-zA-Z0-9_-]{11}"))
+
+        internal fun extractEmbeddedValue(html: String, pattern: Regex): String? =
+            pattern.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+        internal fun cleanCaptionUrl(url: String): String = url
+            .replace("&fmt=srv3", "")
+            .replace("?fmt=srv3&", "?")
+            .replace("?fmt=srv3", "")
+
+        internal fun parseInnerTubeErrorMessage(body: String): String {
+            val raw = runCatching {
+                JSONObject(body).optJSONObject("error")?.text("message")
+            }.getOrNull().orEmpty().ifBlank {
+                body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+            }
+            return raw.take(160).replace(Regex("AIza[0-9A-Za-z_-]{10,}"), "[key]")
+        }
 
         internal fun youtubeTracks(tracks: List<JSONObject>): List<JSONObject> =
             tracks.sortedWith(compareBy<JSONObject> {
