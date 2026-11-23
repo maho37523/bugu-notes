@@ -40,14 +40,14 @@ internal object NoteBlockDocument {
     fun parse(raw: String): List<NoteDocBlock> {
         val imageRefs = NoteAttachmentMarkdown.references(raw).filter { it.image }
         if (imageRefs.isEmpty()) {
-            return listOf(NoteDocBlock.TextBlock(newTextId(), raw))
+            return listOf(NoteDocBlock.TextBlock(textBlockId(0), raw))
         }
         val blocks = mutableListOf<NoteDocBlock>()
         var cursor = 0
         var textIndex = 0
         for (ref in imageRefs) {
             if (ref.start > cursor) {
-                blocks += NoteDocBlock.TextBlock("text-${textIndex++}", raw.substring(cursor, ref.start))
+                blocks += NoteDocBlock.TextBlock(textBlockId(textIndex++), raw.substring(cursor, ref.start))
             }
             val fraction = ImageLayoutMath.widthPercentToFraction(ref.widthPercent)
             blocks += NoteDocBlock.ImageBlock(
@@ -62,7 +62,7 @@ internal object NoteBlockDocument {
             cursor = ref.end
         }
         if (cursor < raw.length) {
-            blocks += NoteDocBlock.TextBlock("text-${textIndex++}", raw.substring(cursor))
+            blocks += NoteDocBlock.TextBlock(textBlockId(textIndex++), raw.substring(cursor))
         }
         return normalizeAdjacentImages(blocks)
     }
@@ -189,6 +189,61 @@ internal object NoteBlockDocument {
     fun hasImageBlocks(raw: String): Boolean =
         NoteAttachmentMarkdown.references(raw).any { it.image }
 
+    /** Maps a markdown [offset] to a text block id and inner caret offset for image insertion. */
+    fun textAnchorForOffset(blocks: List<NoteDocBlock>, offset: Int): Pair<String, Int>? {
+        var cursor = 0
+        for (block in blocks) {
+            when (block) {
+                is NoteDocBlock.TextBlock -> {
+                    val end = cursor + block.text.length
+                    if (offset <= end) {
+                        return block.id to (offset - cursor).coerceIn(0, block.text.length)
+                    }
+                    cursor = end
+                }
+                is NoteDocBlock.ImageBlock -> {
+                    val span = block.toMarkdown().length
+                    if (offset < cursor + span) return null
+                    cursor += span
+                }
+            }
+        }
+        return blocks.filterIsInstance<NoteDocBlock.TextBlock>().lastOrNull()
+            ?.let { it.id to it.text.length }
+    }
+
+    fun defaultTextAnchor(blocks: List<NoteDocBlock>): Pair<String, Int>? =
+        blocks.filterIsInstance<NoteDocBlock.TextBlock>().lastOrNull()?.let { it.id to it.text.length }
+
+    fun imageBlockFromReference(reference: String): NoteDocBlock.ImageBlock? {
+        val trimmed = reference.trim()
+        val ref = NoteAttachmentMarkdown.references(trimmed).firstOrNull { it.image }
+            ?: NoteAttachmentMarkdown.inlineReferences(trimmed).singleOrNull()?.takeIf { it.image }
+            ?: return null
+        val fraction = ImageLayoutMath.widthPercentToFraction(ref.widthPercent)
+        return NoteDocBlock.ImageBlock(
+            id = ref.id,
+            attachmentId = ref.id,
+            alt = ref.alt,
+            widthFraction = fraction,
+            horizontalBias = ref.resolvedHorizontalBias(),
+            alignment = ref.alignment,
+            explicitBias = ref.horizontalBias,
+        )
+    }
+
+    fun insertImageReference(
+        raw: String,
+        textBlockId: String,
+        cursorOffset: Int,
+        reference: String,
+    ): String? {
+        val image = imageBlockFromReference(reference) ?: return null
+        val blocks = parse(raw)
+        val updated = insertImageAtCursor(blocks, textBlockId, cursorOffset, image) ?: return null
+        return serialize(updated)
+    }
+
     private sealed interface MoveStep
     private data class StepParagraph(val textId: String, val paragraphIndex: Int, val content: String) : MoveStep
     private data class StepImage(val id: String, val block: NoteDocBlock.ImageBlock) : MoveStep
@@ -282,6 +337,22 @@ internal object NoteBlockDocument {
         return merged
     }
 
+    /** Character offsets immediately after each natural paragraph (for layout drop lines). */
+    internal fun paragraphInsertOffsets(text: String): List<Int> {
+        if (text.isEmpty()) return emptyList()
+        val paragraphs = splitParagraphs(text)
+        val offsets = mutableListOf<Int>()
+        var pos = 0
+        paragraphs.forEachIndexed { index, para ->
+            pos += para.length
+            offsets += pos
+            if (index < paragraphs.lastIndex) {
+                while (pos < text.length && text[pos] == '\n') pos++
+            }
+        }
+        return offsets
+    }
+
     internal fun splitParagraphs(text: String): List<String> {
         if (text.isEmpty()) return listOf("")
         val chunks = text.split(paragraphSplit)
@@ -307,6 +378,8 @@ internal object NoteBlockDocument {
         val distToEnd = lineEnd - safe
         return if (distToStart <= distToEnd) lineStart else lineEnd
     }
+
+    private fun textBlockId(index: Int): String = "text-$index"
 
     private fun newTextId(): String = "text-${UUID.randomUUID()}"
 

@@ -2,19 +2,14 @@ package com.dspro.android.ui.notes
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,33 +18,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dspro.android.data.notes.AttachmentEntity
 import com.dspro.android.data.notes.AttachmentImage
-import com.dspro.android.data.notes.AttachmentImageLayout
 import com.dspro.android.data.notes.ImageZoomMatrixMath
 import com.dspro.android.data.notes.NoteAttachmentFiles
-import com.dspro.android.ui.LocalImageDecode
-import com.dspro.android.ui.LongImageTilePlanner
 import com.dspro.android.ui.components.ZoomableImageView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -131,19 +119,11 @@ internal fun NoteGalleryViewer(
                     userScrollEnabled = !currentZoomed,
                 ) { page ->
                     val row = images[page]
-                    val path = files.file(row).path
-                    var probe by remember(path) { mutableStateOf<com.dspro.android.ui.LongImageProbe?>(null) }
-                    LaunchedEffect(path) {
-                        probe = withContext(Dispatchers.IO) { LongImageTilePlanner.probeFile(path) }
-                    }
-                    val currentProbe = probe
-                    val mode = remember(currentProbe) { AttachmentImageLayout.unifiedPreviewMode(currentProbe) }
-                    GalleryZoomPage(
+                    val pageActive = pagerState.currentPage == page
+                    NativeZoomableGalleryBody(
                         files = files,
                         row = row,
-                        path = path,
-                        probe = currentProbe,
-                        tiled = mode == AttachmentImageLayout.UnifiedImagePreviewMode.TILED_FULL_WIDTH,
+                        pageActive = pageActive,
                         onToggleChrome = { uiVisible = !uiVisible },
                         scaleListener = { scale ->
                             val zoomed = scale > ImageZoomMatrixMath.MIN_SCALE + ImageZoomMatrixMath.ZOOM_ACTIVE_EPSILON
@@ -157,39 +137,28 @@ internal fun NoteGalleryViewer(
 }
 
 @Composable
-private fun GalleryZoomPage(
-    files: NoteAttachmentFiles,
-    row: AttachmentEntity,
-    path: String,
-    probe: com.dspro.android.ui.LongImageProbe?,
-    tiled: Boolean,
-    onToggleChrome: () -> Unit,
-    scaleListener: (Float) -> Unit,
-) {
-    if (tiled && probe != null) {
-        TiledGalleryBody(path, probe, onToggleChrome)
-    } else {
-        NativeZoomableGalleryBody(
-            files = files,
-            row = row,
-            onToggleChrome = onToggleChrome,
-            scaleListener = scaleListener,
-        )
-    }
-}
-
-@Composable
 internal fun NativeZoomableGalleryBody(
     files: NoteAttachmentFiles,
     row: AttachmentEntity,
+    pageActive: Boolean,
     onToggleChrome: () -> Unit,
     scaleListener: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var bitmap by remember(row.id) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(row.id) {
-        val (decoded, _) = withContext(Dispatchers.IO) { AttachmentImage.decodeBitmap(files, row, 2560) }
+        val (decoded, _) = withContext(Dispatchers.IO) { AttachmentImage.decodeBitmap(files, row, 4096) }
         bitmap = decoded
+    }
+    val imageKey = remember(row.id) { files.file(row).absolutePath }
+    var zoomView by remember(row.id) { mutableStateOf<ZoomableImageView?>(null) }
+    DisposableEffect(pageActive, row.id) {
+        onDispose {
+            if (!pageActive) zoomView?.resetZoom()
+        }
+    }
+    LaunchedEffect(pageActive) {
+        if (!pageActive) zoomView?.resetZoom()
     }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val image = bitmap
@@ -205,54 +174,14 @@ internal fun NativeZoomableGalleryBody(
                     }
                 },
                 update = { view ->
-                    view.setImageBitmap(image)
+                    zoomView = view
+                    if (!view.shouldSkipBitmapResetForSameKey(imageKey)) {
+                        view.bindImage(imageKey, image)
+                    }
                     view.onSingleTap = onToggleChrome
                     view.onScaleChanged = scaleListener
                 },
             )
-        }
-    }
-}
-
-@Composable
-private fun TiledGalleryBody(
-    path: String,
-    probe: com.dspro.android.ui.LongImageProbe,
-    onToggleChrome: () -> Unit,
-) {
-    val density = LocalDensity.current
-    val displayWidth = with(density) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
-    val tiles = remember(probe, displayWidth) {
-        LongImageTilePlanner.fullscreenTiles(probe, displayWidth)
-    }
-    val cache = remember(path) { android.util.LruCache<Int, Bitmap>(12 * 1024 * 1024) }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-    ) {
-        itemsIndexed(tiles, key = { index, _ -> index }) { _, plan ->
-            val bitmap by produceState<Bitmap?>(null, path, plan) {
-                value = withContext(Dispatchers.IO) {
-                    cache.get(plan.sourceTop) ?: LocalImageDecode.decodeTile(path, plan, probe.rawWidth)?.also {
-                        cache.put(plan.sourceTop, it)
-                    }
-                }
-            }
-            val blockHeight = with(density) { plan.displayHeight.toDp() }
-            Box(Modifier.fillMaxWidth().height(blockHeight)) {
-                if (bitmap == null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(24.dp))
-                    }
-                } else {
-                    Image(
-                        bitmap!!.asImageBitmap(),
-                        contentDescription = "长图分块",
-                        Modifier.fillMaxWidth().height(blockHeight),
-                        contentScale = ContentScale.FillWidth,
-                    )
-                }
-            }
         }
     }
 }

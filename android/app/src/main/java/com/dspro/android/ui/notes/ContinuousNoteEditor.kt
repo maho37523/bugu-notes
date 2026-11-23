@@ -383,6 +383,7 @@ internal fun ContinuousNoteEditor(
     }
     val hostView = androidx.compose.ui.platform.LocalView.current
     val scroll = rememberScrollState(Snapshot.withoutReadObservation { document.scrollY })
+    var blockImageDragging by remember(document) { mutableStateOf(false) }
     val scrollScope = rememberCoroutineScope()
     val screenHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) {
         androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx()
@@ -450,7 +451,7 @@ internal fun ContinuousNoteEditor(
 
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth()) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = !blockImageDragging)) {
                 header()
                 val updateFocus: (Boolean) -> Unit = { editorFocused = it }
                 if (blockFlowImages) {
@@ -489,6 +490,8 @@ internal fun ContinuousNoteEditor(
                                 fingerY > screenHeightPx - 160f -> scrollScope.launch { scroll.scroll { scrollBy(36f) } }
                             }
                         },
+                        onImageDragActive = { blockImageDragging = it },
+                        onEnsureEditable = { onEditBody(null) },
                     )
                 } else if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(

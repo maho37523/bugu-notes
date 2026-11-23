@@ -54,6 +54,32 @@ internal object ImageLayoutMath {
 
     data class ResizeResult(val widthFraction: Float, val horizontalBias: Float)
 
+    /**
+     * Resize from a stable gesture start width plus cumulative window-horizontal delta (avoids local jitter).
+     */
+    fun widthFromStartPx(
+        containerWidth: Float,
+        startWidthPx: Float,
+        cumulativeDeltaX: Float,
+        startBias: Float,
+    ): ResizeResult {
+        val wNew = (startWidthPx + cumulativeDeltaX).coerceIn(
+            MIN_WIDTH_FRACTION * containerWidth,
+            containerWidth,
+        )
+        val widthNew = (wNew / containerWidth).coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
+        val wOld = startWidthPx
+        val leftPxOld = leftPx(containerWidth, wOld / containerWidth, startBias)
+        val leftPxNew = leftPxOld.coerceAtMost(containerWidth - wNew).coerceAtLeast(0f)
+        val slackNew = containerWidth - wNew
+        val biasNew = if (slackNew <= 0.5f) {
+            0.5f
+        } else {
+            (leftPxNew / slackNew).coerceIn(0f, 1f)
+        }
+        return ResizeResult(widthNew, biasNew)
+    }
+
     fun applyRightHandleDrag(
         containerWidth: Float,
         widthFractionOld: Float,

@@ -75,6 +75,16 @@ class NoteBlockDocumentTest {
     }
 
     @Test
+    fun paragraphInsertOffsetsForMultiParagraphText() {
+        val text = "段一\n\n段二\n\n段三"
+        val offsets = NoteBlockDocument.paragraphInsertOffsets(text)
+        assertEquals(3, offsets.size)
+        assertTrue(offsets[0] < offsets[1])
+        assertTrue(offsets[1] < offsets[2])
+        assertEquals("段一", text.substring(0, offsets[0]).trim())
+    }
+
+    @Test
     fun tightTextImageUsesBlockFlowParse() {
         val tight = "段落正文紧贴${img("tight")}继续文字"
         assertTrue(NoteBlockDocument.hasImageBlocks(tight))

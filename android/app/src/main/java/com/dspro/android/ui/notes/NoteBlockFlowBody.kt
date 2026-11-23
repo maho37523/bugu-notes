@@ -5,11 +5,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
@@ -84,6 +90,8 @@ internal fun NoteBlockFlowBody(
     imageToolbar: @Composable (ImageSpanSelection, Modifier) -> Unit = { _, _ -> },
     onOpenGallery: (Int) -> Unit = {},
     onDragEdgeScroll: (fingerY: Float) -> Unit = {},
+    onImageDragActive: (Boolean) -> Unit = {},
+    onEnsureEditable: () -> Unit = {},
 ) {
     val style = MaterialTheme.typography.bodyLarge
     val colors = MaterialTheme.colorScheme
@@ -106,7 +114,27 @@ internal fun NoteBlockFlowBody(
         draggingImageId?.let { NoteBlockDocument.buildParagraphDropSlots(blocks, it) }.orEmpty()
     }
     val slotCenters = remember { mutableStateOf<Map<ParagraphDropSlot, Float>>(emptyMap()) }
+    val textLayouts = remember { mutableStateOf<Map<String, TextLayoutResult>>(emptyMap()) }
+    val textBlockTops = remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+    var dragFingerY by remember { mutableFloatStateOf(0f) }
     val view = LocalView.current
+
+    LaunchedEffect(draggingImageId) {
+        onImageDragActive(draggingImageId != null)
+    }
+
+    LaunchedEffect(draggingImageId, slots, textLayouts.value, textBlockTops.value, blocks) {
+        if (draggingImageId == null) return@LaunchedEffect
+        val mapping = mutableMapOf<ParagraphDropSlot, Float>()
+        slots.forEach { slot ->
+            val textBlock = blocks.filterIsInstance<NoteDocBlock.TextBlock>().firstOrNull { it.id == slot.textBlockId }
+                ?: return@forEach
+            val layout = textLayouts.value[slot.textBlockId] ?: return@forEach
+            val top = textBlockTops.value[slot.textBlockId] ?: return@forEach
+            mapping[slot] = dropSlotYInRoot(slot, textBlock.text, layout, top)
+        }
+        if (mapping.isNotEmpty()) slotCenters.value = mapping
+    }
 
     fun commit(next: List<NoteDocBlock>, selection: TextRange = document.value.selection) {
         blocks = next
@@ -153,6 +181,9 @@ internal fun NoteBlockFlowBody(
                             },
                             textStyle = style.copy(color = colors.onBackground),
                             cursorBrush = SolidColor(colors.primary),
+                            onTextLayout = { layout ->
+                                textLayouts.value = textLayouts.value + (block.id to layout)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 24.dp)
@@ -163,18 +194,8 @@ internal fun NoteBlockFlowBody(
                                     }
                                 }
                                 .onGloballyPositioned { coords ->
-                                if (draggingImageId != null) {
-                                    val top = coords.positionInRoot().y
-                                    val bottom = top + coords.size.height
-                                    val mapping = slotCenters.value.toMutableMap()
-                                    slots.filter { it.textBlockId == block.id }.forEach { slot ->
-                                        val fraction = (slot.afterParagraphIndex + 1).toFloat() /
-                                            (NoteBlockDocument.splitParagraphs(block.text).size + 1).coerceAtLeast(1)
-                                        mapping[slot] = top + (bottom - top) * fraction
-                                    }
-                                    slotCenters.value = mapping + slotCenters.value.filterKeys { it.textBlockId != block.id }
-                                }
-                            },
+                                    textBlockTops.value = textBlockTops.value + (block.id to coords.positionInRoot().y)
+                                },
                         )
                     } else {
                         if (block.text.isNotEmpty()) {
@@ -209,7 +230,9 @@ internal fun NoteBlockFlowBody(
                             val span = NoteBlockDocument.imageReferenceSpan(blocks, block.id) ?: return@NoteDocImageBlock
                             document.setImageLayout(span.first, span.second, percent, bias, document.revision)
                         },
+                        onEnsureEditable = onEnsureEditable,
                         onSelect = {
+                            onEnsureEditable()
                             focusManager.clearFocus()
                             keyboard?.hide()
                             selectImage(block.id)
@@ -225,6 +248,7 @@ internal fun NoteBlockFlowBody(
                             selectImage(block.id)
                         },
                         onDragMove = { fingerY ->
+                            dragFingerY = fingerY
                             val nearest = slotCenters.value.minByOrNull { abs(it.value - fingerY) }
                             if (nearest != null) {
                                 dropSlot = nearest.key
@@ -242,7 +266,7 @@ internal fun NoteBlockFlowBody(
                             dropSlot = null
                         },
                     )
-                    if (selected && isEditing && !ghost) {
+                    if (selected && !ghost) {
                         imageToolbar(
                             requireNotNull(NoteBlockDocument.imageReferenceSpan(blocks, block.id)).let { (start, source) ->
                                 ImageSpanSelection(start, source, document.revision)
@@ -255,13 +279,52 @@ internal fun NoteBlockFlowBody(
         }
         }
         if (draggingImageId != null && dropLineY > 0f) {
+            val lineY = (dropLineY - flowTopY).roundToInt()
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .offset { androidx.compose.ui.unit.IntOffset(0, (dropLineY - flowTopY).roundToInt()) }
-                    .background(colors.primary.copy(alpha = 0.85f)),
-            )
+                    .height(4.dp)
+                    .offset { androidx.compose.ui.unit.IntOffset(0, lineY) }
+                    .padding(horizontal = 12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .background(colors.primary, RoundedCornerShape(4.dp)),
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .background(colors.primary.copy(alpha = 0.9f)),
+                    )
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .background(colors.primary, RoundedCornerShape(4.dp)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun dropSlotYInRoot(
+    slot: ParagraphDropSlot,
+    text: String,
+    layout: TextLayoutResult,
+    blockTopInRoot: Float,
+): Float {
+    val safeLen = layout.layoutInput.text.length.coerceAtLeast(1)
+    return when (slot.afterParagraphIndex) {
+        -1 -> blockTopInRoot + layout.getLineTop(0)
+        else -> {
+            val offsets = NoteBlockDocument.paragraphInsertOffsets(text)
+            val charOff = offsets.getOrElse(slot.afterParagraphIndex) { text.length }
+                .coerceIn(0, (safeLen - 1).coerceAtLeast(0))
+            val line = layout.getLineForOffset(charOff)
+            blockTopInRoot + layout.getLineBottom(line)
         }
     }
 }
@@ -280,6 +343,7 @@ private fun NoteDocImageBlock(
     onPersistLayout: (widthPercent: Int, horizontalBias: Float?) -> Unit,
     onSelect: () -> Unit,
     onOpenGallery: () -> Unit,
+    onEnsureEditable: () -> Unit,
     onDragStart: () -> Unit,
     onDragMove: (Float) -> Unit,
     onDragEnd: () -> Unit,
@@ -300,8 +364,9 @@ private fun NoteDocImageBlock(
         previewBias = block.clampedBias()
         previewPercent = ImageLayoutMath.fractionToWidthPercent(previewFraction)
     }
-    val fraction = if (selected && isEditing) previewFraction else block.clampedWidthFraction()
-    val bias = if (selected && isEditing) previewBias else block.clampedBias()
+    val layoutActive = selected && !ghost
+    val fraction = if (layoutActive) previewFraction else block.clampedWidthFraction()
+    val bias = if (layoutActive) previewBias else block.clampedBias()
     val logical = probe?.logical
     val longForCrop = probe?.isLongImage == true
     val (boxWidthPx, boxHeightPx) = logical?.let {
@@ -330,20 +395,24 @@ private fun NoteDocImageBlock(
         it.isLongImage && (it.logical.height.toFloat() / it.logical.width.coerceAtLeast(1) > 2.8f || it.logical.height > 3000)
     } == true
     val alpha = if (ghost) 0.38f else 1f
-  val scaleModifier = if (ghost) Modifier.graphicsLayer(scaleX = 0.96f, scaleY = 0.96f) else Modifier
-    var rootY by remember { mutableFloatStateOf(0f) }
+    val scaleModifier = if (ghost) Modifier.graphicsLayer(scaleX = 0.96f, scaleY = 0.96f) else Modifier
+    var boxTopInRoot by remember { mutableFloatStateOf(0f) }
 
-    val resizeGestures = Modifier.pointerInput(block.id, container, previewFraction) {
+    fun Modifier.stableResizeHandle(): Modifier = pointerInput(block.id, "resize") {
+        var startWidthPx = 0f
+        var startBias = 0f
+        var cumulativeX = 0f
         detectDragGestures(
-            onDragStart = { showCapsule = true },
+            onDragStart = {
+                showCapsule = true
+                startWidthPx = ImageLayoutMath.imageWidthPx(container, previewFraction)
+                startBias = previewBias
+                cumulativeX = 0f
+            },
             onDrag = { change, dragAmount ->
                 change.consume()
-                val resized = ImageLayoutMath.applyRightHandleDrag(
-                    container,
-                    previewFraction,
-                    previewBias,
-                    dragAmount.x,
-                )
+                cumulativeX += dragAmount.x
+                val resized = ImageLayoutMath.widthFromStartPx(container, startWidthPx, cumulativeX, startBias)
                 previewFraction = resized.widthFraction
                 previewBias = resized.horizontalBias
                 previewPercent = ImageLayoutMath.fractionToWidthPercent(previewFraction)
@@ -372,25 +441,37 @@ private fun NoteDocImageBlock(
                             .clip(MaterialTheme.shapes.medium)
                     } else Modifier
                 )
-                .onGloballyPositioned { rootY = it.positionInRoot().y + it.size.height / 2f }
-                .pointerInput(block.id, selected) {
+                .onGloballyPositioned { boxTopInRoot = it.positionInRoot().y }
+                .pointerInput(block.id) {
                     detectTapGestures(
                         onTap = {
-                            if (selected) onOpenGallery() else onSelect()
+                            if (selected) {
+                                onOpenGallery()
+                            } else {
+                                onEnsureEditable()
+                                onSelect()
+                            }
                         },
                     )
                 }
                 .then(
-                    if (selected && isEditing && !ghost && fraction < 0.99f) {
-                        Modifier.pointerInput(block.id, container, previewFraction, previewBias) {
+                    if (layoutActive && fraction < 0.99f) {
+                        Modifier.pointerInput(block.id, "pan") {
+                            var startBiasLocal = 0f
+                            var cumX = 0f
                             detectDragGestures(
+                                onDragStart = {
+                                    startBiasLocal = previewBias
+                                    cumX = 0f
+                                },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
+                                    cumX += dragAmount.x
                                     val dragged = ImageLayoutMath.applyHorizontalDrag(
                                         container,
                                         previewFraction,
-                                        previewBias,
-                                        dragAmount.x,
+                                        startBiasLocal,
+                                        cumX,
                                     )
                                     previewBias = ImageLayoutMath.snapBias(dragged) ?: dragged
                                 },
@@ -401,13 +482,13 @@ private fun NoteDocImageBlock(
                     } else Modifier,
                 )
                 .then(
-                    if (isEditing && !ghost) {
-                        Modifier.pointerInput(block.id) {
+                    if (!ghost) {
+                        Modifier.pointerInput(block.id, "reorder") {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { onDragStart() },
                                 onDrag = { change, _ ->
                                     change.consume()
-                                    onDragMove(change.position.y + rootY)
+                                    onDragMove(boxTopInRoot + change.position.y)
                                 },
                                 onDragEnd = { onDragEnd() },
                                 onDragCancel = { onDragEnd() },
@@ -472,38 +553,49 @@ private fun NoteDocImageBlock(
                     }
                 }
             }
-            if (selected && isEditing && !ghost) {
+            if (layoutActive) {
+                val handleMod = Modifier
+                    .zIndex(2f)
+                    .size(48.dp)
+                    .systemGestureExclusion { coords ->
+                        Rect(0f, 0f, coords.size.width.toFloat(), coords.size.height.toFloat())
+                    }
+                    .stableResizeHandle()
                 Box(
                     Modifier
                         .align(Alignment.CenterEnd)
-                        .size(44.dp)
-                        .then(resizeGestures),
+                        .padding(end = 8.dp)
+                        .then(handleMod),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         Modifier
-                            .width(5.dp)
-                            .height(28.dp)
+                            .width(6.dp)
+                            .height(32.dp)
+                            .shadow(2.dp, RoundedCornerShape(3.dp))
                             .background(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                MaterialTheme.colorScheme.primary,
                                 RoundedCornerShape(3.dp),
-                            ),
+                            )
+                            .border(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f), RoundedCornerShape(3.dp)),
                     )
                 }
                 Box(
                     Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(44.dp)
-                        .then(resizeGestures),
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                        .then(handleMod),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         Modifier
-                            .size(10.dp)
+                            .size(width = 40.dp, height = 14.dp)
+                            .shadow(2.dp, RoundedCornerShape(7.dp))
                             .background(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                RoundedCornerShape(5.dp),
-                            ),
+                                MaterialTheme.colorScheme.primary,
+                                RoundedCornerShape(7.dp),
+                            )
+                            .border(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f), RoundedCornerShape(7.dp)),
                     )
                 }
                 if (showCapsule) {

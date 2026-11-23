@@ -39,6 +39,22 @@ class ImageZoomMatrixMathTest {
     }
 
     @Test
+    fun pinchArbitrationBlocksParentImmediately() {
+        assertTrue(ImageZoomMatrixMath.shouldBlockParentIntercept(ImageZoomMatrixMath.MIN_SCALE, 2))
+        assertTrue(
+            ImageZoomMatrixMath.shouldReleaseHorizontalToParent(
+                ImageZoomMatrixMath.MIN_SCALE,
+                0f,
+                -1f,
+                viewW,
+                imageW * fitCenterScale(),
+            ),
+        )
+    }
+
+    private fun fitCenterScale() = ImageZoomMatrixMath.fitCenterState(viewW, viewH, imageW, imageH).scale
+
+    @Test
     fun edgeReleaseLogicForPager() {
         val fit = ImageZoomMatrixMath.fitCenterState(viewW, viewH, imageW, imageH)
         val scale = 2f

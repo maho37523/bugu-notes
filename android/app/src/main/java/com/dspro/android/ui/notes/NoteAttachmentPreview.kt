@@ -279,6 +279,7 @@ private fun NoteImageZoomableBody(
         NativeZoomableGalleryBody(
             files = files,
             row = row,
+            pageActive = true,
             onToggleChrome = {},
             scaleListener = {},
         )

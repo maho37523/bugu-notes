@@ -2,6 +2,7 @@ package com.dspro.android.ui.components
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.drawable.Drawable
 import android.util.AttributeSet
@@ -25,9 +26,7 @@ internal class ZoomableImageView @JvmOverloads constructor(
     var onSingleTap: (() -> Unit)? = null
 
     private val drawMatrix = Matrix()
-    /** Fit-center baseline scale (image units → view units). */
     private var baseFitScale = 1f
-    /** User zoom multiplier on top of fit (1f..5f). */
     private var zoomMultiplier = 1f
     private var translateX = 0f
     private var translateY = 0f
@@ -35,7 +34,7 @@ internal class ZoomableImageView @JvmOverloads constructor(
     private var imageHeight = 0f
     private var lastPanX = 0f
     private var lastPanY = 0f
-    private var panning = false
+    private var boundImageKey: String? = null
     private val flingScroller = OverScroller(context)
 
     private val scaleDetector = ScaleGestureDetector(
@@ -45,12 +44,12 @@ internal class ZoomableImageView @JvmOverloads constructor(
                 val viewW = width.toFloat()
                 val viewH = height.toFloat()
                 if (viewW <= 0f || viewH <= 0f) return false
-                val old = currentScale()
-                val targetMultiplier = ImageZoomMatrixMath.clampScale(zoomMultiplier * detector.scaleFactor)
-                val proposedScale = baseFitScale * targetMultiplier
+                val oldAbs = absoluteMatrixScale()
+                val targetMul = ImageZoomMatrixMath.clampScale(zoomMultiplier * detector.scaleFactor)
+                val newAbs = baseFitScale * targetMul
                 val (newX, newY) = ImageZoomMatrixMath.scaleAboutFocal(
-                    oldScale = old,
-                    newScale = proposedScale,
+                    oldScale = oldAbs,
+                    newScale = newAbs,
                     translateX = translateX,
                     translateY = translateY,
                     focalX = detector.focusX,
@@ -58,10 +57,11 @@ internal class ZoomableImageView @JvmOverloads constructor(
                     viewCenterX = viewW / 2f,
                     viewCenterY = viewH / 2f,
                 )
-                zoomMultiplier = targetMultiplier
+                zoomMultiplier = targetMul
                 translateX = newX
                 translateY = newY
                 applyMatrix()
+                parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
         },
@@ -112,11 +112,9 @@ internal class ZoomableImageView @JvmOverloads constructor(
     private val flingRunnable = object : Runnable {
         override fun run() {
             if (!flingScroller.computeScrollOffset()) return
-            val viewW = width.toFloat()
-            val viewH = height.toFloat()
             translateX = flingScroller.currX.toFloat()
             translateY = flingScroller.currY.toFloat()
-            clampTranslation(viewW, height.toFloat())
+            clampTranslation(width.toFloat(), height.toFloat())
             applyMatrix()
             postOnAnimation(this)
         }
@@ -124,6 +122,17 @@ internal class ZoomableImageView @JvmOverloads constructor(
 
     init {
         scaleType = ScaleType.MATRIX
+        isClickable = true
+    }
+
+    /** Bind bitmap once per [imageKey]; skips matrix reset when key unchanged. */
+    fun bindImage(imageKey: String, bitmap: Bitmap) {
+        if (imageKey == boundImageKey && drawable != null) return
+        boundImageKey = imageKey
+        imageWidth = bitmap.width.toFloat().coerceAtLeast(1f)
+        imageHeight = bitmap.height.toFloat().coerceAtLeast(1f)
+        super.setImageBitmap(bitmap)
+        resetZoom()
     }
 
     fun resetZoom() {
@@ -143,19 +152,11 @@ internal class ZoomableImageView @JvmOverloads constructor(
         applyMatrix()
     }
 
-    override fun setImageDrawable(drawable: Drawable?) {
-        super.setImageDrawable(drawable)
-        imageWidth = drawable?.intrinsicWidth?.toFloat()?.coerceAtLeast(0f) ?: 0f
-        imageHeight = drawable?.intrinsicHeight?.toFloat()?.coerceAtLeast(0f) ?: 0f
-        resetZoom()
-    }
-
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        resetZoom()
+        if (boundImageKey != null) resetZoom()
     }
 
-    /** Display scale relative to fit-center = 1×. */
     fun currentScale(): Float = zoomMultiplier.coerceIn(
         ImageZoomMatrixMath.MIN_SCALE,
         ImageZoomMatrixMath.MAX_SCALE,
@@ -163,49 +164,47 @@ internal class ZoomableImageView @JvmOverloads constructor(
 
     fun absoluteMatrixScale(): Float = baseFitScale * zoomMultiplier
 
+    fun shouldSkipBitmapResetForSameKey(imageKey: String): Boolean =
+        imageKey == boundImageKey && drawable != null
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
-        gestureDetector.onTouchEvent(event)
-        val scale = absoluteMatrixScale()
-        val multi = event.pointerCount >= 2
-        if (ImageZoomMatrixMath.shouldBlockParentIntercept(zoomMultiplier, event.pointerCount)) {
-            var release = false
-            if (!multi && panning && event.pointerCount == 1) {
-                val dx = event.x - lastPanX
-                release = ImageZoomMatrixMath.shouldReleaseHorizontalToParent(
-                    zoomMultiplier,
-                    translateX,
-                    dx,
-                    width.toFloat(),
-                    imageWidth * baseFitScale,
-                )
-            }
-            parent?.requestDisallowInterceptTouchEvent(!release)
-        } else {
-            parent?.requestDisallowInterceptTouchEvent(false)
-        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastPanX = event.x
                 lastPanY = event.y
-                panning = true
+                val zoomed = zoomMultiplier > ImageZoomMatrixMath.MIN_SCALE + ImageZoomMatrixMath.ZOOM_ACTIVE_EPSILON
+                parent?.requestDisallowInterceptTouchEvent(zoomed)
             }
+            MotionEvent.ACTION_POINTER_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        scaleDetector.onTouchEvent(event)
+        gestureDetector.onTouchEvent(event)
+        when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                if (!scaleDetector.isInProgress && event.pointerCount == 1 &&
-                    zoomMultiplier > ImageZoomMatrixMath.MIN_SCALE + ImageZoomMatrixMath.ZOOM_ACTIVE_EPSILON
-                ) {
+                if (!scaleDetector.isInProgress && event.pointerCount == 1) {
                     val dx = event.x - lastPanX
                     val dy = event.y - lastPanY
-                    translateX += dx
-                    translateY += dy
-                    lastPanX = event.x
-                    lastPanY = event.y
-                    clampTranslation(width.toFloat(), height.toFloat())
-                    applyMatrix()
+                    if (zoomMultiplier > ImageZoomMatrixMath.MIN_SCALE + ImageZoomMatrixMath.ZOOM_ACTIVE_EPSILON) {
+                        translateX += dx
+                        translateY += dy
+                        clampTranslation(width.toFloat(), height.toFloat())
+                        applyMatrix()
+                        val release = ImageZoomMatrixMath.shouldReleaseHorizontalToParent(
+                            zoomMultiplier,
+                            translateX,
+                            dx,
+                            width.toFloat(),
+                            imageWidth * baseFitScale,
+                        )
+                        parent?.requestDisallowInterceptTouchEvent(!release)
+                    } else {
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                    }
                 }
+                lastPanX = event.x
+                lastPanY = event.y
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                panning = false
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }
@@ -242,7 +241,7 @@ internal class ZoomableImageView @JvmOverloads constructor(
         val viewH = height.toFloat()
         val startMul = zoomMultiplier
         val endMul = ImageZoomMatrixMath.clampScale(targetMul)
-        val startScale = baseFitScale * startMul
+        val startScale = absoluteMatrixScale()
         val endScale = baseFitScale * endMul
         val startX = translateX
         val startY = translateY
@@ -250,8 +249,7 @@ internal class ZoomableImageView @JvmOverloads constructor(
             duration = 220
             addUpdateListener { animator ->
                 val t = animator.animatedValue as Float
-                val mul = startMul + (endMul - startMul) * t
-                zoomMultiplier = mul
+                zoomMultiplier = startMul + (endMul - startMul) * t
                 val scale = startScale + (endScale - startScale) * t
                 val (newX, newY) = ImageZoomMatrixMath.scaleAboutFocal(
                     startScale,
@@ -272,6 +270,15 @@ internal class ZoomableImageView @JvmOverloads constructor(
                 }
             }
             start()
+        }
+    }
+
+    override fun setImageDrawable(drawable: Drawable?) {
+        if (drawable == null) {
+            boundImageKey = null
+            super.setImageDrawable(null)
+        } else {
+            super.setImageDrawable(drawable)
         }
     }
 }
