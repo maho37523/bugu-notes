@@ -7,7 +7,7 @@ enum class AiConnectionKind { ApiKey, ChatGptSubscription }
 enum class AiConnectionStatus { Ready, AuthExpired, NotConfigured }
 
 enum class AiCapabilitySlot(val title: String, val blurb: String) {
-    Primary("主脑", "长文整理、深度提纯与默认对话"),
+    Primary("主脑", "长文整理、深度整理与默认对话"),
     Fast("快脑", "自动标题与 AI 视图摘要"),
     Asr("语音转写", "录音与媒体转写所用模型"),
 }

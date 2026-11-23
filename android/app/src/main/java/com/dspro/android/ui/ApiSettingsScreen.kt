@@ -40,6 +40,7 @@ import com.dspro.android.data.loadApiModelCatalog
 import com.dspro.android.data.ApiCatalogModel
 import com.dspro.android.data.MOONSHOT_CN_BASE
 import com.dspro.android.data.ApiProviderPreset
+import com.dspro.android.data.UnifiedAiConnectionUiPolicy
 import com.dspro.android.data.apiProviderPresets
 import com.dspro.android.data.requestConfigError
 import kotlinx.coroutines.launch
@@ -113,13 +114,6 @@ fun ApiSettingsScreen(
         webSearch = selected.webSearchEnabled
         storageAvailable = selected.secureStorageAvailable
         trustDestination = selected.hasTrustedDestination() && selected.baseUrl == baseUrl
-    }
-
-    if (provider == "chatgpt") {
-        ChatGptSettingsScreen(chatGptAccounts, config, onSave, onBack,
-            onApiKey = { selectProvider("deepseek") }, onPassport = { showPassport = true })
-        if (showPassport) PlatformPassportDialog(onDismiss = { showPassport = false })
-        return
     }
 
     fun draft() = ApiConfig(
@@ -202,24 +196,27 @@ fun ApiSettingsScreen(
 
     ConnectionPage(onBack, onMenu) {
                 Text(
-                    "API Key 连接",
+                    if (provider == "chatgpt") "连接设置 · ChatGPT 订阅" else "连接设置 · API Key",
+                    style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.4).sp,
                 )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    "各服务商的 Key 分开保存在本机。连接测试会发送一条固定短消息，并可能产生 API 费用。",
-                    color = c.muted,
-                    fontSize = 11.5.sp,
-                    lineHeight = 18.sp,
-                )
+                Spacer(Modifier.height(6.dp))
+                if (provider != "chatgpt") {
+                    Text(
+                        "各服务商的 Key 分开保存在本机。连接测试会发送一条固定短消息，并可能产生 API 费用。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.muted,
+                    )
+                }
                 if (!storageAvailable) {
                     Spacer(Modifier.height(8.dp))
-                    Text("安全存储不可用，无法读取、保存或发送 API Key；请检查设备后重新配置。", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    Text(
+                        "安全存储不可用，无法读取、保存或发送凭据；请检查设备后重新配置。",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(14.dp))
 
                 ApiSection("厂商预设")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -227,12 +224,39 @@ fun ApiSettingsScreen(
                         FilterChip(
                             selected = provider == preset.id,
                             onClick = { selectProvider(preset.id, preset) },
-                            label = { Text(preset.label) },
+                            label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) },
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = provider == preset.id,
+                                borderColor = c.hairline,
+                                selectedBorderColor = c.accent,
+                            ),
                         )
                     }
+                    FilterChip(
+                        selected = provider == "chatgpt",
+                        onClick = { selectProvider("chatgpt") },
+                        label = { Text(UnifiedAiConnectionUiPolicy.CHATGPT_SUBSCRIPTION_LABEL, style = MaterialTheme.typography.labelMedium) },
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = provider == "chatgpt",
+                            borderColor = c.hairline,
+                            selectedBorderColor = c.accent,
+                        ),
+                    )
                 }
-                TextButton(onClick = { selectProvider("chatgpt") }) { Text("ChatGPT 订阅登录") }
-                Text("协议 · ${draft().protocol.label}", color = c.muted, fontSize = 12.sp)
+                if (provider == "chatgpt") {
+                    Spacer(Modifier.height(12.dp))
+                    ChatGptSubscriptionPanel(
+                        accounts = chatGptAccounts,
+                        current = draft(),
+                        onUse = onSave,
+                        onPassport = { showPassport = true },
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    return@ConnectionPage
+                }
+                Text("协议 · ${draft().protocol.label}", color = c.muted, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(10.dp))
                 Surface(
                     color = c.surface,

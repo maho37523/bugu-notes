@@ -768,94 +768,93 @@ internal fun NoteEditorScreen(
                             ),
                     ) { Text("移入笔记", style = MaterialTheme.typography.labelMedium) }
                 }
+                val overflowItems = remember(
+                    storedNote?.isChaosEntry,
+                    transcriptMeta,
+                    chaos,
+                    storedNote?.archivedAt,
+                    newDraft,
+                ) {
+                    EditorOverflowMenuPolicy.buildItems(
+                        EditorOverflowMenuInput(
+                            isChaosEntry = storedNote?.isChaosEntry == true,
+                            hasTranscriptMeta = transcriptMeta != null,
+                            canReorganize = transcriptMeta != null && storedNote?.isChaosEntry == true && chaos != null,
+                            showArchive = newDraft == null && storedNote != null &&
+                                storedNote?.isChaosEntry != true && storedNote?.archivedAt == null,
+                        ),
+                    )
+                }
                 Box {
                     DshIconButton(Icons.Outlined.MoreVert, "更多", { if (loaded) showMore = true }, size = 48.dp, iconSize = 20.dp)
                     DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                        storedNote?.sourceUrl?.let { url ->
-                            DropdownMenuItem(text = { Text("打开原链接") }, onClick = {
-                                showMore = false
-                                runCatching {
-                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                                        .addCategory(android.content.Intent.CATEGORY_BROWSABLE))
-                                }.onFailure { Toast.makeText(context, "无法打开原链接", Toast.LENGTH_SHORT).show() }
-                            })
-                        }
-                        DropdownMenuItem(text = { Text("Markdown 语法指南") }, onClick = {
-                            showMore = false
-                            openGuide()
-                        })
-                        DropdownMenuItem(text = { Text("标签") }, onClick = { showMore = false; openTagSheet() })
-                        DropdownMenuItem(
-                            text = { Text("版本历史（${manualRevisions.size}）") },
-                            leadingIcon = { Icon(Icons.Outlined.History, null, Modifier.size(16.dp), tint = c.muted) },
-                            onClick = { showMore = false; showVersionHistory = true },
-                        )
-                        DropdownMenuItem(text = { Text("目录") }, onClick = {
-                            showMore = false
-                            saveAndLeave { onOpenDestination(NoteEditorDestination.Library) }
-                        })
-                        DropdownMenuItem(text = { Text("查看标题和位置") }, onClick = {
-                            showMore = false
-                            onOpenDestination(NoteEditorDestination.Location)
-                        })
-                        DropdownMenuItem(text = { Text("移动位置") }, onClick = { showMore = false; detailsExpanded = true })
-                        NoteDestinationMenu { destination ->
-                            showMore = false
-                            saveAndLeave { onOpenDestination(destination) }
-                        }
-                        DropdownMenuItem(text = { Text("复制笔记（含版本与附件）") }, onClick = {
-                            showMore = false
-                            saveAndLeave { val copied = repository.copyNote(noteId); onOpenNote(copied.id) }
-                        })
-                        DropdownMenuItem(
-                            text = { Text("复制全文") },
-                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)) },
-                            onClick = { showMore = false; copyAll() },
-                        )
-                        transcriptMeta?.let {
+                        overflowItems.forEach { action ->
+                            val destructive = action == EditorOverflowAction.Delete
                             DropdownMenuItem(
-                                text = { Text("逐字稿") },
-                                onClick = { showMore = false; showTranscriptSheet = true },
+                                text = {
+                                    Text(
+                                        action.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                leadingIcon = if (destructive) {
+                                    {
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            null,
+                                            Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                enabled = action != EditorOverflowAction.Reorganize || !reorganizingTranscript,
+                                onClick = {
+                                    showMore = false
+                                    when (action) {
+                                        EditorOverflowAction.Transcript -> showTranscriptSheet = true
+                                        EditorOverflowAction.Reorganize -> {
+                                            if (!reorganizingTranscript) chaos?.distillChaosItem(noteId, force = true)
+                                        }
+                                        EditorOverflowAction.MoveChaos -> {
+                                            saveAndLeave {
+                                                try {
+                                                    repository.promoteChaosToFormal(noteId, projectId)
+                                                    folderId = null
+                                                    Toast.makeText(context, "已移入笔记", Toast.LENGTH_SHORT).show()
+                                                } catch (error: CancellationException) {
+                                                    throw error
+                                                } catch (_: Exception) {
+                                                    Toast.makeText(context, "移入笔记失败，请重试", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                        EditorOverflowAction.MoveFolder -> detailsExpanded = true
+                                        EditorOverflowAction.Export -> {
+                                            val safeName = (title.ifBlank { "笔记" }).replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                            if (noteAttachments.isEmpty()) exportLauncher.launch("$safeName.md")
+                                            else bundleExport.launch("$safeName.zip")
+                                        }
+                                        EditorOverflowAction.Archive -> {
+                                            scope.launch {
+                                                try {
+                                                    repository.archive(noteId)
+                                                    Toast.makeText(context, "已归档", Toast.LENGTH_SHORT).show()
+                                                    onBack()
+                                                } catch (error: CancellationException) {
+                                                    throw error
+                                                } catch (_: Exception) {
+                                                    Toast.makeText(context, "归档失败，请重试", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                        EditorOverflowAction.Delete -> showDeleteDialog = true
+                                    }
+                                },
                             )
-                            if (storedNote?.isChaosEntry == true && chaos != null) {
-                                DropdownMenuItem(
-                                    text = { Text("重新整理") },
-                                    enabled = !reorganizingTranscript,
-                                    onClick = {
-                                        showMore = false
-                                        if (reorganizingTranscript) return@DropdownMenuItem
-                                        chaos.distillChaosItem(noteId, force = true)
-                                    },
-                                )
-                            }
                         }
-                        if (newDraft == null || meaningfulNewNote || storedNote != null) {
-                            DropdownMenuItem(
-                                text = { Text("保存版本…", fontSize = 12.sp) },
-                                leadingIcon = { Icon(Icons.Outlined.Save, null, Modifier.size(16.dp), tint = c.muted) },
-                                onClick = { showMore = false; versionName = ""; versionSaveFailed = false; showVersionSave = true },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(if (noteAttachments.isEmpty()) "导出 Markdown" else "导出 Markdown 和附件（ZIP）", fontSize = 12.sp) },
-                            leadingIcon = { Icon(Icons.Outlined.Save, null, Modifier.size(16.dp), tint = c.muted) },
-                            onClick = {
-                                showMore = false
-                                val safeName = (title.ifBlank { "笔记" }).replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                                if (noteAttachments.isEmpty()) exportLauncher.launch("$safeName.md")
-                                else bundleExport.launch("$safeName.zip")
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (pinned) "取消置顶" else "置顶笔记", fontSize = 12.sp) },
-                            leadingIcon = { Icon(Icons.Outlined.PushPin, null, Modifier.size(16.dp), tint = c.muted) },
-                            onClick = { showMore = false; pinned = !pinned; editorDirty = true },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("移入回收站", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
-                            onClick = { showMore = false; showDeleteDialog = true },
-                        )
                     }
                 }
             }
@@ -1323,12 +1322,6 @@ private fun relativeTime(time: Long): String {
     }
 }
 
-
-@Composable
-private fun NoteDestinationMenu(open: (NoteEditorDestination) -> Unit) {
-    DropdownMenuItem(text = { Text("设置") }, onClick = { open(NoteEditorDestination.Settings) })
-    DropdownMenuItem(text = { Text("笔记闹钟") }, onClick = { open(NoteEditorDestination.Reminders) })
-}
 
 private enum class EditorFocusTarget { TITLE, BODY }
 

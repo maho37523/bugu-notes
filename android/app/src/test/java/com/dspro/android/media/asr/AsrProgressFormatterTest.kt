@@ -7,6 +7,12 @@ import org.junit.Test
 import java.io.File
 
 class AsrProgressFormatterTest {
+    @Test fun modelDownloadLabelAvoidsChunkFraction() {
+        val label = AsrProgressFormatter.formatModelDownloadLabel(42_000_000, 100_000_000)
+        assertFalse(AsrProgressFormatter.containsChunkFraction(label))
+        assertTrue(label.contains('%'))
+    }
+
     @Test fun cloudLabelNeverUsesChunkFraction() {
         val label = AsrProgressFormatter.formatCloudLabel(1_520_000, 3_600_000, 4, estimatedTotal = false)
         assertFalse(AsrProgressFormatter.containsChunkFraction(label))

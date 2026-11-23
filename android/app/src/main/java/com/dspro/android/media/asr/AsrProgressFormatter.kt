@@ -61,5 +61,12 @@ internal object AsrProgressFormatter {
 
     fun containsChunkFraction(text: String): Boolean = CHUNK_FRACTION.matches(text)
 
+    fun formatModelDownloadLabel(bytes: Long, totalBytes: Long): String {
+        val total = totalBytes.coerceAtLeast(1)
+        val percent = (bytes * 100.0 / total).toInt().coerceIn(0, 100)
+        val downloadedMb = String.format("%.1f MB", bytes / 1_000_000.0)
+        return "下载中 $percent% · 已下载 $downloadedMb"
+    }
+
     private val CHUNK_FRACTION = Regex("""\d+/\d+""")
 }

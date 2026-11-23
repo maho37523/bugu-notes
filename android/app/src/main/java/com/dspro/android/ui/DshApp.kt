@@ -259,7 +259,7 @@ internal fun DshApp(
         else -> LibrarySection.Library
     }
     var settingsBack by rememberSaveable { mutableStateOf(Screen.Library) }
-    var showAsrModels by rememberSaveable { mutableStateOf(false) }
+    var expandAsrInConnection by rememberSaveable { mutableStateOf(false) }
     var connectionBack by rememberSaveable { mutableStateOf(Screen.Settings) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1122,7 +1122,6 @@ internal fun DshApp(
             if (item == WorkspaceSidebarItem.Settings) {
                 if (screen != Screen.Settings && screen != Screen.Api && screen != Screen.Memory) {
                     settingsBack = screen
-                    showAsrModels = false
                     screen = Screen.Settings
                 }
             } else {
@@ -1647,7 +1646,7 @@ internal fun DshApp(
     }
 
     fun closeScreen() = workspaceChange {
-        if (screen == Screen.Settings) showAsrModels = false
+        if (screen == Screen.Settings) expandAsrInConnection = false
         restoreSettingsDestination(when (screen) {
             Screen.Api -> connectionBack
             Screen.Memory -> memoryBack
@@ -1979,9 +1978,9 @@ internal fun DshApp(
                                 com.dspro.android.ui.chaos.ChaosModeScreen(
                                     notesRepository, appContainer.chaos, ::configureChatConnection,
                                     onAsrSettings = { workspaceChange {
-                                        settingsBack = screen
-                                        showAsrModels = true
-                                        screen = Screen.Settings
+                                        connectionBack = screen
+                                        expandAsrInConnection = true
+                                        screen = Screen.Api
                                     } },
                                     onOpenNote = { id -> workspaceChange {
                                         val note = notesRepository.getNote(id)
@@ -2165,11 +2164,7 @@ internal fun DshApp(
                         onMemory = { showGlobalMemory = false; memoryBack = Screen.Settings; screen = Screen.Memory },
                         onGlobalMemory = { showGlobalMemory = true; memoryBack = Screen.Settings; screen = Screen.Memory },
                         inProject = activeProjectId != null,
-                        onApi = { connectionBack = Screen.Settings; screen = Screen.Api },
-                        asrModels = appContainer.asrModels,
-                        asrStore = appContainer.apiConfigStore,
-                        cloudAsr = appContainer.cloudAsr,
-                        showAsrModels = showAsrModels,
+                        onApi = { expandAsrInConnection = false; connectionBack = Screen.Settings; screen = Screen.Api },
                         onBackupExport = {
                             if (!workspaceBusy && !validatingNoteDraft && (if (activeId == 0L) temporaryDraftHydratedFor == (activeProjectId ?: "__global__") else draftHydratedFor == activeId)) scope.launch {
                                 backupBusy = true
@@ -2214,8 +2209,12 @@ internal fun DshApp(
                             apiConfig = appContainer.loadConfig()
                             toast("连接设置已更新")
                         },
-                        onBack = { restoreSettingsDestination(connectionBack) },
+                        onBack = {
+                            expandAsrInConnection = false
+                            restoreSettingsDestination(connectionBack)
+                        },
                         onMenu = null,
+                        expandAsrPanel = expandAsrInConnection,
                     )
                     screen == Screen.Memory -> MemoryScreen(
                         projectName = if (showGlobalMemory) null else activeProject?.name,

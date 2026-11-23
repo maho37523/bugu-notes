@@ -9,7 +9,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.dspro.android.R
@@ -28,7 +27,28 @@ import kotlinx.coroutines.launch
 @Composable
 fun ChatGptSettingsScreen(
     accounts: ChatGptAccounts, current: ApiConfig, onUse: (ApiConfig) -> Unit,
-    onBack: () -> Unit, onApiKey: () -> Unit,
+    onBack: () -> Unit, onApiKey: () -> Unit, onPassport: () -> Unit,
+) {
+    ConnectionPage(onBack) {
+        ChatGptSubscriptionPanel(
+            accounts = accounts,
+            current = current,
+            onUse = onUse,
+            onPassport = onPassport,
+            showApiKeySwitch = true,
+            onApiKey = onApiKey,
+        )
+    }
+}
+
+@Composable
+fun ChatGptSubscriptionPanel(
+    accounts: ChatGptAccounts,
+    current: ApiConfig,
+    onUse: (ApiConfig) -> Unit,
+    onPassport: () -> Unit,
+    showApiKeySwitch: Boolean = false,
+    onApiKey: (() -> Unit)? = null,
 ) {
     val state by accounts.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -64,12 +84,16 @@ fun ChatGptSettingsScreen(
     }
     DisposableEffect(accounts) { onDispose { accounts.cancelSignIn() } }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).statusBarsPadding().navigationBarsPadding()) {
-        TextButton(onClick = onBack) { Text("返回设置") }
-        Text("ChatGPT 订阅连接", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(10.dp))
-        Text("在系统浏览器登录并授权，用现有 ChatGPT 套餐完成符合条件的请求。可用模型和限额以账号实际权限为准。", fontSize = 13.sp)
-        Text("此连接与 OpenAI API Key 分开保存；达到限额时不会自动转用付费 API。首版支持文本、笔记和文本附件。", fontSize = 12.sp)
+        Text(
+            "在系统浏览器登录并授权，用现有 ChatGPT 套餐完成符合条件的请求。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "此连接与 OpenAI API Key 分开保存；首版支持文本、笔记和文本附件。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(16.dp))
         if (!state.secureStorageAvailable || !current.secureStorageAvailable) {
             Text("安全存储不可用，无法登录、保存或发送授权凭据。", color = MaterialTheme.colorScheme.error)
@@ -77,11 +101,10 @@ fun ChatGptSettingsScreen(
         Button(
             onClick = { runOperation { accounts.signIn(openBrowser = { openBrowser(it) }) } },
             enabled = !busy && state.secureStorageAvailable && current.secureStorageAvailable,
-            colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Icon(painterResource(R.drawable.ic_chatgpt_sign_in), contentDescription = null,
-                modifier = Modifier.size(21.dp), tint = Color.Unspecified)
+                modifier = Modifier.size(21.dp))
             Spacer(Modifier.width(8.dp))
             Text("Continue with ChatGPT")
         }
@@ -135,12 +158,8 @@ fun ChatGptSettingsScreen(
         }, enabled = !busy && account?.planEnabled == true && account.models.any { it.slug == model } &&
             state.secureStorageAvailable && current.secureStorageAvailable, modifier = Modifier.fillMaxWidth()) { Text("使用此订阅连接") }
         TextButton(onClick = { runCatching { openBrowser(CHATGPT_USAGE_URL) }.onFailure { message = "无法打开用量管理，请启用系统浏览器" } }) { Text("管理 ChatGPT 用量") }
-        TextButton(onClick = onApiKey, enabled = !busy) { Text("切换到 API Key 接入设置") }
-    }
-    if (account?.needsWelcome == true && !busy && state.secureStorageAvailable && current.secureStorageAvailable) AlertDialog(
-        onDismissRequest = { runOperation { accounts.acknowledgeWelcome(account.id) } },
-        title = { Text("你已授权使用 ChatGPT 订阅") },
-        text = { Text("选择此连接后，符合条件的 AI 请求将使用你的 ChatGPT 套餐。额度与其他使用共享，可在 ChatGPT 设置中管理本应用的限制。") },
-        confirmButton = { TextButton(onClick = { runOperation { accounts.acknowledgeWelcome(account.id) } }) { Text("我知道了") } },
-    )
+        TextButton(onClick = onPassport) { Text("平台通行证", color = MaterialTheme.colorScheme.onSurface) }
+        if (showApiKeySwitch && onApiKey != null) {
+            TextButton(onClick = onApiKey, enabled = !busy) { Text("切换到 API Key 接入设置") }
+        }
 }

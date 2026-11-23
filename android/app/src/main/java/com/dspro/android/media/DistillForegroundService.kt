@@ -149,7 +149,9 @@ internal class DistillForegroundService : Service() {
                 Triple(id, progress[id], model)
             }.distinctUntilChangedBy { (id, progress, model) ->
                 if (id != null) id to progress
-                else (model as? AsrModelState.Downloading)?.let { formatModelMb(it.bytes) to formatModelMb(it.total) }
+                else (model as? AsrModelState.Downloading)?.let {
+                    com.dspro.android.media.asr.AsrProgressFormatter.formatModelDownloadLabel(it.bytes, it.total)
+                }
             }.collect { (id, progress, model) ->
                 manager.notify(NOTIFICATION_ID, notification(id, progress, model))
             }
@@ -173,7 +175,7 @@ internal class DistillForegroundService : Service() {
         } else if (model is AsrModelState.Downloading) {
             val percent = (model.bytes.toDouble() / model.total.coerceAtLeast(1) * 100).toInt()
             builder.setContentTitle("正在下载离线语音模型")
-                .setContentText("${formatModelMb(model.bytes)} / ${formatModelMb(model.total)}")
+                .setContentText(com.dspro.android.media.asr.AsrProgressFormatter.formatModelDownloadLabel(model.bytes, model.total))
                 .setProgress(100, percent, false)
                 .addAction(0, "取消", cancelIntent(CANCEL_DOWNLOAD, DOWNLOAD_CANCEL_ID))
         }

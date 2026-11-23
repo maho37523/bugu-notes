@@ -93,10 +93,6 @@ internal fun SettingsScreen(
     onGlobalMemory: () -> Unit,
     inProject: Boolean,
     onApi: () -> Unit,
-    asrModels: com.dspro.android.media.asr.AsrModelManager,
-    asrStore: com.dspro.android.data.ApiConfigStore,
-    cloudAsr: com.dspro.android.media.asr.CloudAsrEngine,
-    showAsrModels: Boolean,
     onBackupExport: () -> Unit,
     onBackupImport: () -> Unit,
     onMarkdownImport: () -> Unit,
@@ -113,7 +109,7 @@ internal fun SettingsScreen(
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth(),
-                state = rememberLazyListState(if (showAsrModels) 2 else 0),
+                state = rememberLazyListState(),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 item {
@@ -122,10 +118,6 @@ internal fun SettingsScreen(
                 }
                 item {
                     AppearanceSettings(appearance, onThemeStyle, onDarkMode, onFontStyle)
-                    Spacer(Modifier.height(18.dp))
-                }
-                item(key = "offline-asr-models") {
-                    AsrSettingsPanel(asrStore, cloudAsr, asrModels)
                     Spacer(Modifier.height(18.dp))
                 }
                 item {

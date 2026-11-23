@@ -83,8 +83,10 @@ internal fun AsrModelSettingsCard(models: AsrModelManager, emaStore: AsrDuration
                     TextButton(onClick = ::download, colors = actions) { Text("下载模型") }
                 }
                 is AsrModelState.Downloading -> {
-                    Text("下载中 · ${formatModelMb(value.bytes)} / ${formatModelMb(value.total)}",
-                        color = colors.paperSecondaryText)
+                    Text(
+                        com.dspro.android.media.asr.AsrProgressFormatter.formatModelDownloadLabel(value.bytes, value.total),
+                        color = colors.paperSecondaryText,
+                    )
                     LinearProgressIndicator(
                         progress = { (value.bytes.toDouble() / value.total.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth(),
