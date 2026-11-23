@@ -1,0 +1,516 @@
+package com.dspro.android.media.asr
+
+import com.dspro.android.media.readDistillBytes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.ConnectException
+import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.UnknownHostException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.cancellation.CancellationException
+
+internal data class AsrAudioInput(
+    val extension: String,
+    val bytes: Long,
+    val durationMs: Long,
+    val open: () -> InputStream,
+    val uploadName: String? = null,
+) {
+    fun canUploadDirectly(model: String): Boolean {
+        val diarize = model.contains("diarize", ignoreCase = true)
+        return extension in setOf("wav", "mp3") && bytes in 1..(if (diarize) 12_000_000L else 8_000_000L) &&
+            durationMs in 1..(if (diarize) 360_000L else 240_000L)
+    }
+}
+
+internal data class CloudAsrProgress(
+    val processedMs: Long,
+    val totalMs: Long?,
+    val parallelism: Int,
+    val estimatedTotal: Boolean = false,
+)
+
+internal class CloudAsrEngine(
+    private val decoder: AudioDecoder,
+    private val chunkDirectory: File,
+    private val describe: (String) -> AsrAudioInput? = { null },
+    private val client: CloudAsrClient = CloudAsrClient(),
+    private val durationStore: AsrDurationEmaStore? = null,
+) {
+    private val decoding = Mutex()
+
+    suspend fun test(config: CloudAsrConfig) {
+        val wav = WavHeaderWriter.silenceProbe()
+        client.probe(config, AsrAudioInput("wav", wav.size.toLong(), 500, open = { ByteArrayInputStream(wav) }))
+    }
+
+    suspend fun transcribe(
+        config: CloudAsrConfig, source: String, resumeKey: String? = null, onProgress: (CloudAsrProgress) -> Unit,
+    ): LocalTranscriptResult = withContext(Dispatchers.IO) {
+        val startedAt = System.nanoTime()
+        try {
+            config.validationError()?.let { throw AsrRequestException(it) }
+            val input = describe(source)
+            if (input != null && input.canUploadDirectly(config.model)) {
+                onProgress(CloudAsrProgress(0L, input.durationMs.takeIf { it > 0 }, 1))
+                val segments = CloudAsrResponseParser.parse(client.upload(config, input), 0, input.durationMs)
+                client.limiter.succeeded()
+                val total = input.durationMs.coerceAtLeast(1L)
+                onProgress(CloudAsrProgress(total, total, 1))
+                return@withContext recordAndFormat(config, segments, total, startedAt)
+            }
+            decoding.withLock {
+                purgeChunkArtifacts()
+                val prepared = prepareMp3Source(source)
+                if (prepared != null) {
+                    val slice = Mp3FrameSlicer.slice(prepared.file, chunkDirectory)
+                    val checkpoints = resumeKey?.let {
+                        checkpoints(config, it, SLICE_STRATEGY_MP3)
+                    }
+                    when (slice) {
+                        is Mp3SliceResult.Success -> {
+                            val result = uploadMp3Chunks(config, slice, checkpoints, onProgress)
+                            if (prepared.deleteWhenDone) prepared.file.delete()
+                            return@withContext recordAndFormat(config, result.first, result.second, startedAt)
+                        }
+                        is Mp3SliceResult.Fallback -> Unit
+                    }
+                    if (prepared.deleteWhenDone) prepared.file.delete()
+                }
+                return@withContext chunked(
+                    config, source, resumeKey?.let { checkpoints(config, it, SLICE_STRATEGY_WAV) }, onProgress, startedAt,
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            LocalTranscriptResult.Error(cloudAsrError(error))
+        }
+    }
+
+    suspend fun clearCheckpoints(config: CloudAsrConfig, resumeKey: String) = decoding.withLock {
+        checkpoints(config, resumeKey, SLICE_STRATEGY_MP3).clear()
+        checkpoints(config, resumeKey, SLICE_STRATEGY_WAV).clear()
+    }
+
+    private fun checkpoints(config: CloudAsrConfig, resumeKey: String, strategy: String) =
+        CloudAsrCheckpoints(chunkDirectory.resolve("completed"), config, resumeKey, strategy)
+
+    private suspend fun chunked(
+        config: CloudAsrConfig,
+        source: String,
+        checkpoints: CloudAsrCheckpoints?,
+        onProgress: (CloudAsrProgress) -> Unit,
+        startedAt: Long,
+    ): LocalTranscriptResult {
+        val workers = AdaptiveConcurrencyLimiter.MAX_PARALLELISM
+        // A disk permit covers a growing WAV, queued WAV or active upload. Only the short
+        // silence-valley overlap may exist outside these four slots (under 35 MB in total).
+        val disk = Semaphore(workers)
+        val queue = Channel<WavChunk>(capacity = 4, onUndeliveredElement = { it.file.delete() })
+        val results = ConcurrentHashMap<Int, List<TranscriptSegment>>()
+        val failure = AtomicReference<Exception?>()
+        val progressLock = Any()
+        var totalDurationMs: Long? = null
+        var estimatedChunks: Int? = null
+        val chunkDurations = ConcurrentHashMap<Int, Long>()
+        val completedDurations = ConcurrentHashMap<Int, Long>()
+        var processedMs = 0L
+        var latest: CloudAsrProgress? = null
+        fun publish(change: () -> Unit = {}) = synchronized(progressLock) {
+            change()
+            val estimatedTotal = totalDurationMs == null && estimatedChunks != null
+            val totalMs = totalDurationMs ?: estimatedChunks?.times(WAV_CHUNK_MS)
+            processedMs = maxOf(processedMs, completedDurations.values.sum())
+            val next = CloudAsrProgress(processedMs, totalMs, client.limiter.limit, estimatedTotal)
+            if (next != latest) {
+                latest = next
+                onProgress(next)
+            }
+        }
+        suspend fun submit(wav: WavChunk) {
+            chunkDurations[wav.index] = wav.durationMs
+            queue.send(wav)
+        }
+        try {
+            return coroutineScope {
+                val uploads = List(workers) {
+                    launch {
+                        for (wav in queue) {
+                            val index = wav.index
+                            try {
+                                val digest = checkpoints?.let { CloudAsrCheckpoints.digest(wav.file, wav.offsetMs) }
+                                val cached = digest?.let { checkpoints?.read(index, it) }
+                                val segments = cached ?: run {
+                                    val audio = AsrAudioInput("wav", wav.file.length(), wav.durationMs, open = wav.file::inputStream)
+                                    val response = client.upload(config, audio, onThrottled = { publish() })
+                                    val parsed = CloudAsrResponseParser.parse(response, wav.offsetMs, wav.durationMs)
+                                        .map { segment ->
+                                            // Different uploads can reuse the same speaker ID.
+                                            segment.copy(speaker = segment.speaker?.let { "$index:$it" })
+                                        }
+                                    if (digest != null) checkpoints?.write(index, digest, parsed)
+                                    client.limiter.succeeded()
+                                    parsed
+                                }
+                                results[index] = segments
+                                completedDurations[index] = chunkDurations[index] ?: wav.durationMs
+                                publish()
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                currentCoroutineContext().ensureActive()
+                                failure.compareAndSet(null, error)
+                            } finally {
+                                wav.file.delete()
+                                disk.release()
+                            }
+                        }
+                    }
+                }
+                val decoded = SilenceValleyWavChunker(chunkDirectory, beforeWritingChunk = { disk.acquire() }).use { chunker ->
+                    decoder.decode(source) { samples, _, duration ->
+                        if (totalDurationMs == null && duration > 0) {
+                            publish {
+                                totalDurationMs = duration
+                                estimatedChunks = ((duration + 239_999) / 240_000).toInt()
+                            }
+                        }
+                        chunker.accept(samples, ::submit)
+                    }.also { chunker.finish(::submit) }
+                }
+                totalDurationMs = (decoded as? AudioDecodeResult.Decoded)?.durationMs ?: totalDurationMs
+                publish()
+                queue.close()
+                uploads.joinAll()
+                failure.get()?.let { throw it }
+                if (decoded is AudioDecodeResult.NoAudioTrack) LocalTranscriptResult.NoAudioTrack
+                else {
+                    val durationMs = (decoded as AudioDecodeResult.Decoded).durationMs
+                    val formatted = format(results.toSortedMap().values.flatten(), durationMs)
+                    val elapsed = (System.nanoTime() - startedAt) / 1_000_000
+                    durationStore?.record(config, durationMs, elapsed)
+                    formatted
+                }
+            }
+        } finally {
+            queue.cancel()
+        }
+    }
+
+    private suspend fun uploadMp3Chunks(
+        config: CloudAsrConfig,
+        slice: Mp3SliceResult.Success,
+        checkpoints: CloudAsrCheckpoints?,
+        onProgress: (CloudAsrProgress) -> Unit,
+    ): Pair<List<TranscriptSegment>, Long> {
+        val workers = AdaptiveConcurrencyLimiter.MAX_PARALLELISM
+        val disk = Semaphore(workers)
+        val queue = Channel<Mp3SliceChunk>(capacity = workers, onUndeliveredElement = { it.file.delete() })
+        val results = ConcurrentHashMap<Int, List<TranscriptSegment>>()
+        val failure = AtomicReference<Exception?>()
+        val progressLock = Any()
+        val totalMs = slice.totalDurationMs.toLong().coerceAtLeast(1L)
+        val completedDurations = ConcurrentHashMap<Int, Long>()
+        var processedMs = 0L
+        var latest: CloudAsrProgress? = null
+        fun publish() = synchronized(progressLock) {
+            processedMs = maxOf(processedMs, completedDurations.values.sum())
+            val next = CloudAsrProgress(processedMs, totalMs, client.limiter.limit, estimatedTotal = false)
+            if (next != latest) {
+                latest = next
+                onProgress(next)
+            }
+        }
+        return coroutineScope {
+            val uploads = List(workers) {
+                launch {
+                    for (chunk in queue) {
+                        val index = chunk.index
+                        disk.acquire()
+                        try {
+                            val offsetMs = chunk.startMs.toLong()
+                            val durationMs = (chunk.endMs - chunk.startMs).toLong().coerceAtLeast(1L)
+                            val digest = checkpoints?.let { CloudAsrCheckpoints.digest(chunk.file, offsetMs) }
+                            val cached = digest?.let { checkpoints?.read(index, it) }
+                            val segments = cached ?: run {
+                                val audio = AsrAudioInput(
+                                    extension = "mp3",
+                                    bytes = chunk.byteSize,
+                                    durationMs = durationMs,
+                                    open = chunk.file::inputStream,
+                                    uploadName = "chunk_%03d.mp3".format(index),
+                                )
+                                val response = client.upload(config, audio, onThrottled = { publish() })
+                                val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
+                                    .map { segment ->
+                                        segment.copy(speaker = segment.speaker?.let { "$index:$it" })
+                                    }
+                                if (digest != null) checkpoints?.write(index, digest, parsed)
+                                client.limiter.succeeded()
+                                parsed
+                            }
+                            results[index] = segments
+                            completedDurations[index] = durationMs
+                            publish()
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            failure.compareAndSet(null, error)
+                        } finally {
+                            chunk.file.delete()
+                            disk.release()
+                        }
+                    }
+                }
+            }
+            onProgress(CloudAsrProgress(0L, totalMs, client.limiter.limit))
+            slice.chunks.forEach { queue.send(it) }
+            queue.close()
+            uploads.joinAll()
+            failure.get()?.let { throw it }
+            val segments = results.toSortedMap().values.flatten()
+            onProgress(CloudAsrProgress(totalMs, totalMs, client.limiter.limit))
+            segments to totalMs
+        }
+    }
+
+    private fun recordAndFormat(
+        config: CloudAsrConfig,
+        segments: List<TranscriptSegment>,
+        durationMs: Long,
+        startedAt: Long,
+    ): LocalTranscriptResult {
+        val elapsed = (System.nanoTime() - startedAt) / 1_000_000
+        durationStore?.record(config, durationMs, elapsed)
+        return format(segments, durationMs)
+    }
+
+    private fun purgeChunkArtifacts() {
+        chunkDirectory.listFiles().orEmpty()
+            .filter { it.name.startsWith("asr-") && it.extension in setOf("wav", "mp3") }
+            .forEach { it.delete() }
+    }
+
+    private fun prepareMp3Source(source: String): PreparedMp3? {
+        val described = describe(source)
+        val file = runCatching {
+            val uri = URI(source)
+            if (uri.scheme == "file") File(uri) else null
+        }.getOrNull()?.takeIf { it.isFile }
+        if (file != null && (described?.extension == "mp3" || Mp3FrameSlicer.sniffMp3(file))) {
+            return PreparedMp3(file, deleteWhenDone = false)
+        }
+        if (described?.extension != "mp3") return null
+        val temp = Mp3FrameSlicer.copyStreamToTemp(BufferedInputStream(described.open()), chunkDirectory)
+        return if (Mp3FrameSlicer.sniffMp3(temp)) {
+            PreparedMp3(temp, deleteWhenDone = true)
+        } else {
+            temp.delete()
+            null
+        }
+    }
+
+    private data class PreparedMp3(val file: File, val deleteWhenDone: Boolean)
+
+    private fun format(segments: List<TranscriptSegment>, duration: Long): LocalTranscriptResult {
+        if (segments.isEmpty()) return LocalTranscriptResult.Empty
+        val speakers = linkedMapOf<String, Int>()
+        val ordered = segments.sortedBy(TranscriptSegment::startMs).map { segment ->
+            segment.copy(speaker = segment.speaker?.let { id -> "说话人${speakers.getOrPut(id) { speakers.size + 1 }}" })
+        }
+        return LocalTranscriptResult.Ready(SenseVoiceTextCleaner.format(ordered, duration))
+    }
+
+    private companion object {
+        const val SLICE_STRATEGY_MP3 = "mp3_direct_v1"
+        const val SLICE_STRATEGY_WAV = "wav_silence_v1"
+        const val WAV_CHUNK_MS = 240_000L
+    }
+}
+
+internal class AsrRequestException(message: String) : IOException(message)
+
+internal fun cloudAsrError(error: Exception): String = when (error) {
+    is AsrRequestException -> error.message.orEmpty()
+    is SocketTimeoutException -> "语音转写网络连接超时"
+    is UnknownHostException, is ConnectException, is SocketException -> "无法连接云端转写服务，请检查网络"
+    else -> "云端转写未完成，请检查音频、网络和语音转写设置"
+}
+
+internal class CloudAsrClient(
+    private val open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
+    private val wait: suspend (Long) -> Unit = { delay(it) },
+) {
+    private val lightweightEndpoints = ConcurrentHashMap.newKeySet<Pair<URI, String>>()
+    val limiter = AdaptiveConcurrencyLimiter()
+
+    suspend fun probe(config: CloudAsrConfig, audio: AsrAudioInput) {
+        config.validationError()?.let { throw AsrRequestException(it) }
+        limiter.withPermit { post(config, checkNotNull(config.endpoint()), audio, false).bodyOrThrow() }
+    }
+
+    suspend fun upload(config: CloudAsrConfig, audio: AsrAudioInput, onThrottled: () -> Unit = {}): String {
+        config.validationError()?.let { throw AsrRequestException(it) }
+        val endpoint = checkNotNull(config.endpoint())
+        val mode = endpoint to config.model
+        val verbose = mode !in lightweightEndpoints
+        val response = request(config, endpoint, audio, verbose, onThrottled)
+        if (verbose && response.unsupportedFields()) {
+            lightweightEndpoints.add(mode)
+            return request(config, endpoint, audio, false, onThrottled).bodyOrThrow()
+        }
+        return response.bodyOrThrow()
+    }
+
+    private suspend fun request(
+        config: CloudAsrConfig, endpoint: URI, audio: AsrAudioInput, verbose: Boolean, onThrottled: () -> Unit,
+    ): Response {
+        for (attempt in 0..RETRY_DELAYS.size) {
+            try {
+                val response = limiter.withPermit {
+                    post(config, endpoint, audio, verbose).also {
+                        if (it.status == 429 || it.status == 503) {
+                            limiter.throttled()
+                            onThrottled()
+                        }
+                    }
+                }
+                if (response.status !in RETRY_STATUSES || attempt == RETRY_DELAYS.size) return response
+            } catch (error: IOException) {
+                currentCoroutineContext().ensureActive()
+                if (attempt == RETRY_DELAYS.size || error !is SocketTimeoutException && error !is SocketException) throw error
+            }
+            wait(RETRY_DELAYS[attempt])
+        }
+        error("转写重试序列已结束")
+    }
+
+    @OptIn(InternalCoroutinesApi::class)
+    private suspend fun post(config: CloudAsrConfig, endpoint: URI, audio: AsrAudioInput, verbose: Boolean): Response =
+        withContext(Dispatchers.IO) {
+            val coroutine = currentCoroutineContext()
+            val connection = open(endpoint)
+            val cancel = coroutine.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
+                if (cause is CancellationException) connection.disconnect()
+            }
+            try {
+                coroutine.ensureActive()
+                val boundary = "Sujian-${UUID.randomUUID()}"
+                val prefix = buildString {
+                    fun field(name: String, value: String) {
+                        append("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n")
+                    }
+                    field("model", config.model)
+                    if (verbose) {
+                        field("response_format", "verbose_json")
+                        if (endpoint.host.lowercase() in setOf("api.groq.com", "api.openai.com")) {
+                            field("timestamp_granularities[]", "segment")
+                        }
+                    }
+                    val ext = if (audio.extension == "mp3") "mp3" else "wav"
+                    val mime = if (ext == "mp3") "audio/mpeg" else "audio/wav"
+                    val filename = audio.uploadName ?: "audio.$ext"
+                    append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\n")
+                    append("Content-Type: $mime\r\n\r\n")
+                }.toByteArray()
+                val suffix = "\r\n--$boundary--\r\n".toByteArray()
+                connection.apply {
+                    requestMethod = "POST"
+                    instanceFollowRedirects = false
+                    connectTimeout = 30_000
+                    readTimeout = 180_000
+                    useCaches = false
+                    doOutput = true
+                    setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                    setFixedLengthStreamingMode(prefix.size + audio.bytes + suffix.size)
+                }
+                connection.outputStream.use { output ->
+                    output.write(prefix)
+                    audio.open().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        var remaining = audio.bytes
+                        while (remaining > 0) {
+                            coroutine.ensureActive()
+                            val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                            if (count < 0) throw AsrRequestException("音频文件读取不完整，请重新导入")
+                            output.write(buffer, 0, count)
+                            remaining -= count
+                        }
+                    }
+                    output.write(suffix)
+                }
+                val status = connection.responseCode
+                val stream = if (status == 200) connection.inputStream else connection.errorStream
+                val body = stream?.use {
+                    if (status == 200) it.readDistillBytes(4 * 1024 * 1024)
+                    else it.readNBytesCompat(32 * 1024)
+                }?.toString(Charsets.UTF_8).orEmpty()
+                Response(status, body)
+            } finally {
+                cancel.dispose()
+                connection.disconnect()
+            }
+        }
+
+    private data class Response(val status: Int, val body: String) {
+        fun unsupportedFields(): Boolean {
+            if (status != 400 && status != 422) return false
+            val detail = body.lowercase()
+            return (detail.contains("response_format") || detail.contains("timestamp_granularities") ||
+                detail.contains("unknown field") || detail.contains("unexpected parameter") ||
+                detail.contains("extra field") || detail.contains("extra_forbidden") || detail.contains("未知参数"))
+        }
+
+        fun bodyOrThrow(): String = when (status) {
+            200 -> body
+            401 -> throw AsrRequestException("API Key 无效")
+            403 -> throw AsrRequestException("API Key 无权使用该转写模型")
+            404 -> throw AsrRequestException("转写模型或接口不存在，请检查 Base URL 和模型名")
+            429 -> throw AsrRequestException("云端转写限流或额度不足，请稍后重试")
+            else -> throw AsrRequestException("云端转写服务返回 HTTP $status")
+        }
+    }
+
+    private companion object {
+        val RETRY_STATUSES = setOf(429, 502, 503, 504)
+        val RETRY_DELAYS = longArrayOf(2000, 4000, 8000)
+    }
+}
+
+private suspend fun InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val buffer = ByteArray(limit)
+    var read = 0
+    while (read < limit) {
+        currentCoroutineContext().ensureActive()
+        val next = read(buffer, read, limit - read)
+        if (next < 0) break
+        read += next
+    }
+    return buffer.copyOf(read)
+}

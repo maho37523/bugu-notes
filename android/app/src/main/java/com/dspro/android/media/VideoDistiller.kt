@@ -123,7 +123,9 @@ internal class VideoDistiller(
                         checkCurrent(note)
                         val file = try {
                             onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO))
-                            downloadPodcast(podcast) { onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO, it)) }
+                            downloadPodcast(podcast) {
+                                onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO, downloadPercent = it))
+                            }
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
