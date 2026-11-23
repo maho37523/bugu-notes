@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.dspro.android.ui.paperFastVerticalExpandFromBottom
 import com.dspro.android.ui.paperFastVerticalShrinkToBottom
 import com.dspro.android.ui.paperPressable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -84,6 +85,8 @@ internal class NoteDocument(markdown: String) {
         private set
     val markdown by derivedStateOf { value.text }
     var scrollY by mutableIntStateOf(0)
+    /** Active block-flow text caret: text block id to inner UTF-16 offset. */
+    var blockFlowCaret: Pair<String, Int>? = null
     var revision by mutableIntStateOf(0)
         private set
     private val undoHistory = mutableStateListOf<TextFieldValue>()
@@ -301,6 +304,21 @@ internal class AttachmentInsertion(
     fun insert(reference: String): Boolean {
         if (!matches(document)) return false
         val source = document.readMarkdown()
+        if (NoteAttachmentMarkdown.inlineReferences(reference).any { it.image }) {
+            val blocks = NoteBlockDocument.parse(source)
+            val anchor = document.blockFlowCaret
+                ?: NoteBlockDocument.textAnchorForOffset(blocks, selection.min)
+                ?: NoteBlockDocument.defaultTextAnchor(blocks)
+            if (anchor != null && (NoteBlockDocument.hasImageBlocks(source) || document.blockFlowCaret != null)) {
+                val updated = NoteBlockDocument.insertImageReference(source, anchor.first, anchor.second, reference)
+                    ?: return false
+                if (updated == source) return false
+                val imageStart = updated.indexOf("attachment:").takeIf { it >= 0 } ?: updated.length
+                document.edit(document.value.copy(selection = selection))
+                document.edit(TextFieldValue(updated, TextRange(imageStart.coerceIn(0, updated.length))))
+                return true
+            }
+        }
         val before = if (selection.min == 0 || source[selection.min - 1] == '\n') "" else "\n"
         val followingBreak = when {
             source.startsWith("\r\n", selection.max) -> 2
@@ -365,18 +383,26 @@ internal fun ContinuousNoteEditor(
     }
     val hostView = androidx.compose.ui.platform.LocalView.current
     val scroll = rememberScrollState(Snapshot.withoutReadObservation { document.scrollY })
+    val scrollScope = rememberCoroutineScope()
+    val screenHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx()
+    }
     LaunchedEffect(document, scroll) {
         snapshotFlow { scroll.value }.collect { document.scrollY = it }
     }
     val scrolling by remember(scroll) { derivedStateOf { scroll.isScrollInProgress } }
     val latestScrolling by rememberUpdatedState(scrolling)
-    val rendersRichContent = remember(markdown) {
-        "](attachment:" in markdown ||
-            '|' in markdown && MarkdownParser.blocks(markdown).any { it is com.dspro.android.ui.MdBlock.Table }
+    val hasMarkdownTable = remember(markdown) {
+        MarkdownParser.blocks(markdown).any { it is com.dspro.android.ui.MdBlock.Table }
+    }
+    val hasNonImageAttachment = remember(markdown) {
+        NoteAttachmentMarkdown.references(markdown).any { !it.image }
     }
     val blockFlowImages = remember(markdown) {
-        NoteBlockDocument.hasImageBlocks(markdown) &&
-            !MarkdownParser.blocks(markdown).any { it is com.dspro.android.ui.MdBlock.Table }
+        NoteBlockDocument.hasImageBlocks(markdown) && !hasMarkdownTable
+    }
+    val rendersRichContent = remember(markdown) {
+        hasMarkdownTable || (hasNonImageAttachment && !blockFlowImages)
     }
     val imageAttachments = remember(attachments) { attachments.filter { it.mime.startsWith("image/") } }
     var galleryViewing by remember(document) { mutableStateOf<Pair<Int, List<com.dspro.android.data.notes.AttachmentEntity>>?>(null) }
@@ -457,6 +483,12 @@ internal fun ContinuousNoteEditor(
                             )
                         },
                         onOpenGallery = { index -> galleryViewing = index to imageAttachments },
+                        onDragEdgeScroll = { fingerY ->
+                            when {
+                                fingerY < 160f -> scrollScope.launch { scroll.scroll { scrollBy(-36f) } }
+                                fingerY > screenHeightPx - 160f -> scrollScope.launch { scroll.scroll { scrollBy(36f) } }
+                            }
+                        },
                     )
                 } else if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(

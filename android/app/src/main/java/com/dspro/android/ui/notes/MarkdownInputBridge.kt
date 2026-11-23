@@ -433,9 +433,10 @@ internal class MarkdownInput(context: Context) : EditText(context) {
         val offset = text.getSpanStart(span)
         if (offset < 0) return null
         val line = layout.getLineForOffset(offset)
-        val left = totalPaddingLeft + layout.getLineLeft(line)
-        val top = (totalPaddingTop + layout.getLineBaseline(line) - span.height).toFloat()
-        return span.imageBounds(left, top, percent)
+        val spanX = totalPaddingLeft + layout.getPrimaryHorizontal(offset)
+        val baseline = totalPaddingTop + layout.getLineBaseline(line)
+        val top = (baseline - span.height).toFloat()
+        return span.imageBounds(spanX, top, percent)
     }
 
     override fun onDraw(canvas: Canvas) {

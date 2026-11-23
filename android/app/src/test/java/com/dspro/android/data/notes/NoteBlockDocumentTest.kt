@@ -1,6 +1,7 @@
 package com.dspro.android.data.notes
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,6 +59,59 @@ class NoteBlockDocumentTest {
         val text = NoteBlockDocument.serialize(moved)
         assertTrue(text.indexOf("attachment:a") < text.indexOf("段二"))
         assertTrue(text.contains("段一") && text.contains("段三"))
+    }
+
+    @Test
+    fun insertImageReferenceAtCursor() {
+        val text = "段首\n\n段尾"
+        val blocks = NoteBlockDocument.parse(text)
+        val textId = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first().id
+        val ref = img("newid")
+        val updated = NoteBlockDocument.insertImageReference(text, textId, 2, ref)
+        assertNotNull(updated)
+        assertTrue(updated!!.contains("段首"))
+        assertTrue(updated.contains("段尾"))
+        assertTrue(updated.contains("attachment:newid"))
+    }
+
+    @Test
+    fun tightTextImageUsesBlockFlowParse() {
+        val tight = "段落正文紧贴${img("tight")}继续文字"
+        assertTrue(NoteBlockDocument.hasImageBlocks(tight))
+        val blocks = NoteBlockDocument.parse(tight)
+        val images = blocks.filterIsInstance<NoteDocBlock.ImageBlock>()
+        assertEquals(1, images.size)
+        assertEquals("tight", images.single().attachmentId)
+        assertEquals(tight, NoteBlockDocument.serialize(blocks))
+    }
+
+    @Test
+    fun moveImageBetweenMultiParagraphSlots() {
+        val md = "段一\n\n段二\n\n${img("x")}\n\n段三"
+        val blocks = NoteBlockDocument.parse(md)
+        val slots = NoteBlockDocument.buildParagraphDropSlots(blocks, "x")
+        val target = slots.first { slot ->
+            slot.afterParagraphIndex == 0 &&
+                blocks.filterIsInstance<NoteDocBlock.TextBlock>().any { it.id == slot.textBlockId && it.text.contains("段一") }
+        }
+        val moved = NoteBlockDocument.moveImageToParagraphSlot(blocks, "x", target)!!
+        val text = NoteBlockDocument.serialize(moved)
+        assertTrue(text.indexOf("段一") < text.indexOf("attachment:x"))
+        assertTrue(text.indexOf("attachment:x") < text.indexOf("段二"))
+        assertTrue(text.contains("段三"))
+    }
+
+    @Test
+    fun widthFractionSerializeRoundTrip() {
+        val md = "![图 {bugu-width=25%}](attachment:w)"
+        val image = NoteBlockDocument.parse(md).filterIsInstance<NoteDocBlock.ImageBlock>().single()
+        assertEquals(0.25f, image.clampedWidthFraction(), 0.001f)
+        val widened = image.copy(widthFraction = 1.05f)
+        assertEquals(1f, widened.clampedWidthFraction(), 0.001f)
+        val shrunk = image.copy(widthFraction = 0.1f)
+        assertEquals(0.25f, shrunk.clampedWidthFraction(), 0.001f)
+        assertFalse(NoteBlockDocument.serialize(NoteBlockDocument.parse("![图](attachment:w)")).contains("bugu-width="))
+        assertTrue(NoteBlockDocument.serialize(listOf(shrunk)).contains("bugu-width=25%"))
     }
 
     @Test
