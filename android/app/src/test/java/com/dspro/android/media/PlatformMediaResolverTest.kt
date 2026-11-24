@@ -134,7 +134,8 @@ class PlatformMediaResolverTest {
         assertEquals("保留 :undefined 和 [undefined", result.pageText)
         assertNull(requests.first().getRequestProperty("Cookie"))
         assertEquals("web_session=fixture; a1=token; webId=id; pathScoped=1", requests.last().getRequestProperty("Cookie"))
-        assertEquals(PlatformMediaResolver.DESKTOP_CHROME_UA, requests.last().getRequestProperty("User-Agent"))
+        assertEquals(PlatformMediaResolver.MOBILE_SAFARI_UA, requests.last().getRequestProperty("User-Agent"))
+        assertEquals(PlatformMediaResolver.MOBILE_SAFARI_UA, result.video?.headers?.get("User-Agent"))
         assertNull(result.video?.headers?.get("Cookie"))
 
         val images = (1..8).joinToString(",") { """{"urlDefault":"https://sns-img.xhscdn.com/$it.jpg","urlPre":"https://sns-img.xhscdn.com/preview.jpg"}""" }
@@ -249,6 +250,79 @@ class PlatformMediaResolverTest {
         assertTrue(broken.failure?.message.orEmpty().contains("域名不可达"))
     }
 
+    @Test fun xhsMobileH5VideoPostUsesSafariUaAndFullCandidateQueue() = runBlocking {
+        val route = "https://www.xiaohongshu.com/discovery/item/mobvid"
+        val html = xhsMobileHtml(
+            "mobvid",
+            "video",
+            """
+            "video":{"media":{"stream":{"h264":[{"masterUrl":"https://sns-video.xhscdn.com/h264.mp4"}],
+            "h265":[{"masterUrl":"https://sns-video.xhscdn.com/h265.mp4"}]}}},
+            "consumer":{"originVideoKey":"stream/key.mp4"}
+            """.trimIndent(),
+        )
+        val requests = mutableListOf<Response>()
+        val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->
+            (if (url.host == "xhslink.cn") Response(url, status = 302, location = route) else Response(url, html))
+                .also(requests::add)
+        }))
+        val result = requireNotNull(resolver.resolve("https://xhslink.cn/o/mobvid"))
+        assertEquals(ResolvedMediaType.VIDEO, result.mediaType)
+        assertEquals("https://sns-video.xhscdn.com/h264.mp4", result.video?.url)
+        assertEquals(2, result.fallbackVideos.size)
+        assertEquals(PlatformMediaResolver.MOBILE_SAFARI_UA, requests.last().getRequestProperty("User-Agent"))
+        assertEquals(PlatformMediaResolver.MOBILE_SAFARI_UA, result.video?.headers?.get("User-Agent"))
+    }
+
+    @Test fun xhsMobileH5ImageLivePhotoAndTextPosts() {
+        val image = xhsMobileHtml("mobimg", "normal", """
+            "imageList":[{"url":"//sns-img.xhscdn.com/1.jpg","urlPre":"https://sns-img.xhscdn.com/pre.jpg"}]
+        """.trimIndent())
+        val live = xhsMobileHtml("moblive", "normal", """
+            "imageList":[{"urlDefault":"https://sns-img.xhscdn.com/live.jpg",
+            "livePhoto":true,"stream":{"h264":[{"masterUrl":"https://sns-video.xhscdn.com/live.mp4"}]}}]
+        """.trimIndent())
+        val textOnly = xhsMobileHtml("mobtxt", "normal", """"imageList":[]""".trimIndent())
+        assertEquals(
+            ResolvedMediaType.IMAGE_POST,
+            PlatformMediaResolver.parseXiaohongshu(image, "mobimg").mediaType,
+        )
+        assertEquals(
+            listOf("https://sns-img.xhscdn.com/pre.jpg", "https://sns-img.xhscdn.com/1.jpg"),
+            PlatformMediaResolver.parseXiaohongshu(image, "mobimg").imageUrls,
+        )
+        val liveResult = PlatformMediaResolver.parseXiaohongshu(live, "moblive")
+        assertEquals(ResolvedMediaType.IMAGE_POST, liveResult.mediaType)
+        assertNull(liveResult.video)
+        val textResult = PlatformMediaResolver.parseXiaohongshu(textOnly, "mobtxt")
+        assertEquals(ResolvedMediaType.IMAGE_POST, textResult.mediaType)
+        assertTrue(textResult.imageUrls.isEmpty())
+        assertTrue(textResult.pageText.length >= 8)
+    }
+
+    @Test fun xhsMobileForegroundFallsBackToDesktopWithCookie() = runBlocking {
+        val route = "https://www.xiaohongshu.com/explore/deskbk"
+        val mobileMissing = """<script>window.__INITIAL_STATE__={"noteData":{"data":{"widgets":[]}}};</script>"""
+        val desktop = xhsHtml("normal", """"imageList":[{"urlDefault":"https://sns-img.xhscdn.com/desk.jpg"}]""")
+            .replace("fixture", "deskbk")
+        val requests = mutableListOf<Response>()
+        var pageLoads = 0
+        val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->
+            val body = if (url.host == "xhslink.com") {
+                Response(url, status = 302, location = route)
+            } else {
+                pageLoads++
+                Response(url, if (pageLoads == 1) mobileMissing else desktop)
+            }
+            body.also(requests::add)
+        }), cookieFor = { "web_session=fixture" })
+        val result = requireNotNull(resolver.resolve("https://xhslink.com/a/deskbk"))
+        assertEquals(ResolvedMediaType.IMAGE_POST, result.mediaType)
+        assertEquals(listOf("https://sns-img.xhscdn.com/desk.jpg"), result.imageUrls)
+        assertTrue(requests.any { it.getRequestProperty("User-Agent")?.contains("Mobile") == true })
+        assertTrue(requests.any { it.getRequestProperty("User-Agent") == PlatformMediaResolver.DESKTOP_CHROME_UA })
+    }
+
     @Test fun xiaohongshuStreamCodecPriorityAndVideoWithoutUrlNeedsForeground() {
         val h264First = xhsHtml("video", """
             "video":{"media":{"stream":{"h264":[{"masterUrl":"https://sns-video.xhscdn.com/h264.mp4"}],
@@ -359,6 +433,12 @@ class PlatformMediaResolverTest {
         <script>window.__INITIAL_STATE__ = {"unused":undefined,"list":[undefined, undefined],
         "note":{"noteDetailMap":{"fixture":{"note":{"noteId":"fixture","type":"$type",
         "title":"标题","desc":"保留 :undefined 和 [undefined",$media}}}}};</script>
+    """.trimIndent()
+
+    private fun xhsMobileHtml(noteId: String, type: String, media: String) = """
+        <script>window.__INITIAL_STATE__ = {"noteData":{"data":{"noteData":{
+        "noteId":"$noteId","type":"$type","title":"标题","desc":"至少八个字的正文描述",
+        $media}}}};</script>
     """.trimIndent()
 
     private class Response(url: URL, private val body: String = "", private val status: Int = 200,

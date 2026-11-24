@@ -81,6 +81,60 @@ internal object XhsPostClassifier {
         return loginReload to action
     }
 
+    fun findXhsNote(root: JSONObject, id: String): JSONObject? {
+        fun shaped(note: JSONObject) =
+            note.has("type") || note.has("video") || note.has("imageList") || note.has("desc") || note.has("title")
+        fun idOk(note: JSONObject): Boolean {
+            if (id.isBlank()) return false
+            val noteId = note.optString("noteId").ifBlank { note.optString("id") }
+            return noteId.isBlank() || noteId == id
+        }
+        root.optJSONObject("noteData")?.let { holder ->
+            val mobile = holder.optJSONObject("data")?.optJSONObject("noteData")
+                ?: holder.optJSONObject("noteData")
+            if (mobile != null && shaped(mobile) && idOk(mobile)) return mobile
+        }
+        if (id.isBlank()) return null
+        return PlatformMediaResolver.findValuesByKey(root, "noteDetailMap").filterIsInstance<JSONObject>()
+            .firstNotNullOfOrNull { map -> map.optJSONObject(id)?.optJSONObject("note") }
+            ?: PlatformMediaResolver.findValuesByKey(root, "note").filterIsInstance<JSONObject>()
+                .flatMap { PlatformMediaResolver.findValuesByKey(it, "noteDetailMap").filterIsInstance<JSONObject>() }
+                .firstNotNullOfOrNull { map -> map.optJSONObject(id)?.optJSONObject("note") }
+            ?: noteTree(root).filterIsInstance<JSONObject>().firstOrNull {
+                it.optString("noteId").ifBlank { it.optString("id") } == id && it.has("type")
+            }
+    }
+
+    fun extractPostImageUrls(note: JSONObject): Sequence<String> = sequence {
+        val list = note.optJSONArray("imageList") ?: return@sequence
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            yield(item.optString("urlDefault"))
+            yield(item.optString("urlPre"))
+            yield(item.optString("url"))
+            item.optJSONArray("infoList")?.let { infos ->
+                for (j in 0 until infos.length()) {
+                    infos.optJSONObject(j)?.let { info ->
+                        yield(info.optString("url"))
+                        yield(info.optString("urlDefault"))
+                        yield(info.optString("urlPre"))
+                    }
+                }
+            }
+        }
+    }.map { it.trim() }.filter { it.isNotBlank() }
+
+    private fun noteTree(node: Any, depth: Int = 0): Sequence<Any> = sequence {
+        yield(node)
+        if (depth >= 64) return@sequence
+        when (node) {
+            is JSONObject -> node.keys().forEach { key -> node.opt(key)?.let { yieldAll(noteTree(it, depth + 1)) } }
+            is JSONArray -> for (i in 0 until node.length()) {
+                (node.optJSONObject(i) ?: node.optJSONArray(i))?.let { yieldAll(noteTree(it, depth + 1)) }
+            }
+        }
+    }
+
     fun noteType(note: JSONObject): String = note.optString("type").trim().lowercase(Locale.ROOT)
 
     fun effectiveTextLength(title: String, body: String): Int =
@@ -138,6 +192,7 @@ internal object XhsPostClassifier {
         title: String,
         desc: String,
         images: List<String>,
+        ua: String = "mobile",
         resolve: (String) -> String?,
     ): ResolvedMedia {
         val bodyLen = effectiveTextLength(title, desc)
@@ -145,7 +200,7 @@ internal object XhsPostClassifier {
             val candidates = extractVideoCandidates(note, html).mapNotNull(resolve)
             DistillTrace.i("xhs_ssr_classify", mapOf(
                 "type" to noteType(note).ifBlank { "video" },
-                "candidates" to candidates.size, "images" to images.size, "bodyLen" to bodyLen,
+                "candidates" to candidates.size, "images" to images.size, "bodyLen" to bodyLen, "ua" to ua,
             ))
             if (candidates.isEmpty()) {
                 return ResolvedMedia(
@@ -162,7 +217,7 @@ internal object XhsPostClassifier {
         val type = noteType(note)
         DistillTrace.i("xhs_ssr_classify", mapOf(
             "type" to type.ifBlank { "unknown" },
-            "candidates" to 0, "images" to images.size, "bodyLen" to bodyLen,
+            "candidates" to 0, "images" to images.size, "bodyLen" to bodyLen, "ua" to ua,
         ))
         if (type.isEmpty()) {
             return ResolvedMedia(

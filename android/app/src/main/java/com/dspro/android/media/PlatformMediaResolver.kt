@@ -159,42 +159,51 @@ internal class PlatformMediaResolver(
 
     private suspend fun xiaohongshu(uri: URI): ResolvedMedia {
         val platform = SocialPlatform.XHS
-        val headers = platformHeaders(platform, DESKTOP_CHROME_UA)
-        val result = try {
-            http.read(
-                uri, headers, platform::acceptsPage, HTML_LIMIT,
-                cookieAllowed = { it.hostWithin("xiaohongshu.com") },
-                cookiesForHop = { cookieFor(it.toASCIIString()) },
-                connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
-                readTimeoutMs = FAST_HTML_READ_TIMEOUT_MS,
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            currentCoroutineContext().ensureActive()
-            return if (isUnreachableNetwork(error)) {
-                networkFailure("小红书分享页读取失败（${explicitNetworkMessage(error)}）")
-            } else {
-                needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书分享页读取失败（${networkReason(error)}）")
+        val cookies = platformCookies(platform, cookieFor)
+        val deskRetry = platform.hasLoginCookie(cookies) ||
+            uri.hostWithin("xiaohongshu.com") && "/explore/" in uri.path.orEmpty()
+        suspend fun go(ua: String, headers: Map<String, String>): ResolvedMedia {
+            val result = try {
+                http.read(uri, headers, platform::acceptsPage, HTML_LIMIT,
+                    cookieAllowed = { it.hostWithin("xiaohongshu.com") },
+                    cookiesForHop = { cookieFor(it.toASCIIString()) },
+                    connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS, readTimeoutMs = FAST_HTML_READ_TIMEOUT_MS)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                return if (isUnreachableNetwork(error)) {
+                    networkFailure("小红书分享页读取失败（${explicitNetworkMessage(error)}）")
+                } else {
+                    needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书分享页读取失败（${networkReason(error)}）")
+                }
             }
-        }
-        if (result.status !in 200..299) return when (result.status) {
-            403, 412 -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
-                "小红书分享页访问失败（HTTP ${result.status}），可在前台完成验证后重试")
-            else -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
-                "小红书分享页访问失败（HTTP ${result.status}），可登录后重试")
-        }
-        val id = xhsPath.find(result.uri.path.orEmpty())?.groupValues?.get(1)
-            ?: return needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书跳转后未找到笔记编号，可能触发风控")
-        val page = result.uri.toASCIIString()
-        return parseXiaohongshu(result.body.orEmpty(), id).let { parsed ->
-            fun bind(url: String) = capturedMedia(platform, url, mediaCookie(url), page)
-            parsed.copy(
-                video = parsed.video?.url?.let { bind(it) },
-                fallbackVideos = parsed.fallbackVideos.mapNotNull { bind(it.url) },
-                imageHeaders = headers,
+            if (result.status !in 200..299) {
+                val hint = if (result.status in setOf(403, 412)) "可在前台完成验证后重试" else "可登录后重试"
+                return needsForeground(MediaResolveError.ACCESS_BLOCKED, "小红书分享页访问失败（HTTP ${result.status}），$hint")
+            }
+            val id = xhsPath.find(result.uri.path.orEmpty())?.groupValues?.get(1)
+                ?: return needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书跳转后未找到笔记编号，可能触发风控")
+            val uaTag = if (ua == MOBILE_SAFARI_UA) "mobile" else "desktop"
+            val parsed = parseXiaohongshu(result.body.orEmpty(), id, uaTag)
+            val page = result.uri.toASCIIString()
+            val bindHdr = mapOf("User-Agent" to ua)
+            val mediaHdr = platformHeaders(platform, ua)
+            return parsed.copy(
+                video = parsed.video?.url?.let { capturedMedia(platform, it, mediaCookie(it), page, bindHdr) },
+                fallbackVideos = parsed.fallbackVideos.mapNotNull {
+                    capturedMedia(platform, it.url, mediaCookie(it.url), page, bindHdr)
+                },
+                imageHeaders = mediaHdr,
             )
         }
+        val mobile = go(MOBILE_SAFARI_UA, platformHeaders(platform, MOBILE_SAFARI_UA))
+        if (mobile.mediaType != ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT) return mobile
+        if (deskRetry) {
+            val desk = go(DESKTOP_CHROME_UA, platformHeaders(platform, DESKTOP_CHROME_UA).withCookies(cookies))
+            if (desk.mediaType != ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT) return desk
+        }
+        return mobile
     }
 
     private suspend fun douyin(uri: URI): ResolvedMedia {
@@ -311,19 +320,17 @@ internal class PlatformMediaResolver(
         internal fun bilibiliVideoId(uri: URI): String? =
             uri.takeIf { it.hostWithin("bilibili.com") }?.path?.let(biliPath::find)?.groupValues?.get(1)
 
-        internal fun parseXiaohongshu(html: String, id: String): ResolvedMedia {
+        internal fun parseXiaohongshu(html: String, id: String, ua: String = "mobile"): ResolvedMedia {
             val platform = SocialPlatform.XHS
             val raw = initialState.find(html)?.groupValues?.get(1)
                 ?: return needsForeground(MediaResolveError.SSR_MISSING, "小红书触发风控或分享页未返回笔记数据")
             val cleaned = undefined.replace(raw) { match -> match.groups[1]?.value?.plus("null") ?: match.value }
             val root = json(cleaned) ?: return needsForeground(MediaResolveError.SSR_INVALID, "小红书笔记数据解析失败")
-            val note = findXhsNote(root, id)
+            val note = XhsPostClassifier.findXhsNote(root, id)
                 ?: return needsForeground(MediaResolveError.SSR_MISSING, "小红书分享页未返回该笔记")
-            val images = filterPostImages(note.optJSONArray("imageList").objects().asSequence().flatMap {
-                sequenceOf(it.string("urlDefault"), it.string("urlPre"))
-            }, platform)
+            val images = filterPostImages(XhsPostClassifier.extractPostImageUrls(note), platform)
             return XhsPostClassifier.resolveSsr(
-                note, html, note.string("title"), note.string("desc"), images,
+                note, html, note.string("title"), note.string("desc"), images, ua,
             ) { mediaUrl(it, platform) }
         }
 
@@ -356,13 +363,6 @@ internal class PlatformMediaResolver(
                 stream != null -> anchored.copy(video = MediaSource(stream))
                 else -> needsForeground(MediaResolveError.VIDEO_URL, "抖音分享页未返回视频流")
             }
-        }
-
-        private fun findXhsNote(root: JSONObject, id: String): JSONObject? {
-            if (id.isBlank()) return null
-            return findValuesByKey(root, "noteDetailMap").filterIsInstance<JSONObject>().firstNotNullOfOrNull { map ->
-                map.optJSONObject(id)?.optJSONObject("note")
-            } ?: jsonTree(root).filterIsInstance<JSONObject>().firstOrNull { it.string("noteId") == id && it.has("type") }
         }
 
         private fun findDouyinItem(root: JSONObject, id: String): JSONObject? =
@@ -405,7 +405,9 @@ internal class PlatformMediaResolver(
             val root = json(snapshot) ?: return null
             val state = root.optJSONObject("state")
             val item = when (platform) {
-                SocialPlatform.XHS -> state?.let { xhsPath.find(page.path.orEmpty())?.groupValues?.get(1)?.let { id -> findXhsNote(it, id) } }
+                SocialPlatform.XHS -> state?.let {
+                    xhsPath.find(page.path.orEmpty())?.groupValues?.get(1)?.let { id -> XhsPostClassifier.findXhsNote(it, id) }
+                }
                 SocialPlatform.DOUYIN -> state?.let { douyinPath.find(page.path.orEmpty())?.groupValues?.get(2)?.let { id -> findDouyinItem(it, id) } }
                 else -> null
             }

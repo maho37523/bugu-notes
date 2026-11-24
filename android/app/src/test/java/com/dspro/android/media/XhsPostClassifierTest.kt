@@ -63,6 +63,29 @@ class XhsPostClassifierTest {
         assertFalse(XhsPostClassifier.isXhsVideoUrl("https://sns-video.xhscdn.com/track.m3u8"))
     }
 
+    @Test fun findMobileNoteDataBeforeDesktopMap() {
+        val root = JSONObject(
+            """{"noteData":{"data":{"noteData":{"noteId":"m1","type":"normal",
+            "imageList":[{"url":"https://sns-img.xhscdn.com/a.jpg"}]}}},
+            "note":{"noteDetailMap":{"m1":{"note":{"noteId":"m1","type":"video","video":{}}}}}}""",
+        )
+        val note = requireNotNull(XhsPostClassifier.findXhsNote(root, "m1"))
+        assertEquals("normal", note.optString("type"))
+        val urls = XhsPostClassifier.extractPostImageUrls(note).toList()
+        assertEquals(listOf("https://sns-img.xhscdn.com/a.jpg"), urls)
+    }
+
+    @Test fun extractPostImageUrlsUsesInfoListAndMobileKeys() {
+        val note = JSONObject(
+            """{"imageList":[{"urlPre":"https://sns-img.xhscdn.com/pre.jpg",
+            "infoList":[{"urlDefault":"https://sns-img.xhscdn.com/from-info.jpg"}]}]}""",
+        )
+        assertEquals(
+            listOf("https://sns-img.xhscdn.com/pre.jpg", "https://sns-img.xhscdn.com/from-info.jpg"),
+            XhsPostClassifier.extractPostImageUrls(note).toList(),
+        )
+    }
+
     @Test fun capturedHttpXhsVideoMayAttachCookie() {
         val stream = PlatformMediaResolver.capturedMedia(
             SocialPlatform.XHS,

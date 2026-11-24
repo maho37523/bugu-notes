@@ -32,6 +32,9 @@ class PlatformMediaSnifferTest {
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("noteType"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("isDetailPage"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("pageNoteId"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("pickMobile"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("data.noteData"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("urlPre||list[k].url"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("videoStreamUrls"))
         assertNull(PlatformMediaSniffer.classifyStream(
             SocialPlatform.DOUYIN, "blob:https://www.douyin.com/temporary",
