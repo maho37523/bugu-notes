@@ -164,7 +164,7 @@ internal fun NoteBlockFlowBody(
     val bodyRenderer = remember(colors, c) {
         NoteLineRenderer(
             c.accent, codeBlockSurface(colors), inlineCodeBg(colors), inlineCodeFg(colors),
-            colors.primary, colors.onSurfaceVariant, colors.onSurfaceVariant.copy(alpha = 0.45f),
+            colors.primary, colors.onSurfaceVariant, colors.onSurfaceVariant.copy(alpha = 0.48f),
         )
     }
     var dragFingerInFlow by remember { mutableStateOf(Offset.Zero) }

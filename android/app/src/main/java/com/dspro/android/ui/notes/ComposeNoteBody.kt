@@ -45,7 +45,7 @@ internal fun ComposeNoteBody(
     val markdown = document.markdown
     val renderer = remember(colors, c) {
         NoteLineRenderer(c.accent, codeBlockSurface(colors), inlineCodeBg(colors), inlineCodeFg(colors),
-            colors.primary, colors.onSurfaceVariant, colors.onSurfaceVariant.copy(alpha = 0.45f))
+            colors.primary, colors.onSurfaceVariant, colors.onSurfaceVariant.copy(alpha = 0.48f))
     }
     val inputModifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics { contentDescription = "笔记正文" }
     Box(Modifier.fillMaxWidth().padding(horizontal = EditorHorizontalPaddingDp.dp)) {

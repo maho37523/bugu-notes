@@ -13,10 +13,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.dspro.android.ui.MarkdownParser
@@ -413,14 +411,12 @@ internal class NoteLineRenderer(
     private val fenceFade: Color,
 ) {
     private val lines = HashMap<Pair<String, Boolean>, AnnotatedString>(256)
-    private val codeFenceIndent = ParagraphStyle(textIndent = TextIndent(firstLine = 12.sp, restLine = 12.sp))
 
     private fun AnnotatedString.Builder.appendCodeFenceLine(line: String) {
         val start = length
         append(line)
         if (line.isEmpty()) return
-        addStyle(SpanStyle(color = inlineCodeFg.copy(alpha = 0.88f)), start, length)
-        addStyle(codeFenceIndent, start, length)
+        addStyle(SpanStyle(color = inlineCodeFg.copy(alpha = 0.86f), background = Color.Unspecified, fontFamily = null), start, length)
     }
 
     fun render(source: String, activeLineStart: Int): AnnotatedString = buildAnnotatedString {

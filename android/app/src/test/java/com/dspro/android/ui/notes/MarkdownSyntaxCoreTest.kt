@@ -147,6 +147,32 @@ class MarkdownSyntaxCoreTest {
     }
 
     @Test
+    fun noteLineRendererEditingFenceUsesSpanStyleOnlyWithoutParagraphIndent() {
+        val scheme = darkColorScheme()
+        val renderer = NoteLineRenderer(
+            accent = scheme.primary,
+            fenceCodeBg = scheme.surfaceContainerLow,
+            inlineCodeBg = inlineCodeBg(scheme),
+            inlineCodeFg = scheme.onSurface,
+            primary = scheme.primary,
+            onSurfaceVariant = scheme.onSurfaceVariant,
+            fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.48f),
+        )
+        val source = "`inline`\n```\n当当\n王当红当当\n```"
+        val wrapped = wrapLongAsciiRuns(renderer.render(source, -1), source)
+        assertTrue(wrapped.text.paragraphStyles.isEmpty())
+        assertTrue(wrapped.text.spanStyles.all { it.item.fontFamily == null })
+        val fenceCount = "```".toRegex().findAll(wrapped.text.text).count()
+        assertEquals(2, fenceCount)
+        val bodyLineEnd = source.indexOf("王当红当当") + "王当红当当".length
+        val mapped = wrapped.offsetMapping.originalToTransformed(bodyLineEnd)
+        assertEquals(bodyLineEnd, wrapped.offsetMapping.transformedToOriginal(mapped))
+        val closeFenceStart = source.lastIndexOf("```")
+        assertEquals(closeFenceStart, wrapped.offsetMapping.originalToTransformed(closeFenceStart))
+        assertEquals(closeFenceStart + 3, wrapped.offsetMapping.originalToTransformed(closeFenceStart + 3))
+    }
+
+    @Test
     fun noteLineRendererTasksFencesAndOffsetMappingStayLegal() {
         val scheme = darkColorScheme()
         val renderer = NoteLineRenderer(
