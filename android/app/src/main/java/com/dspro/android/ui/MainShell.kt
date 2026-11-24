@@ -78,7 +78,6 @@ internal fun SelectionTopBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MainTopBar(
     blackHole: Boolean,
@@ -96,7 +95,6 @@ internal fun MainTopBar(
     val motion = rememberPaperMotionTokens()
     BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)
         .background(colors.paperBackground).padding(horizontal = PaperTokens.ScreenPadding)) {
-        val tabWidth = ((maxWidth - 176.dp) / 2).coerceIn(56.dp, 80.dp)
         AnimatedContent(
             targetState = selection.active,
             modifier = Modifier.fillMaxSize(),
@@ -121,18 +119,13 @@ internal fun MainTopBar(
                     DshIconButton(Icons.Outlined.Menu, "打开侧边栏", onOpenDrawer,
                         modifier = Modifier.align(Alignment.CenterStart), size = 44.dp, iconSize = 22.dp,
                         tint = colors.paperSecondaryText, paperPress = true)
-                    SingleChoiceSegmentedButtonRow(Modifier.align(Alignment.Center)) {
-                        listOf("笔记", "黑洞").forEachIndexed { index, title ->
-                            val target = index == 1
-                            SegmentedButton(
-                                selected = blackHole == target,
-                                onClick = { if (blackHole != target) onModeChange(target) },
-                                modifier = Modifier.width(tabWidth),
-                                shape = SegmentedButtonDefaults.itemShape(index, 2),
-                                icon = {},
-                            ) { Text(title, maxLines = 1, softWrap = false) }
-                        }
-                    }
+                    PaperSegmentedControl(
+                        options = listOf("笔记", "黑洞"),
+                        selectedIndex = if (blackHole) 1 else 0,
+                        onSelected = { index -> onModeChange(index == 1) },
+                        modifier = Modifier.align(Alignment.Center),
+                        height = 36.dp,
+                    )
                     Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
                         DshIconButton(Icons.Outlined.Search, "搜索当前工作区", onSearch, size = 44.dp, iconSize = 22.dp,
                             tint = colors.paperSecondaryText, paperPress = true)

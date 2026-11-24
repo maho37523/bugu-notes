@@ -25,4 +25,13 @@ class PaperTokensTest {
         assertEquals(16f, PaperTokens.ScreenPadding.value, 0.001f)
         assertTrue(PaperTokens.CardGap.value > 0f)
     }
+
+    @Test
+    fun borderStrokesKeepHairlineAndFocusWidths() {
+        val scheme = androidx.compose.material3.darkColorScheme()
+        val relaxed = cardBorder(scheme, selected = false)
+        val focused = cardBorder(scheme, selected = true)
+        assertEquals(PaperTokens.Hairline, relaxed.width)
+        assertEquals(PaperTokens.FocusBorder, focused.width)
+    }
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.selected
@@ -284,48 +285,16 @@ internal fun LibraryScreen(
                 }
             },
             floatingActionButton = {
-                if (section == LibrarySection.Library && !selection.active) Row(
-                    Modifier.navigationBarsPadding(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onNewChat,
-                        enabled = creationEnabled,
-                        modifier = Modifier.heightIn(min = 52.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
-                    ) {
-                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("灵感对话", maxLines = 1)
-                    }
-                    Button(
-                        onClick = onNewNote,
-                        enabled = creationEnabled,
-                        modifier = Modifier.heightIn(min = 52.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
-                    ) {
-                        Icon(Icons.Outlined.Add, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("新建笔记", maxLines = 1)
-                    }
+                if (section == LibrarySection.Library && !selection.active) {
+                    LibraryCreationFabRow(creationEnabled, onNewChat, onNewNote)
                 }
             },
         ) { padding ->
             if (section == LibrarySection.Library) {
                 Column(Modifier.fillMaxSize().padding(padding).cancelDirectoryTapOnDrag()) {
-                    if (!selection.active) TextButton(onClick = onSelectNotebook, modifier = Modifier.padding(start = 12.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.paperAccentText)) {
-                        Text(notebookLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+                    if (!selection.active) {
+                        LibraryWorkspaceHeader(notebookLabel, onSelectNotebook, filter, onFilter)
                     }
-                    if (!selection.active) LibraryFilters(filter, onFilter)
                     FolderTree(
                         notes = notes.filter { it.archivedAt == null && it.deletedAt == null && filter != ContentFilter.Chats },
                         sessions = standaloneChats.filter { !it.archived && !it.deleted && filter != ContentFilter.Notes },
@@ -414,7 +383,7 @@ private fun FolderTree(
     }
 
     fun LazyListScope.leaves(parent: String?, depth: Int) {
-        val indent = Modifier.padding(start = (depth.coerceAtMost(6) * 12).dp)
+        val indent = if (depth <= 0) Modifier else Modifier.padding(start = (depth.coerceAtMost(6) * 12).dp)
         items(notesByFolder[parent].orEmpty(), key = { "note:${it.id}" }, contentType = { "note" }) { note ->
             LibraryRow(icon = { Icon(Icons.Outlined.Description, null, Modifier.size(18.dp)) },
                 title = note.title.ifBlank { "无标题笔记" }, subtitle = "",
@@ -448,48 +417,43 @@ private fun FolderTree(
     Column(modifier.background(c.main)) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, top = PaperTokens.CompactPadding, bottom = 88.dp)) {
             if (!selection.active && recentNoteTitle != null) item(key = "recent-note") {
-                Surface(
-                    onClick = onResumeNote,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Row(
-                        Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                val scheme = MaterialTheme.colorScheme
+                Surface(onClick = onResumeNote, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    shape = PaperTokens.ShapeSm, color = scheme.surfaceContainerLow, border = cardBorder(scheme, false)) {
+                    Row(Modifier.heightIn(min = 40.dp).padding(horizontal = PaperTokens.CompactPadding, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Description, null, Modifier.size(16.dp), tint = c.muted)
-                        Text("继续笔记 · $recentNoteTitle", Modifier.weight(1f), maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text("继续笔记 · $recentNoteTitle", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                         Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = c.muted)
                     }
                 }
             }
             item(key = "folder-tree-root") {
+                val scheme = MaterialTheme.colorScheme
                 val selected = selectedId == null
-                val tint = if (selected) MaterialTheme.colorScheme.paperAccentText else MaterialTheme.colorScheme.paperSecondaryText
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(PaperTokens.ShapeSm)
-                    .background(if (selected) c.navActive else c.main).clickable(enabled = !selection.active) { onFolder(null) }
-                    .semantics { if (selected) contentDescription = "根目录，当前位置" }
-                    .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Folder, null, tint = tint, modifier = Modifier.size(18.dp))
-                    Text("根目录", color = tint, modifier = Modifier.weight(1f).padding(start = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    if (!selection.active) IconButton(onClick = { onFolder(null); onNewFolder(null) }) {
-                        Icon(Icons.Outlined.Add, "新建文件夹", Modifier.size(19.dp), tint = c.subtle)
-                    }
+                val tint = scheme.onSurfaceVariant
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics { if (selected) contentDescription = "根目录，当前位置" }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Folder, null, tint = tint, modifier = Modifier.size(16.dp))
+                    Text("根目录", color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp).clip(PaperTokens.ShapeXs)
+                            .clickable(enabled = !selection.active) { onFolder(null) }, style = MaterialTheme.typography.labelLarge)
+                    if (!selection.active) DshIconButton(Icons.Outlined.Add, "新建文件夹", { onFolder(null); onNewFolder(null) },
+                        size = 36.dp, iconSize = 19.dp, tint = scheme.paperSecondaryText, paperPress = true)
                 }
             }
-            leaves(null, 1)
+            leaves(null, 0)
             rows.forEach { folder ->
                 val depth = tree.path(folder.id).orEmpty().size - 1
                 item(key = "tree:${folder.id}", contentType = "folder") {
                     val hasChildren = !tree.children[folder.id].isNullOrEmpty() || leafCount(folder.id) > 0
                     val toggle = { onFolder(folder.id); if (hasChildren) onToggleFolder(folder.id) }
                     var menu by remember(folder.id) { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(6) * 12).dp).clip(PaperTokens.ShapeSm)
-                        .background(if (selectedId == folder.id) c.navActive else c.main)
+                    val scheme = MaterialTheme.colorScheme
+                    val indent = if (depth <= 0) 0.dp else (depth.coerceAtMost(6) * 12).dp
+                    Row(Modifier.fillMaxWidth().padding(start = indent).heightIn(min = 44.dp).clip(PaperTokens.ShapeSm)
+                        .then(if (selectedId == folder.id) Modifier.background(scheme.surfaceContainerLow) else Modifier)
                         .clickable(enabled = !selection.active, onClick = toggle).semantics { contentDescription = "${folder.name}，层级 ${depth + 1}${if (selectedId == folder.id) "，当前位置" else ""}" },
                         verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = toggle, enabled = !selection.active, modifier = Modifier.size(48.dp)) {
@@ -533,18 +497,16 @@ private fun LibraryRow(
     val colors = MaterialTheme.colorScheme
     val motion = rememberPaperMotionTokens()
     val shape = if (paperCard) PaperTokens.ShapeMd else PaperTokens.ShapeSm
+    val cardSelected = selected == true
+    val stroke = cardBorder(colors, cardSelected)
     val borderColor by animateColorAsState(
-        targetValue = when {
-            selected == true -> colors.primary
-            paperCard -> colors.outlineVariant.copy(alpha = 0.65f)
-            else -> Color.Transparent
-        },
+        targetValue = if (cardSelected) colors.primary else subtleBorderColor(colors),
         animationSpec = motion.colorSpec(PaperMotionPolicy.MICRO_MS),
         label = "libraryRowBorder",
     )
     val frame = when {
-        paperCard -> Modifier.background(colors.surfaceContainerLow, shape).hairlineBorder(borderColor, shape)
-        selected == true -> Modifier.focusBorder(borderColor, shape)
+        paperCard -> Modifier.background(colors.surfaceContainerLowest, shape).border(stroke.width, borderColor, shape)
+        cardSelected -> Modifier.focusBorder(borderColor, shape)
         else -> Modifier
     }
     val longClick = when {

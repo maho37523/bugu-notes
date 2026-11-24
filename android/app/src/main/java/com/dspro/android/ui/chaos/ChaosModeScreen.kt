@@ -52,7 +52,15 @@ import com.dspro.android.data.notes.NoteCardUiModel
 import com.dspro.android.data.notes.DistillStage
 import com.dspro.android.distill.UnifiedNotePayload
 import com.dspro.android.ui.BatchSelection
+import com.dspro.android.ui.ChaosCompactAction
+import com.dspro.android.ui.ChaosFailureActionBar
 import com.dspro.android.ui.PaperTokens
+import com.dspro.android.ui.PaperSubtleDivider
+import com.dspro.android.ui.cardBorder
+import com.dspro.android.ui.chaos.ChaosCardAction
+import com.dspro.android.ui.chaos.ChaosFailureInputs
+import com.dspro.android.ui.chaos.chaosFailureActionPlan
+import com.dspro.android.ui.subtleBorderColor
 import com.dspro.android.ui.DistillStageKey
 import com.dspro.android.ui.DshIconButton
 import com.dspro.android.ui.SelectionBadge
@@ -163,9 +171,15 @@ internal fun ChaosModeScreen(
             }
             if (!selection.active) Column(Modifier.fillMaxWidth().background(colors.paperBackground)
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-                PaperDivider()
-                Column(Modifier.fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding, vertical = PaperTokens.CompactPadding),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PaperSubtleDivider()
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = PaperTokens.ScreenPadding)
+                        .padding(top = 6.dp, bottom = PaperTokens.CompactPadding),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val fieldBorder = subtleBorderColor(colors)
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it.firstCharacters(15_000) },
@@ -176,7 +190,8 @@ internal fun ChaosModeScreen(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = colors.onBackground.copy(alpha = 0.035f),
                             unfocusedContainerColor = colors.onBackground.copy(alpha = 0.025f),
-                            unfocusedBorderColor = colors.outlineVariant,
+                            unfocusedBorderColor = fieldBorder,
+                            focusedBorderColor = colors.primary.copy(alpha = 0.7f),
                         ),
                     )
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -285,7 +300,7 @@ internal fun ChaosModeScreen(
 
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChaosCard(
     note: NoteCardUiModel,
@@ -312,11 +327,13 @@ private fun ChaosCard(
     val time = remember(context, note.createdAt) {
         android.text.format.DateFormat.getTimeFormat(context).format(Date(note.createdAt))
     }
+    val cardSelected = selected == true
     val borderColor by animateColorAsState(
-        targetValue = if (selected == true) colors.primary else colors.outlineVariant,
+        targetValue = if (cardSelected) colors.primary else subtleBorderColor(colors),
         animationSpec = motion.colorSpec(PaperMotionPolicy.MICRO_MS),
         label = "chaosCardBorder",
     )
+    val stroke = cardBorder(colors, cardSelected)
     val statusKey = DistillStageKey(
         active = note.stage.active && selected == null,
         needsAction = selected == null &&
@@ -328,7 +345,7 @@ private fun ChaosCard(
         modifier = Modifier.fillMaxWidth(),
         color = colors.surfaceContainerLow,
         shape = PaperTokens.ShapeMd,
-        border = BorderStroke(PaperTokens.Divider, borderColor),
+        border = BorderStroke(stroke.width, borderColor),
     ) {
         Column(
             Modifier.semantics { selected?.let { this.selected = it } }
@@ -422,7 +439,7 @@ private fun ChaosCard(
                                         )
                                     }
                                 }
-                                SmallAction("取消", click = cancel)
+                                ChaosCompactAction("取消", emphasized = false, click = cancel)
                             }
                             if (percent != null) {
                                 LinearProgressIndicator(
@@ -441,51 +458,42 @@ private fun ChaosCard(
                                 if (extract != null) FOREGROUND_EXTRACT_HINT else "分享链接已变更，可以重试"
                             } else note.error.orEmpty().ifBlank { "整理失败" }
                             Text(message, fontSize = 12.sp, color = if (needsPage) colors.paperSecondaryText else colors.error)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (needsPage && extract != null) SmallAction("前台重新捕获", selected = true, click = extract)
-                                else if (!needsPage && reExtract != null) SmallAction("前台重新捕获", click = reExtract)
-                                if (importVideo != null) SmallAction("从相册/文件导入视频", click = importVideo)
-                                SmallAction("重试", click = retry)
-                                if (note.sourceUrl?.let(GhostSnifferParser::platform) != null || message == PLATFORM_LOGIN_ERROR) {
-                                    SmallAction("网页会话", click = openPassport)
-                                }
-                                if (message == MODEL_REQUIRED_MESSAGE || message.contains("转写") || message.startsWith("API Key") ||
-                                    message.contains("离线模型")
+                            val canWeb = note.sourceUrl?.let(GhostSnifferParser::platform) != null || message == PLATFORM_LOGIN_ERROR
+                            val needsForeground = (needsPage && extract != null) || (!needsPage && reExtract != null)
+                            val plan = chaosFailureActionPlan(
+                                ChaosFailureInputs(
+                                    needsForegroundExtract = needsForeground,
+                                    canImportVideo = importVideo != null,
+                                    canOpenWebSession = canWeb,
+                                ),
+                            )
+                            val extras = buildList {
+                                if (message == MODEL_REQUIRED_MESSAGE || message.contains("转写") ||
+                                    message.startsWith("API Key") || message.contains("离线模型")
                                 ) {
-                                    SmallAction("前往设置", click = configureAsr)
-                                } else if (!needsPage) SmallAction("设置", click = configure)
+                                    add(ChaosCardAction.CONFIGURE_ASR)
+                                } else if (!needsPage) {
+                                    add(ChaosCardAction.CONFIGURE)
+                                }
                             }
+                            ChaosFailureActionBar(plan, overflowExtras = extras, onAction = { action ->
+                                when (action) {
+                                    ChaosCardAction.FOREGROUND_CAPTURE -> when {
+                                        needsPage && extract != null -> extract()
+                                        reExtract != null -> reExtract()
+                                    }
+                                    ChaosCardAction.IMPORT_VIDEO -> importVideo?.invoke()
+                                    ChaosCardAction.RETRY -> retry()
+                                    ChaosCardAction.WEB_SESSION -> openPassport()
+                                    ChaosCardAction.CONFIGURE_ASR -> configureAsr()
+                                    ChaosCardAction.CONFIGURE -> configure()
+                                }
+                            })
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SmallAction(
-    label: String, selected: Boolean = false, click: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val source = remember { MutableInteractionSource() }
-    Box(
-        Modifier.heightIn(min = 28.dp).clip(PaperTokens.PillShape)
-            .background(if (selected) colors.secondaryContainer else colors.surfaceVariant)
-            .paperPressable(interactionSource = source)
-            .clickable(
-                interactionSource = source,
-                indication = ripple(bounded = true),
-                role = Role.Button,
-                onClick = click,
-            )
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, maxLines = 1, fontSize = 12.sp, color = if (selected) colors.onSecondaryContainer else colors.paperAccentText)
     }
 }
 
@@ -509,8 +517,7 @@ internal fun CapturedMediaPreview(note: NoteEntity, media: CapturedMedia) {
     val open = {
         runCatching {
             val uri = media.viewingUri(requireNotNull(note.localMediaUri))
-            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }.onFailure { Toast.makeText(context, "原始媒体当前不可打开", Toast.LENGTH_SHORT).show() }
         Unit
     }
@@ -518,11 +525,7 @@ internal fun CapturedMediaPreview(note: NoteEntity, media: CapturedMedia) {
         Box(Modifier.fillMaxWidth().heightIn(max = 120.dp).clip(PaperTokens.ShapeSm)
             .then(if (note.localMediaUri != null) Modifier.clickable(onClickLabel = "打开原始媒体", onClick = open) else Modifier)) {
             Image(requireNotNull(image).asImageBitmap(),
-                when (note.mediaType) {
-                    "IMAGE" -> "图片"
-                    "VIDEO" -> "视频预览"
-                    else -> "媒体预览"
-                },
+                when (note.mediaType) { "IMAGE" -> "图片"; "VIDEO" -> "视频预览"; else -> "媒体预览" },
                 Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
             duration?.let {
                 Surface(Modifier.align(Alignment.BottomEnd).padding(6.dp), shape = PaperTokens.PillShape, color = MaterialTheme.colorScheme.inverseSurface) {
@@ -532,14 +535,8 @@ internal fun CapturedMediaPreview(note: NoteEntity, media: CapturedMedia) {
             }
         }
     } else if (localMedia) {
-        val label = when (note.mediaType) {
-            "AUDIO" -> "音频"
-            "VIDEO" -> "视频"
-            else -> "图片"
-        }
-        if (note.localMediaUri != null) TextButton(onClick = open) {
-            Text(if (note.mediaType == "IMAGE") "打开原图" else "打开原$label")
-        }
+        val label = when (note.mediaType) { "AUDIO" -> "音频"; "VIDEO" -> "视频"; else -> "图片" }
+        if (note.localMediaUri != null) TextButton(onClick = open) { Text(if (note.mediaType == "IMAGE") "打开原图" else "打开原$label") }
         else Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }

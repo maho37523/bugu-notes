@@ -4,10 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 object PaperTokens {
@@ -43,3 +45,18 @@ fun Modifier.focusBorder(color: Color, shape: Shape) = border(PaperTokens.FocusB
 
 @Stable
 fun hairlineStroke(color: Color) = BorderStroke(PaperTokens.Hairline, color)
+
+@Stable
+fun subtleBorderColor(scheme: ColorScheme): Color {
+    val dark = scheme.background.luminance() < 0.5f
+    val alpha = if (dark) 0.48f else 0.38f
+    return scheme.outlineVariant.copy(alpha = alpha)
+}
+
+@Stable
+fun cardBorder(scheme: ColorScheme, selected: Boolean): BorderStroke =
+    if (selected) {
+        BorderStroke(PaperTokens.FocusBorder, scheme.primary)
+    } else {
+        BorderStroke(PaperTokens.Hairline, subtleBorderColor(scheme))
+    }
