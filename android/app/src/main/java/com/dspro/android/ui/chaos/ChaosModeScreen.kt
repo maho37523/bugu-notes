@@ -396,7 +396,7 @@ private fun ChaosCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Row(
-                                    Modifier.weight(1f).heightIn(min = 28.dp).clip(RoundedCornerShape(50))
+                                    Modifier.weight(1f).heightIn(min = 28.dp).clip(RoundedCornerShape(12.dp))
                                         .background(colors.secondaryContainer).padding(horizontal = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -418,8 +418,7 @@ private fun ChaosCard(
                                     ) {
                                         Text(
                                             capsuleProgress?.label ?: note.stage.label,
-                                            fontSize = 12.sp,
-                                            color = colors.onSecondaryContainer,
+                                            fontSize = 12.sp, color = colors.onSecondaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }

@@ -11,6 +11,29 @@ import java.nio.charset.StandardCharsets
 class Mp3FrameSlicerTest {
     @get:Rule val dir = TemporaryFolder()
 
+    @Test fun defaultChunkLimitsAlignWithCloudSlicers() {
+        assertEquals(90_000.0, Mp3FrameSlicer.TARGET_CHUNK_MS, 0.01)
+        assertEquals(4 * 1024 * 1024, Mp3FrameSlicer.MAX_CHUNK_BYTES)
+    }
+
+    @Test fun longMp3SlicesAtNinetySecondBoundaries() {
+        val source = dir.newFile("long.mp3")
+        val framesPerChunk = 3_446
+        val frames = framesPerChunk * 2 + 120
+        writeSyntheticMp3(source, frames = frames, id3 = false, xing = false, id3v1 = false)
+        val result = runBlocking { Mp3FrameSlicer.slice(source, dir.newFolder("long")) }
+        assertTrue(result is Mp3SliceResult.Success)
+        val success = result as Mp3SliceResult.Success
+        assertTrue(success.chunks.size >= 2)
+        success.chunks.forEach {
+            assertTrue(it.byteSize <= Mp3FrameSlicer.MAX_CHUNK_BYTES)
+            assertTrue((it.endMs - it.startMs) <= Mp3FrameSlicer.TARGET_CHUNK_MS + 30.0)
+        }
+        for (i in 1 until success.chunks.size) {
+            assertEquals(success.chunks[i - 1].endMs, success.chunks[i].startMs, 0.5)
+        }
+    }
+
     @Test fun slicesCbrMp3OnFrameBoundariesAndSkipsId3() {
         val source = dir.newFile("episode.mp3")
         val frames = 220

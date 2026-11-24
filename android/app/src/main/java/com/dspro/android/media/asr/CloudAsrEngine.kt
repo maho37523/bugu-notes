@@ -123,7 +123,7 @@ internal class CloudAsrEngine(
                                     CloudAsrProgress(
                                         0L, input.durationMs.takeIf { it > 0 }, client.limiter.limit,
                                         completedChunks = 0, totalChunks = 1, phase = CloudAsrPhase.RETRYING,
-                                        detail = AsrProgressFormatter.retryDetail(status, waitMs, 0, 1),
+                                        detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, 0, 1),
                                     ),
                                 )
                             },
@@ -133,16 +133,7 @@ internal class CloudAsrEngine(
                     } finally {
                         heartbeat.cancel()
                     }
-                    DistillTrace.i(
-                        "cloud_asr_upload",
-                        mapOf(
-                            "ext" to input.extension,
-                            "status" to 200,
-                            "bytes" to input.bytes,
-                            "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
-                            "chunks" to 1,
-                        ),
-                    )
+                    DistillTrace.i("cloud_asr_upload", mapOf("ext" to input.extension, "status" to 200, "bytes" to input.bytes, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to 1))
                     parsed
                 }
                 client.limiter.succeeded()
@@ -171,11 +162,7 @@ internal class CloudAsrEngine(
                     val sliceMs = (System.nanoTime() - sliceStarted) / 1_000_000
                     when (slice) {
                         is M4aSliceResult.Success -> {
-                            DistillTrace.i(
-                                "m4a_slice_ready",
-                                mapOf("chunks" to slice.chunks.size, "ms" to sliceMs,
-                                    "bytes" to slice.chunks.sumOf { it.byteSize }),
-                            )
+                            DistillTrace.i("m4a_slice_ready", mapOf("chunks" to slice.chunks.size, "ms" to sliceMs, "bytes" to slice.chunks.sumOf { it.byteSize }))
                             val checkpoints = resumeKey?.let { checkpoints(config, it, SLICE_STRATEGY_M4A) }
                             try {
                                 val result = uploadM4aChunks(config, slice, checkpoints, onProgress)
@@ -203,7 +190,8 @@ internal class CloudAsrEngine(
                             if (prepared.deleteWhenDone) prepared.file.delete()
                             return@withContext recordAndFormat(config, result.first, result.second, startedAt)
                         }
-                        is Mp3SliceResult.Fallback -> Unit
+                        is Mp3SliceResult.Fallback ->
+                            DistillTrace.w("cloud_asr_mp3_fallback", mapOf("reason" to slice.reason))
                     }
                     if (prepared.deleteWhenDone) prepared.file.delete()
                 }
@@ -283,7 +271,7 @@ internal class CloudAsrEngine(
             if (phase == CloudAsrPhase.SLICING && completedChunkCount == 0) {
                 publish {
                     phase = CloudAsrPhase.UPLOADING
-                    detail = "0/${totalChunks} 段 · 上传中"
+                    detail = "上传中"
                 }
             }
             queue.send(wav)
@@ -318,23 +306,14 @@ internal class CloudAsrEngine(
                                             client.upload(config, audio) { status, waitMs ->
                                                 publish {
                                                     phase = CloudAsrPhase.RETRYING
-                                                    detail = AsrProgressFormatter.retryDetail(status, waitMs, completedChunkCount, chunkTotal, index)
+                                                    detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, chunkTotal, index)
                                                 }
                                             }
                                         } finally {
                                             heartbeat.cancel()
                                         }
                                     }
-                                    DistillTrace.i(
-                                        "cloud_asr_upload",
-                                        mapOf(
-                                            "ext" to "wav",
-                                            "status" to 200,
-                                            "bytes" to wav.file.length(),
-                                            "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
-                                            "chunks" to index,
-                                        ),
-                                    )
+                                    DistillTrace.i("cloud_asr_upload", mapOf("ext" to "wav", "status" to 200, "bytes" to wav.file.length(), "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
                                     val parsed = CloudAsrResponseParser.parse(response, wav.offsetMs, wav.durationMs)
                                         .map { segment ->
                                             segment.copy(speaker = segment.speaker?.let { "$index:$it" })
@@ -386,7 +365,7 @@ internal class CloudAsrEngine(
                                 totalChunks = estimatedChunks
                                 if (completedChunkCount == 0) {
                                     phase = CloudAsrPhase.UPLOADING
-                                    detail = "0/$estimatedChunks 段 · 上传中"
+                                    detail = "上传中"
                                 }
                             }
                         }
@@ -445,7 +424,7 @@ internal class CloudAsrEngine(
         val totalChunks = slice.chunks.size
         var completedChunkCount = 0
         var phase = CloudAsrPhase.UPLOADING
-        var detail: String? = "0/$totalChunks 段 · 上传中"
+        var detail: String? = "上传中"
         val completedDurations = ConcurrentHashMap<Int, Long>()
         var processedMs = 0L
         var latest: CloudAsrProgress? = null
@@ -498,23 +477,14 @@ internal class CloudAsrEngine(
                                         client.uploadM4a(config, audio) { status, waitMs ->
                                             publish {
                                                 phase = CloudAsrPhase.RETRYING
-                                                detail = AsrProgressFormatter.retryDetail(status, waitMs, completedChunkCount, totalChunks, index)
+                                                detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, totalChunks, index)
                                             }
                                         }
                                     } finally {
                                         heartbeat.cancel()
                                     }
                                 }
-                                DistillTrace.i(
-                                    "cloud_asr_upload",
-                                    mapOf(
-                                        "ext" to "m4a",
-                                        "status" to 200,
-                                        "bytes" to audio.bytes,
-                                        "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
-                                        "chunks" to index,
-                                    ),
-                                )
+                                DistillTrace.i("cloud_asr_upload", mapOf("ext" to "m4a", "status" to 200, "bytes" to audio.bytes, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
                                 val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
                                     .map { segment ->
                                         segment.copy(speaker = segment.speaker?.let { "$index:$it" })
@@ -578,7 +548,7 @@ internal class CloudAsrEngine(
         val totalChunks = slice.chunks.size
         var completedChunkCount = 0
         var phase = CloudAsrPhase.UPLOADING
-        var detail: String? = "0/$totalChunks 段 · 上传中"
+        var detail: String? = "上传中"
         val completedDurations = ConcurrentHashMap<Int, Long>()
         var processedMs = 0L
         var latest: CloudAsrProgress? = null
@@ -631,23 +601,14 @@ internal class CloudAsrEngine(
                                         client.upload(config, audio) { status, waitMs ->
                                             publish {
                                                 phase = CloudAsrPhase.RETRYING
-                                                detail = AsrProgressFormatter.retryDetail(status, waitMs, completedChunkCount, totalChunks, index)
+                                                detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, totalChunks, index)
                                             }
                                         }
                                     } finally {
                                         heartbeat.cancel()
                                     }
                                 }
-                                DistillTrace.i(
-                                    "cloud_asr_upload",
-                                    mapOf(
-                                        "ext" to "mp3",
-                                        "status" to 200,
-                                        "bytes" to chunk.byteSize,
-                                        "ms" to (System.nanoTime() - uploadStarted) / 1_000_000,
-                                        "chunks" to index,
-                                    ),
-                                )
+                                DistillTrace.i("cloud_asr_upload", mapOf("ext" to "mp3", "status" to 200, "bytes" to chunk.byteSize, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
                                 val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
                                     .map { segment ->
                                         segment.copy(speaker = segment.speaker?.let { "$index:$it" })
@@ -772,7 +733,7 @@ internal class CloudAsrEngine(
 
     private companion object {
         const val SLICE_STRATEGY_M4A = "m4a_lossless_v1"
-        const val SLICE_STRATEGY_MP3 = "mp3_direct_v1"
+        const val SLICE_STRATEGY_MP3 = "mp3_90s_v2"
         const val SLICE_STRATEGY_WAV = "wav_silence_v1"
         const val WAV_CHUNK_MS = 90_000L
         val CONTAINER_EXTENSIONS = setOf("mp4", "m4a", "mov", "3gp")
@@ -836,19 +797,26 @@ internal class CloudAsrClient(
     private suspend fun request(
         config: CloudAsrConfig, endpoint: URI, audio: AsrAudioInput, verbose: Boolean, onThrottled: (Int, Long) -> Unit,
     ): Response {
-        for (attempt in 0..RETRY_DELAYS.size) {
+        var httpAttempt = 0
+        var timeoutRetries = 0
+        while (true) {
             try {
                 val response = limiter.withPermit { post(config, endpoint, audio, verbose) }
                 if (response.status in RETRY_STATUSES) limiter.throttled()
-                if (response.status !in RETRY_STATUSES || attempt == RETRY_DELAYS.size) return response
-                onThrottled(response.status, RETRY_DELAYS[attempt])
+                if (response.status !in RETRY_STATUSES || httpAttempt >= RETRY_DELAYS.size) return response
+                onThrottled(response.status, RETRY_DELAYS[httpAttempt])
+                wait(RETRY_DELAYS[httpAttempt++])
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (attempt == RETRY_DELAYS.size || error !is SocketTimeoutException && error !is SocketException) throw error
+                if (error !is SocketTimeoutException && error !is SocketException) throw error
+                limiter.throttled()
+                if (timeoutRetries >= 2) throw error
+                val waitMs = RETRY_DELAYS[timeoutRetries]
+                onThrottled(AsrProgressFormatter.RETRY_TIMEOUT_STATUS, waitMs)
+                wait(waitMs)
+                timeoutRetries++
             }
-            wait(RETRY_DELAYS[attempt])
         }
-        error("转写重试序列已结束")
     }
 
     @OptIn(InternalCoroutinesApi::class)
@@ -892,7 +860,7 @@ internal class CloudAsrClient(
                     requestMethod = "POST"
                     instanceFollowRedirects = false
                     connectTimeout = 15_000
-                    readTimeout = 60_000
+                    readTimeout = 75_000
                     useCaches = false
                     doOutput = true
                     setRequestProperty("Authorization", "Bearer ${config.apiKey}")

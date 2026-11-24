@@ -13,20 +13,31 @@ class AsrProgressFormatterTest {
         assertTrue(label.contains('%'))
     }
 
-    @Test fun cloudLabelShowsChunkFractionAndRetryDetail() {
-        val label = AsrProgressFormatter.formatCloudLabel(
+    @Test fun cloudLabelShowsProgressWithoutParallelismOrTripleStack() {
+        val early = AsrProgressFormatter.formatCloudLabel(
+            0L, 3_600_000L, 4, estimatedTotal = false,
+            completedChunks = 0, totalChunks = 24, phase = CloudAsrPhase.UPLOADING,
+            detail = "已等待 55s",
+        )
+        assertFalse(early.contains("路并行"))
+        assertFalse(early.contains("0%"))
+        assertFalse(early.contains("00:00"))
+        assertEquals("云端转写 0/24 · 已等待 55s", early)
+
+        val active = AsrProgressFormatter.formatCloudLabel(
             1_520_000, 3_600_000, 4, estimatedTotal = false,
             completedChunks = 2, totalChunks = 5, phase = CloudAsrPhase.UPLOADING,
         )
-        assertTrue(AsrProgressFormatter.containsChunkFraction(label))
-        assertTrue(label.contains("2/5"))
-        val retry = AsrProgressFormatter.formatCloudLabel(
+        assertFalse(active.contains("路并行"))
+        assertTrue(active.contains("42%"))
+        assertTrue(active.contains("25:20/01:00:00"))
+
+        val timeout = AsrProgressFormatter.formatCloudLabel(
             null, null, 4, estimatedTotal = false,
             phase = CloudAsrPhase.RETRYING,
-            detail = AsrProgressFormatter.retryDetail(429, 4_000, 0, 3, 1),
+            detail = AsrProgressFormatter.timeoutRetryDetail(2_000),
         )
-        assertTrue(retry.contains("429"))
-        assertTrue(retry.contains("1/3"))
+        assertEquals("请求超时，2s 后重试", timeout)
     }
 
     @Test fun durationFormattingRespectsHourThreshold() {
@@ -35,15 +46,15 @@ class AsrProgressFormatterTest {
     }
 
     @Test fun outOfOrderCompletionIncreasesMonotonicProcessedDuration() {
-        val chunkA = Mp3SliceChunk(1, File("a"), 0.0, 540_000.0, 1)
-        val chunkB = Mp3SliceChunk(2, File("b"), 540_000.0, 1_080_000.0, 1)
+        val chunkA = Mp3SliceChunk(1, File("a"), 0.0, 90_000.0, 1)
+        val chunkB = Mp3SliceChunk(2, File("b"), 90_000.0, 180_000.0, 1)
         var processed = 0L
         processed = AsrProgressFormatter.monotonicProcessed(processed, mapOf(2 to chunkB), null, null)
-        assertEquals(540_000, processed)
+        assertEquals(90_000, processed)
         processed = AsrProgressFormatter.monotonicProcessed(processed, mapOf(1 to chunkA, 2 to chunkB), null, null)
-        assertEquals(1_080_000, processed)
+        assertEquals(180_000, processed)
         val percent = AsrProgressFormatter.progressPercent(processed, 3_600_000, estimatedTotal = false)!!
-        assertTrue(percent in 29..31)
+        assertTrue(percent in 4..6)
         assertTrue(percent < 100)
     }
 
@@ -55,11 +66,11 @@ class AsrProgressFormatterTest {
         assertEquals("音频切片中…", slicing)
 
         val uploading = AsrProgressFormatter.formatCloudLabel(
-            0L, 180_000L, 4, estimatedTotal = false,
-            completedChunks = 0, totalChunks = 3, phase = CloudAsrPhase.UPLOADING, detail = "已等待 6s",
+            90_000L, 180_000L, 4, estimatedTotal = false,
+            completedChunks = 1, totalChunks = 3, phase = CloudAsrPhase.UPLOADING,
+            detail = "已等待 6s",
         )
-        assertTrue(uploading.contains("0/3"))
-        assertTrue(uploading.contains("已等待 6s"))
+        assertEquals("云端转写 50% · 已等待 6s", uploading)
 
         val retry = AsrProgressFormatter.formatCloudLabel(
             null, null, 4, estimatedTotal = false,
@@ -72,7 +83,7 @@ class AsrProgressFormatterTest {
             180_000L, 180_000L, 4, estimatedTotal = false,
             completedChunks = 3, totalChunks = 3, phase = CloudAsrPhase.COMPLETED,
         )
-        assertTrue(done.contains("完成"))
+        assertEquals("云端转写完成", done)
     }
 
     @Test fun distillProgressLabelShowsChunkCountsForCloudStage() {
@@ -85,7 +96,8 @@ class AsrProgressFormatterTest {
             totalChunks = 3,
             cloudPhase = CloudAsrPhase.UPLOADING,
         )
-        assertTrue(AsrProgressFormatter.containsChunkFraction(progress.label))
-        assertTrue(progress.label.contains("1/3"))
+        assertTrue(progress.label.contains('%'))
+        assertTrue(progress.label.contains("/"))
+        assertFalse(progress.label.contains("路并行"))
     }
 }

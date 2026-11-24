@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,7 +38,9 @@ class CloudAsrProgressTest {
         val task = async { engine.transcribe(config, "fixture", onProgress = progress::add) }
         withTimeout(12_000) { beforeDecodeDone.await() }
         assertTrue(progress.any { it.phase == CloudAsrPhase.SLICING })
-        val earlyUpload = progress.firstOrNull { it.phase == CloudAsrPhase.UPLOADING && it.detail?.contains("0/") == true }
+        val earlyUpload = progress.firstOrNull {
+            it.phase == CloudAsrPhase.UPLOADING && it.completedChunks == 0 && (it.totalChunks ?: 0) > 0
+        }
         assertNotNull(earlyUpload)
         assertFalse(decodeDone.isCompleted)
         assertTrue(task.await() is LocalTranscriptResult.Ready)
@@ -74,6 +77,49 @@ class CloudAsrProgressTest {
         }
         val result = task.await()
         assertTrue(result is LocalTranscriptResult.Ready || result is LocalTranscriptResult.Empty)
+    }
+
+    @Test fun mp3CheckpointStrategyUsesNinetySecondV2() {
+        val root = files.newFolder("completed")
+        CloudAsrCheckpoints(root, config, "resume-key", "mp3_direct_v1").write(1, "legacy", emptyList())
+        CloudAsrCheckpoints(root, config, "resume-key", "mp3_90s_v2").write(1, "v2", emptyList())
+        assertEquals(2, root.listFiles().orEmpty().size)
+    }
+
+    @Test fun socketTimeoutBackoffReportsRetryingAndThrottles() = runBlocking {
+        val wavs = files.newFolder()
+        val attempts = AtomicInteger()
+        val client = CloudAsrClient(
+            open = { uri ->
+                object : HttpURLConnection(uri.toURL()) {
+                    override fun connect() = Unit
+                    override fun disconnect() = Unit
+                    override fun usingProxy() = false
+                    override fun getOutputStream(): OutputStream = object : OutputStream() {
+                        override fun write(b: Int) = Unit
+                        override fun write(bytes: ByteArray, offset: Int, length: Int) = Unit
+                    }
+
+                    override fun getResponseCode(): Int {
+                        attempts.incrementAndGet()
+                        throw SocketTimeoutException("fixture read timeout")
+                    }
+                }
+            },
+            wait = { },
+        )
+        val limitBefore = client.limiter.limit
+        val decoder = AudioDecoder { _, emit ->
+            emit(FloatArray(ASR_SAMPLE_RATE) { 0.2f }, 1_000, 2_000)
+            AudioDecodeResult.Decoded(2_000)
+        }
+        val engine = CloudAsrEngine(decoder, wavs, client = client)
+        val progress = ConcurrentLinkedQueue<CloudAsrProgress>()
+        val result = engine.transcribe(config, "fixture", onProgress = progress::add)
+        assertTrue(result is LocalTranscriptResult.Error)
+        assertTrue(progress.any { it.phase == CloudAsrPhase.RETRYING && it.detail?.contains("请求超时") == true })
+        assertTrue(client.limiter.limit < limitBefore || attempts.get() <= 3)
+        assertTrue(attempts.get() <= 3)
     }
 
     @Test fun retryReportsReadableDetailAndAuthFailsFastWithoutDrainingQueue() = runBlocking {

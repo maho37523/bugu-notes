@@ -24,8 +24,8 @@ internal sealed class Mp3SliceResult {
  * Pure Kotlin MP3 frame scanner and chunk writer (Layer III only, streaming I/O).
  */
 internal object Mp3FrameSlicer {
-    const val TARGET_CHUNK_MS = 540_000.0
-    const val MAX_CHUNK_BYTES = 18 * 1024 * 1024
+    const val TARGET_CHUNK_MS = 90_000.0
+    const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
     private const val MAX_SKIP_RATIO = 0.05
 
     private val BITRATE_V1 = intArrayOf(0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)

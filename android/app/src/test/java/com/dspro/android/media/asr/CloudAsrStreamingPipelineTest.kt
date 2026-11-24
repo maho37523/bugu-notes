@@ -78,8 +78,8 @@ class CloudAsrStreamingPipelineTest {
             totalChunks = 5,
             cloudPhase = CloudAsrPhase.UPLOADING,
         ).label
-        assertTrue(AsrProgressFormatter.containsChunkFraction(label))
-        assertTrue(label.contains("2/5"))
+        assertTrue(label.contains('%'))
+        assertTrue(label.contains("41%") || label.contains("42%"))
     }
 
     @Test fun throttlingHalvesTheSharedLimitThenRecoversOneSlotPerFourSuccessfulChunks() = runBlocking {

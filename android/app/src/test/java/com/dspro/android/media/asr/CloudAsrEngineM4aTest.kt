@@ -50,7 +50,7 @@ class CloudAsrEngineM4aTest {
         assertTrue(result is LocalTranscriptResult.Ready)
         assertEquals(1, uploads.get())
         assertTrue(phases.any { it.first == CloudAsrPhase.SLICING })
-        assertTrue(phases.any { it.first == CloudAsrPhase.UPLOADING && it.second?.contains("0/1") == true })
+        assertTrue(phases.any { it.first == CloudAsrPhase.UPLOADING && it.second == "上传中" })
         assertTrue(phases.any { it.first == CloudAsrPhase.COMPLETED })
         assertTrue(captured.single().form.contains("Content-Type: audio/mp4"))
         assertTrue(captured.single().form.contains("filename=\"chunk.m4a\""))
