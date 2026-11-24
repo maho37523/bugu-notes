@@ -1,0 +1,79 @@
+package com.dspro.android.ui.notes
+
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import com.dspro.android.ui.inlineCodeBg
+import org.junit.Assert.*
+import org.junit.Test
+
+class MarkdownSyntaxCoreTest {
+    @Test
+    fun fencedCodeWithLanguageDoesNotLeakPlainText() {
+        val source = "```kotlin\n当当当\n```\n\n但当"
+        val segments = MarkdownSyntaxCore.splitReadSegments(source)
+        val blocks = segments.filterIsInstance<ReadSegment.CodeBlock>()
+        assertEquals(1, blocks.size)
+        assertEquals("kotlin", blocks[0].language)
+        assertEquals("当当当", blocks[0].code)
+        assertTrue(segments.filterIsInstance<ReadSegment.TextChunk>().any { "但当" in it.text })
+        assertFalse(MarkdownSyntaxCore.isInsideFence(source, source.length))
+    }
+
+    @Test
+    fun chineseLanguageTagAndTildeFenceRules() {
+        val cn = MarkdownSyntaxCore.splitReadSegments("```三三\nx\n```\n但当")
+        assertEquals("三三", cn.filterIsInstance<ReadSegment.CodeBlock>().single().language)
+        val longer = MarkdownSyntaxCore.splitReadSegments("````\nbody\n````\ntrail")
+        assertEquals(1, longer.filterIsInstance<ReadSegment.CodeBlock>().size)
+        val unclosed = MarkdownSyntaxCore.splitReadSegments("```\nopen\nplain")
+        assertTrue(unclosed.filterIsInstance<ReadSegment.TextChunk>().any { it.text.contains("plain") })
+    }
+
+    @Test
+    fun taskLinesBeatUnorderedList() {
+        assertNotNull(MarkdownSyntaxCore.matchTaskLine("- [ ] 读到"))
+        assertNotNull(MarkdownSyntaxCore.matchTaskLine("* [x] 完成"))
+        assertNotNull(MarkdownSyntaxCore.matchTaskLine("  - [X] 缩进项"))
+        assertNull(MarkdownSyntaxCore.matchTaskLine("- 列表"))
+    }
+
+    @Test
+    fun toggleTaskIsIdempotentAtOffset() {
+        val source = "  - [ ] 保留正文"
+        val toggled = requireNotNull(MarkdownSyntaxCore.toggleTaskAtOffset(source, 5))
+        assertEquals("  - [x] 保留正文", toggled)
+        assertEquals(source, MarkdownSyntaxCore.toggleTaskAtOffset(toggled, 5))
+    }
+
+    @Test
+    fun noteLineRendererTasksFencesAndOffsetMappingStayLegal() {
+        val scheme = darkColorScheme()
+        val renderer = NoteLineRenderer(
+            accent = scheme.primary,
+            fenceCodeBg = scheme.surfaceContainerLow,
+            inlineCodeBg = inlineCodeBg(scheme),
+            inlineCodeFg = scheme.onSurface,
+            primary = scheme.primary,
+            onSurfaceVariant = scheme.onSurfaceVariant,
+            fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.45f),
+        )
+        val source = "- [ ] 读到\n- [x] 已完成\n`inline`\n```kotlin\ncode\n```\n但当"
+        val rendered = renderer.render(source, -1)
+        val wrapped = wrapLongAsciiRuns(rendered, source)
+        assertFalse("• [ ]" in wrapped.text)
+        assertTrue('☐' in wrapped.text)
+        assertTrue('☑' in wrapped.text)
+        val dangOffset = source.indexOf("但当")
+        val displayAt = wrapped.offsetMapping.originalToTransformed(dangOffset)
+        val codeBgOnDang = wrapped.text.spanStyles.any { range ->
+            val item = range.item
+            item.fontFamily == FontFamily.Monospace && item.background != Color.Unspecified &&
+                range.start <= displayAt && range.end > displayAt
+        }
+        assertFalse(codeBgOnDang)
+        val mapping = wrapped.offsetMapping
+        for (i in 0..source.length) mapping.originalToTransformed(i)
+        for (i in 0..wrapped.text.length) mapping.transformedToOriginal(i)
+    }
+}

@@ -1,5 +1,4 @@
 package com.dspro.android.ui.notes
-
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -64,12 +63,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnNextLayout
 import com.dspro.android.ui.Dsh
+import com.dspro.android.ui.codeBlockSurface
+import com.dspro.android.ui.inlineCodeBg
 import com.dspro.android.ui.MarkdownParser
 import com.dspro.android.ui.MdBlock
 import com.dspro.android.ui.inlineMarkdown
-
 internal const val EditorHorizontalPaddingDp = 20
-
 /** Every UTF-16 source unit stays in the same editable buffer, including separators. */
 internal data class LiveBlock(val start: Int, val end: Int)
 internal fun liveBlocks(source: String): List<LiveBlock> {
@@ -97,7 +96,6 @@ internal fun liveBlocks(source: String): List<LiveBlock> {
     if (source.isEmpty() || source.endsWith("\n\n")) result.add(LiveBlock(source.length, source.length))
     return result
 }
-
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun LiveMarkdownBody(
@@ -111,7 +109,8 @@ internal fun LiveMarkdownBody(
 ) {
     val c = Dsh.colors
     val isDark = Dsh.dark
-    val foreground = MaterialTheme.colorScheme.onBackground
+    val scheme = MaterialTheme.colorScheme
+    val foreground = scheme.onBackground
     val resolver = LocalFontFamilyResolver.current
     val typography = MaterialTheme.typography
     val bodyTypeface = resolver.resolve(typography.bodyLarge.fontFamily).value as Typeface
@@ -147,7 +146,8 @@ internal fun LiveMarkdownBody(
     val tapGestures = Modifier.pointerInput(document, isEditing) {
         detectTapGestures(onTap = { position ->
             if (isEditing) native?.selectImageAt(position.x, position.y)
-            else native?.readTap(position.x, position.y, activate, System.currentTimeMillis())
+            else native?.readTap(position.x, position.y, activate,
+                { document.edit(TextFieldValue(it, TextRange(it.length)), typing = false) }, System.currentTimeMillis())
         })
     }
     val readSemantics = if (isEditing) {
@@ -234,7 +234,7 @@ internal fun LiveMarkdownBody(
         }
         view.onImageSelectionCleared = { latestImageSelection(null) }
         view.onImageChromeLayout = { imageChromeLayout = it }
-        view.refresh = { view.decorate(c.accent, c.codeBg, attachments, emptyMap(), isDark) }
+        view.refresh = { view.decorate(c.accent, inlineCodeBg(scheme), attachments, emptyMap(), isDark, fenceCode = codeBlockSurface(scheme), fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.45f)) }
         view.refresh?.invoke()
     })
     LaunchedEffect(imageSelection, isEditing) {

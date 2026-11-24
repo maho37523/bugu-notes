@@ -48,6 +48,15 @@ class PaperTokensTest {
     }
 
     @Test
+    fun inlineCodeTokensStaySubtleOnPaper() {
+        val light = lightColorScheme()
+        val dark = darkColorScheme()
+        assertTrue(inlineCodeBg(light).alpha in 0.05f..0.12f)
+        assertTrue(inlineCodeBg(dark).alpha in 0.10f..0.16f)
+        assertEquals(light.onSurface, inlineCodeFg(light))
+    }
+
+    @Test
     fun topBarSegmentWidthClearsMenuAndActions() {
         fun sideInset(inner: Float, seg: Float) = (inner - seg) / 2f
         fun trailingGap(inner: Float, seg: Float) = inner - (inner + seg) / 2f

@@ -62,7 +62,7 @@ internal fun MarkdownGuideSheet(onDismiss: () -> Unit, onInsert: (MarkdownExampl
                 Surface(color = colors.surfaceContainer, shape = MaterialTheme.shapes.large) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("${example.tool}  ${example.title}", style = MaterialTheme.typography.titleSmall)
-                        Surface(color = colors.background, shape = MaterialTheme.shapes.small) {
+                        Surface(color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.small) {
                             SelectionContainer {
                                 Text(example.source, Modifier.fillMaxWidth().padding(10.dp),
                                     style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)

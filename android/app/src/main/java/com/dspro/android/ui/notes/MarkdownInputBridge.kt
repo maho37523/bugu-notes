@@ -36,19 +36,6 @@ import com.dspro.android.ui.MarkdownParser
 import com.dspro.android.ui.MdBlock
 import com.dspro.android.ui.inlineMarkdown
 
-private data class MarkdownRenderStyle(
-    val bodyTypeface: Typeface,
-    val titleTypeface: Typeface,
-    val textColor: Int,
-    val isDark: Boolean,
-    val width: Int,
-    val accent: Color,
-    val codeBackground: Color,
-    val attachments: List<AttachmentEntity>,
-    val imageDimensions: Map<String, Pair<Int, Int>>,
-    val failureHints: Map<String, String>,
-)
-private data class MarkdownRenderSnapshot(val text: String, val style: MarkdownRenderStyle)
 private data class CachedSpan(val span: Any, val start: Int, val end: Int)
 
 /** Selection switches these already-rendered variants without parsing source or generating spans. */
@@ -156,12 +143,10 @@ internal class MarkdownInput(context: Context) : EditText(context) {
         overScrollMode = View.OVER_SCROLL_ALWAYS
         isSingleLine = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-        // Add leading to text and blank paragraph lines without scaling attachment heights.
         setLineSpacing(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 28f, resources.displayMetrics) - paint.fontSpacing, 1f)
         letterSpacing = 0.3f / 16.5f
         transformationMethod = TableNewlineTransformation()
         isFocusableInTouchMode = true
-        // The format toolbar occupies its own measured row beneath this native scroll viewport.
         setPadding(dp(EditorHorizontalPaddingDp), 0, dp(EditorHorizontalPaddingDp), dp(24))
         hint = "写下你的想法…"
         contentDescription = "笔记正文"
@@ -243,7 +228,6 @@ internal class MarkdownInput(context: Context) : EditText(context) {
     }
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
-        // EditText can invoke this during construction, before its buffer is ready.
         if (selStart >= 0 && selEnd >= 0) {
             if (selectedImageStart != null) suppressTextCursor()
             publish()
@@ -558,19 +542,17 @@ internal class MarkdownInput(context: Context) : EditText(context) {
         }
     }
 
-    fun readTap(x: Float, y: Float, edit: (Int) -> Unit, eventTime: Long = 0L) {
+    fun readTap(x: Float, y: Float, edit: (Int) -> Unit, toggleTask: ((String) -> Unit)? = null, eventTime: Long = 0L) {
         val attachment = attachmentAt(x, y)
-        if (attachment != null && attachment.canResize) {
-            handleImageTap(attachment, eventTime)
-            return
-        }
-        val row = attachment?.row
-        if (row != null) {
-            attachmentClick?.invoke(row)
-        } else {
-            clearImageSelection()
-            edit(getOffsetForPosition(x, y).coerceIn(0, text.length))
-        }
+        if (attachment != null && attachment.canResize) { handleImageTap(attachment, eventTime); return }
+        attachment?.row?.let { attachmentClick?.invoke(it); return }
+        clearImageSelection()
+        val offset = getOffsetForPosition(x, y).coerceIn(0, text.length)
+        val source = text?.toString().orEmpty()
+        MarkdownSyntaxCore.toggleTaskTap(source, offset)?.takeIf { toggleTask != null }?.let {
+            performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+            toggleTask?.invoke(it)
+        } ?: edit(offset)
     }
 
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
@@ -615,7 +597,6 @@ internal class MarkdownInput(context: Context) : EditText(context) {
             if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
                 tableTouch = null
                 if (tableMoved) return true
-                // A tap reveals exact table source; subsequent drags use the native selection handles.
                 val down = android.view.MotionEvent.obtain(event.downTime, event.downTime, android.view.MotionEvent.ACTION_DOWN, touchStart.first, touchStart.second, 0)
                 super.onTouchEvent(down); down.recycle()
                 return super.onTouchEvent(event)
@@ -737,13 +718,14 @@ internal class MarkdownInput(context: Context) : EditText(context) {
         attachments: List<AttachmentEntity>,
         bitmaps: Map<String, Bitmap>,
         isDark: Boolean = false,
+        fenceCode: Color = code,
+        fenceFade: Color = accent.copy(alpha = 0.45f),
     ) {
         val buffer = text ?: return
-        // Spans during a composing transaction can cause OEM IMEs to restart composition.
         if (BaseInputConnection.getComposingSpanStart(buffer) >= 0) return
         val style = MarkdownRenderStyle(
-            typeface, headingTypeface, currentTextColor, isDark, width, accent, code, attachments,
-            imageDimensions, attachmentFailureHints,
+            typeface, headingTypeface, currentTextColor, isDark, width, accent, code, fenceCode, fenceFade.toArgb(),
+            attachments, imageDimensions, attachmentFailureHints,
         )
         val snapshot = MarkdownRenderSnapshot(sourceText(), style)
         if (snapshot == rendered && editsSinceRender == 0) {
@@ -758,13 +740,13 @@ internal class MarkdownInput(context: Context) : EditText(context) {
         val style = snapshot.style
         val accent = style.accent
         val code = style.codeBackground
+        val fenceBg = style.fenceBackground
+        val fenceFade = style.fenceFadeArgb
         imageAccent = accent.toArgb()
         val selection = TextRange(selectionStart.coerceAtLeast(0), selectionEnd.coerceAtLeast(0))
         val focused = hasFocus()
         val previous = rendered?.text
         val groups = buffer.getSpans(0, buffer.length, EditingSpans::class.java)
-        // Android's Editable moves unaffected spans with inserted/deleted source units. Only
-        // re-style changed lines; avoid rebuilding a long note per key.
         val dirty = mutableListOf<LiveBlock>()
         fun addDirty(start: Int, end: Int) {
             var a = source.lastIndexOf('\n', (start.coerceIn(0, source.length) - 1).coerceAtLeast(-1)) + 1
@@ -774,7 +756,6 @@ internal class MarkdownInput(context: Context) : EditText(context) {
             dirty.add(LiveBlock(a, b))
         }
         fun touches(start: Int, end: Int) = dirty.any { start <= it.end && end >= it.start }
-        // Multiple mutations can remove spans even if the source returns to its previous value.
         if (previous == null || previous == source || editsSinceRender > 1 || style != rendered?.style) {
             dirty.add(LiveBlock(0, source.length))
         }
@@ -790,13 +771,11 @@ internal class MarkdownInput(context: Context) : EditText(context) {
                     val b = text.indexOf('\n', until.coerceAtMost(text.length)).let { if (it < 0) text.length else it }
                     return text.substring(a, b)
                 }
-                // A changed fence can alter the meaning of every later line.
                 if (changedLines(previous, prefix, previous.length - suffix).lineSequence().any(MarkdownParser::isFence) ||
                     changedLines(source, prefix, source.length - suffix).lineSequence().any(MarkdownParser::isFence)) {
                     dirty.clear(); dirty.add(LiveBlock(0, source.length))
                 }
             }
-            // Tables and setext markers retain their source range in both variants.
             val originalDirty = dirty.toList()
             for (group in groups) {
                 val a = buffer.getSpanStart(group)
@@ -805,8 +784,6 @@ internal class MarkdownInput(context: Context) : EditText(context) {
                     originalDirty.any { a <= it.end && b >= it.start }) addDirty(a, b)
             }
         }
-        // Build an idle full layout off-view, then install once. Adding thousands of metric
-        // spans to an attached Editable separately otherwise causes thousands of reflows.
         val staged = !focused && dirty.any { it.start == 0 && it.end == source.length }
         val target: Spannable = if (staged) SpannableStringBuilder(source) else buffer
         val attachmentsById = style.attachments.associateBy { it.id }
@@ -848,30 +825,32 @@ internal class MarkdownInput(context: Context) : EditText(context) {
             fun span(value: Any, start: Int, end: Int) {
                 if (start < end && touches(start, end)) { target.setSpan(value, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); displaySpans.add(value) }
             }
-            var fenced: Pair<Char, Int>? = null
+            var fenced: FenceOpenState? = null
             var offset = 0
             val lines = source.split('\n')
             var index = 0
             while (index < lines.size) {
                 val line = lines[index]
                 val end = offset + line.length
-                val fence = MarkdownParser.isFence(line)
-                val opened = fenced
-                var closing = false
-                if (fence) {
-                    val trimmed = line.trimStart(); val marker = trimmed.first(); val count = trimmed.takeWhile { it == marker }.length
-                    closing = opened != null && opened.first == marker && count >= opened.second && trimmed.drop(count).isBlank()
-                    if (opened == null) fenced = marker to count else if (closing) fenced = null
+                val role = MarkdownSyntaxCore.fenceLineRole(line, fenced)
+                if (!touches(offset, end)) {
+                    fenced = MarkdownSyntaxCore.advanceFenceState(fenced, line)
+                    offset = end + 1; index++; continue
                 }
-                if (!touches(offset, end)) { offset = end + 1; index++; continue }
-                if (opened != null || fence || MarkdownParser.isIndentedCode(line)) {
-                    span(TypefaceSpan("monospace"), offset, end)
-                    span(BackgroundColorSpan(code.toArgb()), offset, end)
-                    if (fence && (opened == null || closing)) variants(offset, end) { hidden, add ->
-                        if (hidden) add(HiddenSyntax(), offset, end)
+                when (role) {
+                    is FenceLineRole.Open, FenceLineRole.Close -> {
+                        span(TypefaceSpan("monospace"), offset, end)
+                        span(ForegroundColorSpan(fenceFade), offset, end)
+                        variants(offset, end) { hidden, add -> if (hidden) add(HiddenSyntax(), offset, end) }
                     }
-                } else {
-                    // A table is drawn as a grid while idle; selecting it exposes its exact source.
+                    FenceLineRole.Body -> {
+                        span(TypefaceSpan("monospace"), offset, end)
+                        span(BackgroundColorSpan(fenceBg.toArgb()), offset, end)
+                    }
+                    FenceLineRole.Plain -> if (MarkdownParser.isIndentedCode(line)) {
+                        span(TypefaceSpan("monospace"), offset, end)
+                        span(BackgroundColorSpan(fenceBg.toArgb()), offset, end)
+                    } else {
                     val table = if (index + 1 < lines.size && Regex("^[ |:\t-]+$").matches(lines[index + 1]) && '|' in lines[index + 1]) MarkdownParser.blocks(lines.drop(index).takeWhile { it.isNotBlank() && '|' in it }.joinToString("\n")).firstOrNull() as? MdBlock.Table else null
                     if (table != null) {
                         var count = 2
@@ -907,9 +886,9 @@ internal class MarkdownInput(context: Context) : EditText(context) {
                     if (cards.isEmpty() && MarkdownParser.quotePrefix(line) != null) span(QuoteSpan(accent.toArgb()), offset, end)
 
                     val inlineSource = line.drop(prefix)
-                    val folded = inlineMarkdown(inlineSource, accent, code, showSyntax = true, hideMarkers = true)
+                    val folded = inlineMarkdown(inlineSource, accent, code, accent, showSyntax = true, hideMarkers = true)
                     val revealed = if (folded.text != inlineSource)
-                        inlineMarkdown(inlineSource, accent, code, showSyntax = true) else folded
+                        inlineMarkdown(inlineSource, accent, code, accent, showSyntax = true) else folded
                     fun inlineSpans(inline: androidx.compose.ui.text.AnnotatedString, add: (Any, Int, Int) -> Unit) {
                         inline.spanStyles.forEach { range ->
                             val start = contentStart + range.start
@@ -930,12 +909,16 @@ internal class MarkdownInput(context: Context) : EditText(context) {
                         if (!sharedInline) inlineSpans(if (hidden) folded else revealed, add)
                         if (hidden) {
                             if (prefix > 0) add(HiddenSyntax(), offset, contentStart)
-                            val bullet = MarkdownParser.unorderedPrefix(line)
-                            if (bullet != null) {
+                            val task = MarkdownSyntaxCore.matchTaskLine(line)
+                            if (task != null) {
                                 val marker = line.indexOfFirst { it !in " \t" }
-                                add(GlyphDisplay("•"), offset + marker, offset + marker + 1)
-                                val task = Regex("^\\[([ xX])]\\s+").find(line.drop(bullet))
-                                if (task != null) add(GlyphDisplay(if (task.groupValues[1].isBlank()) "☐" else "☑"), offset + bullet, offset + bullet + 3)
+                                add(GlyphDisplay(if (task.checked) "☑" else "☐"), offset + marker, offset + task.prefixLength)
+                            } else {
+                                val bullet = MarkdownParser.unorderedPrefix(line)
+                                if (bullet != null) {
+                                    val marker = line.indexOfFirst { it !in " \t" }
+                                    add(GlyphDisplay("•"), offset + marker, offset + marker + 1)
+                                }
                             }
                             folded.text.forEachIndexed { at, char ->
                                 if (char == '\u200B' && line.getOrNull(prefix + at) != '\u200B' && cards.none { at in it.start until it.end }) {
@@ -978,6 +961,8 @@ internal class MarkdownInput(context: Context) : EditText(context) {
                         variants(offset, markerEnd) { hidden, add -> if (hidden) add(HiddenSyntax(), markerStart, markerEnd) }
                     }
                 }
+                }
+                fenced = MarkdownSyntaxCore.advanceFenceState(fenced, line)
                 offset = end + 1; index++
             }
             if (staged) {

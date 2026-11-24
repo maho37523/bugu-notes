@@ -398,31 +398,24 @@ fun MarkdownText(
 
 @Composable
 private fun MarkdownCodeBlock(block: MdBlock.Code) {
+    EditorMarkdownCodeCard(block.language.orEmpty().ifBlank { "纯文本" }, block.text)
+}
+
+@Composable
+internal fun EditorMarkdownCodeCard(language: String, code: String, modifier: Modifier = Modifier, onBodyClick: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
-    Surface(
-        color = colors.surfaceContainer,
-        shape = RoundedCornerShape(12.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    ) {
+    Surface(shape = PaperTokens.ShapeSm, color = codeBlockSurface(colors), border = hairlineStroke(subtleBorderColor(colors)),
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column {
-            Row(
-                Modifier.fillMaxWidth().background(colors.surfaceContainerHigh).padding(start = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(block.language ?: "纯文本", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+            Row(Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(language, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                ActionIcon(Icons.Outlined.ContentCopy, "复制代码") { clipboard.setText(AnnotatedString(block.text)) }
+                ActionIcon(Icons.Outlined.ContentCopy, "复制代码") { clipboard.setText(AnnotatedString(code)) }
             }
-            Text(
-                block.text,
-                color = colors.onSurface,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                lineHeight = 19.sp,
-                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-            )
+            val body = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)
+            Text(code, color = colors.onSurface, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                lineHeight = 19.sp, modifier = if (onBodyClick != null) body.clickable(onClick = onBodyClick) else body)
         }
     }
 }
@@ -462,15 +455,12 @@ private fun rememberInlineMarkdown(
     val wikiHandler = rememberUpdatedState(onWikiLink)
     val citationHandler = rememberUpdatedState(onNoteCitation)
     val accessible = rememberUpdatedState(noteCitationAccessible)
-    return remember(text, accent, codeBg, onWikiLink != null, onNoteCitation != null) {
-        inlineMarkdown(
-            text,
-            accent,
-            codeBg,
-            if (onWikiLink == null) null else { target -> wikiHandler.value?.invoke(target) },
-            if (onNoteCitation == null) null else { noteId -> citationHandler.value?.invoke(noteId) },
-            { noteId -> accessible.value(noteId) },
-        )
+    val codeFg = inlineCodeFg(MaterialTheme.colorScheme)
+    return remember(text, accent, codeBg, codeFg, onWikiLink != null, onNoteCitation != null) {
+        inlineMarkdown(text, accent, codeBg, codeFg,
+            onWikiLink = if (onWikiLink == null) null else { target -> wikiHandler.value?.invoke(target) },
+            onNoteCitation = if (onNoteCitation == null) null else { noteId -> citationHandler.value?.invoke(noteId) },
+            noteCitationAccessible = { noteId -> accessible.value(noteId) })
     }
 }
 
@@ -484,6 +474,7 @@ internal fun inlineMarkdown(
     source: String,
     accent: Color,
     codeBg: Color,
+    codeFg: Color = Color.Unspecified,
     onWikiLink: ((String) -> Unit)? = null,
     onNoteCitation: ((String) -> Unit)? = null,
     noteCitationAccessible: (String) -> Boolean = { true },
@@ -491,7 +482,7 @@ internal fun inlineMarkdown(
     hideMarkers: Boolean = false,
 ): AnnotatedString = buildAnnotatedString {
     val linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
-    val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)
+    val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, color = codeFg)
     val chipStyle = SpanStyle(background = codeBg, color = accent)
     val staleStyle = SpanStyle(background = codeBg.copy(alpha = 0.35f), color = accent.copy(alpha = 0.5f))
 
@@ -539,7 +530,11 @@ internal fun inlineMarkdown(
                         appendMarker(token.value.takeWhile { it == '`' })
                         withStyle(codeStyle) { append(code.value) }
                         appendMarker(token.value.takeLastWhile { it == '`' })
-                    } else withStyle(codeStyle) { append(if (showSyntax) token.value else code.value) }
+                    } else withStyle(codeStyle) {
+                        if (!showSyntax) append('\u2009')
+                        append(if (showSyntax) token.value else code.value)
+                        if (!showSyntax) append('\u2009')
+                    }
                 }
                 wiki != null -> {
                     val target = wiki.value.trim()
