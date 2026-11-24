@@ -3,14 +3,14 @@ package com.dspro.android.ui.notes
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import com.dspro.android.ui.PaperDivider
+import com.dspro.android.ui.rememberPaperUndoBarEnter
+import com.dspro.android.ui.rememberPaperUndoBarExit
 import com.dspro.android.ui.paperBackground
 import com.dspro.android.ui.paperPressable
 import com.dspro.android.data.notes.sourceUrl
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -930,8 +930,8 @@ internal fun NoteEditorScreen(
                         undoOverlay = {
                             AnimatedVisibility(
                                 visible = collaboration == null && undoSnapshot != null && appliedRevision == current.revision,
-                                enter = fadeIn(),
-                                exit = fadeOut(),
+                                enter = rememberPaperUndoBarEnter(),
+                                exit = rememberPaperUndoBarExit(),
                             ) {
                                 Surface(shape = RoundedCornerShape(50), color = c.surfaceContainer, shadowElevation = 4.dp) {
                                     Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

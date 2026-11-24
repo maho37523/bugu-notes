@@ -80,9 +80,9 @@ class PaperMotionTokens(
 }
 
 @Composable
-fun rememberPaperMotionTokens(): PaperMotionTokens {
+fun rememberAnimatorScale(): Float {
     val context = LocalContext.current
-    val scale = remember(context) {
+    return remember(context) {
         runCatching {
             Settings.Global.getFloat(
                 context.contentResolver,
@@ -91,6 +91,11 @@ fun rememberPaperMotionTokens(): PaperMotionTokens {
             )
         }.getOrDefault(1f)
     }
+}
+
+@Composable
+fun rememberPaperMotionTokens(): PaperMotionTokens {
+    val scale = rememberAnimatorScale()
     return remember(scale) { PaperMotionTokens(scale) }
 }
 
@@ -177,66 +182,71 @@ fun paperFastVerticalShrink(): ExitTransition {
 }
 
 @Composable
-fun paperTabTransitionSpec(
-    forward: Boolean,
-): AnimatedContentTransitionScope<Boolean>.() -> ContentTransform {
+fun rememberPaperSlideContentSpec(forward: Boolean): AnimatedContentTransitionScope<*>.() -> ContentTransform {
     val motion = rememberPaperMotionTokens()
-    val density = LocalDensity.current
-    val slidePx = with(density) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
-    val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
-    return {
-        if (ms <= 0) {
-            (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = true)
-        } else {
-            val enterOffset = if (forward) slidePx else -slidePx
-            val exitOffset = if (forward) -slidePx else slidePx
-            (fadeIn(tween(ms, easing = FastOutSlowInEasing)) +
-                slideInHorizontally(tween(ms, easing = FastOutSlowInEasing)) { enterOffset }) togetherWith
-                (fadeOut(tween(ms, easing = FastOutSlowInEasing)) +
-                    slideOutHorizontally(tween(ms, easing = FastOutSlowInEasing)) { exitOffset }) using
-                SizeTransform(clip = true)
-        }
+    val slidePx = with(LocalDensity.current) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
+    return remember(forward, motion, slidePx) {
+        { PaperContentTransforms.tab(forward, motion.durationMs(PaperMotionPolicy.STANDARD_MS), slidePx) }
     }
 }
+@Composable fun paperTabTransitionSpec(forward: Boolean) = rememberPaperSlideContentSpec(forward)
 
 @Composable
 fun paperPageTransitionSpec(
     forward: Boolean,
 ): AnimatedContentTransitionScope<String>.() -> ContentTransform {
     val motion = rememberPaperMotionTokens()
-    val density = LocalDensity.current
-    val slidePx = with(density) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
-    val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
-    return {
-        if (ms <= 0) {
-            (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = true)
-        } else {
-            val enterOffset = if (forward) slidePx / 2 else -slidePx / 2
-            val exitOffset = if (forward) -slidePx / 2 else slidePx / 2
-            (fadeIn(tween(ms, easing = FastOutSlowInEasing)) +
-                slideInHorizontally(tween(ms, easing = FastOutSlowInEasing)) { enterOffset }) togetherWith
-                (fadeOut(tween(ms, easing = FastOutSlowInEasing)) +
-                    slideOutHorizontally(tween(ms, easing = FastOutSlowInEasing)) { exitOffset }) using
-                SizeTransform(clip = true)
+    val slidePx = with(LocalDensity.current) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
+    return remember(forward, motion, slidePx) {
+        {
+            val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
+            if (forward) PaperContentTransforms.pagePush(ms, slidePx) else PaperContentTransforms.pagePop(ms, slidePx)
         }
     }
 }
 
 @Composable
-fun rememberChaosCardTransitionSpec(): AnimatedContentTransitionScope<DistillStageKey>.() -> ContentTransform {
+internal fun rememberTopRouteTransitionSpec(): AnimatedContentTransitionScope<TopRouteKey>.() -> ContentTransform {
     val motion = rememberPaperMotionTokens()
-    val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
+    val slidePx = with(LocalDensity.current) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
+    return remember(motion, slidePx) {
+        {
+            val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
+            val fast = motion.durationMs(PaperMotionPolicy.FAST_MS)
+            when (ScreenTransitionPolicy.transitionKind(initialState, targetState)) {
+                TopTransitionKind.None -> PaperContentTransforms.none()
+                TopTransitionKind.Push -> PaperContentTransforms.pagePush(ms, slidePx)
+                TopTransitionKind.Pop -> PaperContentTransforms.pagePop(ms, slidePx)
+                TopTransitionKind.Crossfade -> PaperContentTransforms.crossfade(fast)
+            }
+        }
+    }
+}
+
+@Composable
+fun rememberPaperUndoBarEnter(): EnterTransition {
+    val ms = rememberPaperMotionTokens().durationMs(PaperMotionPolicy.FAST_MS)
+    return if (ms <= 0) EnterTransition.None else fadeIn(tween(ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun rememberPaperUndoBarExit(): ExitTransition {
+    val ms = rememberPaperMotionTokens().durationMs(PaperMotionPolicy.FAST_MS)
+    return if (ms <= 0) ExitTransition.None else fadeOut(tween(ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun rememberChaosCardTransitionSpec(): AnimatedContentTransitionScope<DistillStageKey>.() -> ContentTransform {
+    val ms = rememberPaperMotionTokens().durationMs(PaperMotionPolicy.STANDARD_MS)
     val drift = with(LocalDensity.current) { 4.dp.roundToPx() }
     return remember(ms, drift) {
         {
-            if (ms <= 0) {
-                (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = true)
-            } else {
-                val fade = tween<Float>(durationMillis = ms, easing = FastOutSlowInEasing)
-                val slide = tween<IntOffset>(durationMillis = ms, easing = FastOutSlowInEasing)
+            if (ms <= 0) PaperContentTransforms.none()
+            else {
+                val fade = tween<Float>(ms, easing = FastOutSlowInEasing)
+                val slide = tween<IntOffset>(ms, easing = FastOutSlowInEasing)
                 (fadeIn(fade) + slideInVertically(slide) { drift }) togetherWith
-                    (fadeOut(fade) + slideOutVertically(slide) { -drift }) using
-                    SizeTransform(clip = true)
+                    (fadeOut(fade) + slideOutVertically(slide) { -drift }) using SizeTransform(clip = true)
             }
         }
     }
@@ -253,7 +263,6 @@ fun rememberAnimatedProgress(target: Float): Float {
     ).value
 }
 
-/** Stable key for black-hole card status regions. */
 data class DistillStageKey(
     val active: Boolean,
     val needsAction: Boolean,
@@ -272,20 +281,10 @@ fun rememberLibraryWorkspaceTransitionSpec(
         {
             val tabSwitch = (initialState == "library" && targetState == "chaos") ||
                 (initialState == "chaos" && targetState == "library")
-            if (ms <= 0) {
-                (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = true)
-            } else if (tabSwitch) {
-                val forward = targetState == "chaos"
-                val enterOffset = if (forward) slidePx else -slidePx
-                val exitOffset = if (forward) -slidePx else slidePx
-                val fade = tween<Float>(durationMillis = ms, easing = FastOutSlowInEasing)
-                val slide = tween<IntOffset>(durationMillis = ms, easing = FastOutSlowInEasing)
-                (fadeIn(fade) + slideInHorizontally(slide) { enterOffset }) togetherWith
-                    (fadeOut(fade) + slideOutHorizontally(slide) { exitOffset }) using
-                    SizeTransform(clip = true)
-            } else {
-                val fade = tween<Float>(durationMillis = ms, easing = FastOutSlowInEasing)
-                (fadeIn(fade) togetherWith fadeOut(fade)) using SizeTransform(clip = true)
+            when {
+                ms <= 0 -> PaperContentTransforms.none()
+                tabSwitch -> PaperContentTransforms.tab(targetState == "chaos", ms, slidePx)
+                else -> PaperContentTransforms.crossfade(ms)
             }
         }
     }

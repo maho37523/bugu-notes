@@ -98,7 +98,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DshApp(
@@ -149,6 +148,7 @@ internal fun DshApp(
     var showIdentity by remember { mutableStateOf(false) }
     var editorNavigationGuard by remember { mutableStateOf<((() -> Unit) -> Unit)?>(null) }
     var editingNoteId by remember { mutableStateOf<String?>(null) }
+    var lastEditorNoteId by remember { mutableStateOf<String?>(null) }
     var newNoteDraft by remember { mutableStateOf<com.dspro.android.data.notes.NoteEntity?>(null) }
     var newNoteState by remember { mutableStateOf(com.dspro.android.ui.notes.NewNoteEditorState()) }
     var libraryFilter by rememberSaveable { mutableStateOf(ContentFilter.All) }
@@ -529,7 +529,6 @@ internal fun DshApp(
         } else "当前分组（${inspirationGroup ?: UNCATEGORIZED_WORKSPACE_LABEL}）"
     }
     var showInspirationScope by remember(activeId) { mutableStateOf(false) }
-
     val conversationSettings = if (activeId == 0L) temporarySettings else
         runCatching { ConversationSettings.decode(activeSession.generationSettings) }.getOrDefault(ConversationSettings())
 
@@ -1920,11 +1919,11 @@ internal fun DshApp(
             }
             if (screen != Screen.StandaloneChat) workspaceStatus()
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    !chatLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在恢复工作区…", color = c.muted, style = MaterialTheme.typography.bodySmall)
-                    }
-                    screen == Screen.Trash || screen == Screen.Library || screen == Screen.Archive -> {
+                LaunchedEffect(screen, editingNoteId) { if (screen == Screen.NoteEditor) editingNoteId?.let { lastEditorNoteId = it } }
+                AnimatedContent(ScreenTransitionPolicy.routeKey(chatLoaded, screen), Modifier.fillMaxSize(), rememberTopRouteTransitionSpec(), label = "topRoute") { route ->
+                when (route) {
+                    TopRouteKey.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("正在恢复工作区…", color = c.muted, style = MaterialTheme.typography.bodySmall) }
+                    TopRouteKey.Workspace -> {
                         val workspacePane = when {
                             screen == Screen.Trash -> "trash"
                             screen == Screen.Archive -> "archive"
@@ -2116,7 +2115,7 @@ internal fun DshApp(
                         }
                         }
                     }
-                    screen == Screen.Search -> WorkspaceSearchScreen(
+                    TopRouteKey.Search -> WorkspaceSearchScreen(
                         query = searchQuery,
                         listState = searchListState,
                         onQueryChange = { searchQuery = it },
@@ -2158,7 +2157,7 @@ internal fun DshApp(
                         },
                         onBack = { screen = Screen.Library },
                     )
-                    screen == Screen.Settings -> SettingsScreen(
+                    TopRouteKey.Settings -> SettingsScreen(
                         appearance = appearance,
                         onThemeStyle = appContainer::setThemeStyle,
                         onDarkMode = appContainer::setDarkMode,
@@ -2206,7 +2205,7 @@ internal fun DshApp(
                         onBack = { restoreSettingsDestination(settingsBack) },
                         onMenu = null,
                     )
-                    screen == Screen.Api -> AiModelConnectionScreen(
+                    TopRouteKey.Api -> AiModelConnectionScreen(
                         appContainer = appContainer,
                         configStore = configStore,
                         chatGptAccounts = appContainer.chatGptAccounts,
@@ -2222,7 +2221,7 @@ internal fun DshApp(
                         onMenu = null,
                         expandAsrPanel = expandAsrInConnection,
                     )
-                    screen == Screen.Memory -> MemoryScreen(
+                    TopRouteKey.Memory -> MemoryScreen(
                         projectName = if (showGlobalMemory) null else activeProject?.name,
                         memories = if (showGlobalMemory) globalMemories else memories,
                         onAdd = { text ->
@@ -2235,7 +2234,7 @@ internal fun DshApp(
                         },
                         onBack = { closeScreen() },
                     )
-                    screen == Screen.Projects -> ProjectsScreen(
+                    TopRouteKey.Projects -> ProjectsScreen(
                         projects = projects,
                         activeProjectId = activeProjectId,
                         onSelect = { project -> switchProject(project?.id) },
@@ -2276,9 +2275,9 @@ internal fun DshApp(
                         },
                         onBack = { screen = Screen.Library },
                     )
-                    screen == Screen.NoteEditor -> {
-                        val noteId = checkNotNull(editingNoteId)
-                        key(noteId) {
+                    TopRouteKey.NoteEditor -> {
+                        val noteId = editingNoteId ?: lastEditorNoteId
+                        if (noteId != null) key(noteId) {
                             val editorConversation = remember { EditorConversation() }
                             LaunchedEffect(editorConversation.loadAttempt) {
                                 try {
@@ -2411,7 +2410,7 @@ internal fun DshApp(
                             )
                         }
                     }
-                    screen == Screen.StandaloneChat -> {
+                    TopRouteKey.StandaloneChat -> {
                         val navigationBusy = !draftReady() || validatingNoteDraft || workspaceBusy || backupBusy
                         val chatBusy = navigationBusy || (generationOwner != null && !isStreaming)
                         val tracedNoteIds = remember(messages) {
@@ -2617,6 +2616,7 @@ internal fun DshApp(
                             )
                         }
                     }
+                }
                 }
             }
         }

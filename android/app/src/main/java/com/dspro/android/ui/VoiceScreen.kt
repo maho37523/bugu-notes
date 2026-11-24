@@ -76,20 +76,6 @@ fun VoiceCallOverlay(onEnd: (String) -> Unit) {
         state = "listening"
     }
 
-    val infinite = rememberInfiniteTransition(label = "voice")
-    val pulse by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.045f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulse",
-    )
-    val ringScale by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.16f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "ring",
-    )
-
     val c = Dsh.colors
     Box(Modifier.fillMaxSize().background(c.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
@@ -109,30 +95,7 @@ fun VoiceCallOverlay(onEnd: (String) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val r = size.minDimension * 0.46f * ringScale
-                        drawCircle(c.primary.copy(alpha = 0.33f), radius = r, style = Stroke(width = 1.dp.toPx()))
-                        drawCircle(c.primary.copy(alpha = 0.20f), radius = r * 0.86f, style = Stroke(width = 1.dp.toPx()))
-                    }
-                    Canvas(Modifier.size(170.dp)) {
-                        val radius = size.minDimension * 0.46f * pulse
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    c.onPrimary,
-                                    c.primary,
-                                    c.primary.copy(alpha = 0.76f),
-                                    c.primaryContainer,
-                                ),
-                                center = Offset(size.width * 0.36f, size.height * 0.3f),
-                                radius = radius * 1.2f,
-                            ),
-                            radius = radius,
-                        )
-                        drawCircle(c.onPrimary.copy(alpha = 0.15f), radius = radius * 0.82f, style = Stroke(1.dp.toPx()))
-                    }
-                }
+                if (rememberAnimatorScale() <= 0f) VoiceOrb(c, 1.0225f, 1.04f) else VoiceOrbAnimated(c)
                 Spacer(Modifier.height(20.dp))
                 Text(status, color = c.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(5.dp))
@@ -250,6 +213,30 @@ private fun VoiceControl(
         }
         Spacer(Modifier.height(6.dp))
         Text(label, color = c.onSurfaceVariant, fontSize = 8.5.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun VoiceOrbAnimated(c: DshPalette) {
+    val infinite = rememberInfiniteTransition(label = "voice")
+    val pulse by infinite.animateFloat(1f, 1.045f, infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse")
+    val ringScale by infinite.animateFloat(0.92f, 1.16f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "ring")
+    VoiceOrb(c, pulse, ringScale)
+}
+
+@Composable
+private fun VoiceOrb(c: DshPalette, pulse: Float, ringScale: Float) {
+    Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.minDimension * 0.46f * ringScale
+            drawCircle(c.primary.copy(alpha = 0.33f), radius = r, style = Stroke(width = 1.dp.toPx()))
+            drawCircle(c.primary.copy(alpha = 0.20f), radius = r * 0.86f, style = Stroke(width = 1.dp.toPx()))
+        }
+        Canvas(Modifier.size(170.dp)) {
+            val radius = size.minDimension * 0.46f * pulse
+            drawCircle(Brush.radialGradient(listOf(c.onPrimary, c.primary, c.primary.copy(alpha = 0.76f), c.primaryContainer), Offset(size.width * 0.36f, size.height * 0.3f), radius * 1.2f), radius = radius)
+            drawCircle(c.onPrimary.copy(alpha = 0.15f), radius = radius * 0.82f, style = Stroke(1.dp.toPx()))
+        }
     }
 }
 
