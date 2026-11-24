@@ -115,21 +115,23 @@ internal fun MainTopBar(
                     }
                 }
             } else {
+                val innerWidthDp = (maxWidth - PaperTokens.ScreenPadding * 2).value
+                val segmentWidth = PaperTokens.topBarSegmentWidthDp(innerWidthDp)
                 Box(Modifier.fillMaxSize()) {
                     DshIconButton(Icons.Outlined.Menu, "打开侧边栏", onOpenDrawer,
-                        modifier = Modifier.align(Alignment.CenterStart), size = 44.dp, iconSize = 22.dp,
+                        modifier = Modifier.align(Alignment.CenterStart), size = 40.dp, iconSize = 22.dp,
                         tint = colors.paperSecondaryText, paperPress = true)
                     PaperSegmentedControl(
                         options = listOf("笔记", "黑洞"),
                         selectedIndex = if (blackHole) 1 else 0,
                         onSelected = { index -> onModeChange(index == 1) },
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier.align(Alignment.Center).width(segmentWidth.dp),
                         height = 36.dp,
                     )
                     Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-                        DshIconButton(Icons.Outlined.Search, "搜索当前工作区", onSearch, size = 44.dp, iconSize = 22.dp,
+                        DshIconButton(Icons.Outlined.Search, "搜索当前工作区", onSearch, size = 40.dp, iconSize = 22.dp,
                             tint = colors.paperSecondaryText, paperPress = true)
-                        DshIconButton(Icons.Outlined.CheckBox, "多选", onSelect, size = 44.dp, iconSize = 22.dp,
+                        DshIconButton(Icons.Outlined.CheckBox, "多选", onSelect, size = 40.dp, iconSize = 22.dp,
                             tint = colors.paperSecondaryText, paperPress = true)
                     }
                 }

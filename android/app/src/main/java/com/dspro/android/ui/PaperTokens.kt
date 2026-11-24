@@ -9,7 +9,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 object PaperTokens {
@@ -33,8 +32,11 @@ object PaperTokens {
     val PillShape = CircleShape
 
     val Divider = 0.5.dp
-    val Hairline = 0.75.dp
+    val Hairline = 0.5.dp
     val FocusBorder = 1.25.dp
+
+    fun topBarSegmentWidthDp(barInnerWidthDp: Float): Float =
+        (barInnerWidthDp - 176f).coerceIn(108f, 152f)
 }
 
 @Stable
@@ -47,11 +49,7 @@ fun Modifier.focusBorder(color: Color, shape: Shape) = border(PaperTokens.FocusB
 fun hairlineStroke(color: Color) = BorderStroke(PaperTokens.Hairline, color)
 
 @Stable
-fun subtleBorderColor(scheme: ColorScheme): Color {
-    val dark = scheme.background.luminance() < 0.5f
-    val alpha = if (dark) 0.48f else 0.38f
-    return scheme.outlineVariant.copy(alpha = alpha)
-}
+fun subtleBorderColor(scheme: ColorScheme): Color = scheme.outlineVariant
 
 @Stable
 fun cardBorder(scheme: ColorScheme, selected: Boolean): BorderStroke =

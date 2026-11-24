@@ -188,10 +188,10 @@ internal fun ChaosModeScreen(
                         maxLines = 4,
                         shape = PaperTokens.ShapeMd,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colors.onBackground.copy(alpha = 0.035f),
-                            unfocusedContainerColor = colors.onBackground.copy(alpha = 0.025f),
+                            focusedContainerColor = colors.surfaceContainerLow,
+                            unfocusedContainerColor = colors.surfaceContainerLow,
                             unfocusedBorderColor = fieldBorder,
-                            focusedBorderColor = colors.primary.copy(alpha = 0.7f),
+                            focusedBorderColor = colors.primary.copy(alpha = 0.6f),
                         ),
                     )
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

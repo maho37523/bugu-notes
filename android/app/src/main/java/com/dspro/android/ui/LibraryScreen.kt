@@ -185,7 +185,8 @@ internal fun LibraryScreen(
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().background(c.main)) {
             LibraryFilters(filter, onFilter)
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (folderId != null) item(key = "folder-breadcrumb") {
                     val path = buildList {
                         var current = folderId?.let(foldersById::get)
@@ -208,7 +209,7 @@ internal fun LibraryScreen(
                 }
                 items(visibleFolders, key = { "folder:${it.id}" }, contentType = { "folder" }) { folder ->
                     val folderActions = if (folder.archivedAt == null) listOf(ContentAction.Rename, ContentAction.MoveFolder, ContentAction.Archive, ContentAction.Trash) else listOf(ContentAction.Unarchive, ContentAction.Trash)
-                    LibraryRow(icon = { Icon(Icons.Outlined.Folder, null) }, title = folder.name, subtitle = if (isArchived(folder.id)) "已归档文件夹" else "文件夹", onOpen = { onFolder(folder.id) }, actions = folderActions, action = { onFolderAction(folder, it) })
+                    LibraryRow(icon = { Icon(Icons.Outlined.Folder, null) }, title = folder.name, subtitle = if (isArchived(folder.id)) "已归档文件夹" else "文件夹", onOpen = { onFolder(folder.id) }, actions = folderActions, action = { onFolderAction(folder, it) }, paperCard = true, compactCard = true)
                 }
                 items(visibleNotes, key = { "note:${it.id}" }, contentType = { "note" }) { note ->
                     val restore = if (section == LibrarySection.Trash) ContentAction.Restore else ContentAction.Unarchive
@@ -234,6 +235,8 @@ internal fun LibraryScreen(
                         action = { onNoteAction(note, it) },
                         restoreAction = if (selection.active) null else { { onNoteAction(note, restore) } },
                         restoreLabel = actionLabel(restore),
+                        paperCard = true,
+                        compactCard = true,
                     )
                 }
                 items(visibleChats, key = { "chat:${it.id}" }, contentType = { "chat" }) { session ->
@@ -415,12 +418,13 @@ private fun FolderTree(
         }
     }
     Column(modifier.background(c.main)) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, top = PaperTokens.CompactPadding, bottom = 88.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, top = PaperTokens.CompactPadding, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!selection.active && recentNoteTitle != null) item(key = "recent-note") {
                 val scheme = MaterialTheme.colorScheme
-                Surface(onClick = onResumeNote, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    shape = PaperTokens.ShapeSm, color = scheme.surfaceContainerLow, border = cardBorder(scheme, false)) {
-                    Row(Modifier.heightIn(min = 40.dp).padding(horizontal = PaperTokens.CompactPadding, vertical = 6.dp),
+                Surface(onClick = onResumeNote, modifier = Modifier.fillMaxWidth(),
+                    shape = PaperTokens.ShapeMd, color = scheme.surfaceContainerLow, border = cardBorder(scheme, false)) {
+                    Row(Modifier.heightIn(min = 42.dp).padding(horizontal = PaperTokens.CompactPadding, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Description, null, Modifier.size(16.dp), tint = c.muted)
                         Text("继续笔记 · $recentNoteTitle", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -452,9 +456,13 @@ private fun FolderTree(
                     var menu by remember(folder.id) { mutableStateOf(false) }
                     val scheme = MaterialTheme.colorScheme
                     val indent = if (depth <= 0) 0.dp else (depth.coerceAtMost(6) * 12).dp
-                    Row(Modifier.fillMaxWidth().padding(start = indent).heightIn(min = 44.dp).clip(PaperTokens.ShapeSm)
-                        .then(if (selectedId == folder.id) Modifier.background(scheme.surfaceContainerLow) else Modifier)
-                        .clickable(enabled = !selection.active, onClick = toggle).semantics { contentDescription = "${folder.name}，层级 ${depth + 1}${if (selectedId == folder.id) "，当前位置" else ""}" },
+                    val folderSelected = selectedId == folder.id
+                    val folderShape = PaperTokens.ShapeMd
+                    val folderStroke = cardBorder(scheme, folderSelected)
+                    Row(Modifier.fillMaxWidth().padding(start = indent).heightIn(min = 50.dp).clip(folderShape)
+                        .background(scheme.surfaceContainerLow, folderShape)
+                        .border(folderStroke, folderShape)
+                        .clickable(enabled = !selection.active, onClick = toggle).semantics { contentDescription = "${folder.name}，层级 ${depth + 1}${if (folderSelected) "，当前位置" else ""}" },
                         verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = toggle, enabled = !selection.active, modifier = Modifier.size(48.dp)) {
                             Icon(if (folder.id in expandedIds) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, if (hasChildren) "${folder.name}，${if (folder.id in expandedIds) "折叠" else "展开"}" else "打开 ${folder.name}", tint = c.subtle, modifier = Modifier.size(18.dp))
@@ -505,7 +513,7 @@ private fun LibraryRow(
         label = "libraryRowBorder",
     )
     val frame = when {
-        paperCard -> Modifier.background(colors.surfaceContainerLowest, shape).border(stroke.width, borderColor, shape)
+        paperCard -> Modifier.background(colors.surfaceContainerLow, shape).border(stroke.width, borderColor, shape)
         cardSelected -> Modifier.focusBorder(borderColor, shape)
         else -> Modifier
     }
@@ -514,8 +522,8 @@ private fun LibraryRow(
         onPreview != null -> onPreview
         else -> ({ menu = true })
     }
-    Row(modifier.fillMaxWidth().padding(vertical = if (paperCard) 5.dp else 0.dp)
-        .heightIn(min = if (compactCard) 44.dp else 48.dp).clip(shape).then(frame)
+    Row(modifier.fillMaxWidth()
+        .heightIn(min = if (compactCard) 50.dp else 48.dp).clip(shape).then(frame)
         .semantics { selected?.let { this.selected = it } }
         .combinedClickable(onClick = onOpen, onLongClick = longClick)
         .then(if (paperCard) Modifier.padding(if (compactCard) 12.dp else PaperTokens.ScreenPadding) else Modifier.padding(start = 10.dp)),

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -106,22 +108,23 @@ internal fun PaperSegmentedControl(
     selectedIndex: Int,
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 35.dp,
+    height: Dp = 36.dp,
 ) {
     require(options.size in 2..3) { "PaperSegmentedControl supports 2–3 options" }
     val scheme = MaterialTheme.colorScheme
     val motion = rememberPaperMotionTokens()
-    val trackColor = scheme.surfaceContainerHigh.copy(alpha = 0.65f)
     val borderColor = subtleBorderColor(scheme)
+    val trackBorder = BorderStroke(PaperTokens.Hairline, borderColor)
     val sliderShape = RoundedCornerShape(height / 2)
+    val sliderFill = if (scheme.background.luminance() < 0.5f) scheme.surfaceContainerHigh else scheme.surface
     val animMs = motion.durationMs(PaperMotionPolicy.FAST_MS)
     BoxWithConstraints(
         modifier
             .height(height)
-            .widthIn(min = 112.dp)
+            .widthIn(min = 108.dp)
             .clip(PaperTokens.PillShape)
             .background(scheme.surfaceContainer)
-            .hairlineBorder(borderColor, PaperTokens.PillShape)
+            .border(trackBorder, PaperTokens.PillShape)
             .selectableGroup()
             .semantics { contentDescription = options.joinToString("，") },
     ) {
@@ -136,10 +139,10 @@ internal fun PaperSegmentedControl(
                 .offset(x = sliderOffset)
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .padding(2.dp)
+                .padding(3.dp)
                 .clip(sliderShape)
-                .background(scheme.surface)
-                .hairlineBorder(borderColor.copy(alpha = borderColor.alpha * 0.85f), sliderShape),
+                .background(sliderFill)
+                .border(BorderStroke(PaperTokens.Hairline, borderColor), sliderShape),
         )
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             options.forEachIndexed { index, label ->
@@ -229,7 +232,7 @@ internal fun LibraryWorkspaceHeader(
                             .clip(capsule)
                             .then(
                                 if (selected) {
-                                    Modifier.background(scheme.secondaryContainer.copy(alpha = 0.65f))
+                                    Modifier.background(scheme.secondaryContainer.copy(alpha = 0.55f))
                                 } else {
                                     Modifier
                                 },
@@ -242,7 +245,8 @@ internal fun LibraryWorkspaceHeader(
                             label,
                             maxLines = 1,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) scheme.paperAccentText else scheme.onSurfaceVariant,
                         )
                     }
                 }

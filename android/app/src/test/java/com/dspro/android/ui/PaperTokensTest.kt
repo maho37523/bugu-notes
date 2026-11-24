@@ -1,5 +1,8 @@
 package com.dspro.android.ui
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,6 +18,7 @@ class PaperTokensTest {
 
     @Test
     fun strokeWidthsStayWithinPaperScale() {
+        assertEquals(0.5f, PaperTokens.Hairline.value, 0.001f)
         assertTrue(PaperTokens.Divider <= PaperTokens.Hairline)
         assertTrue(PaperTokens.Hairline < PaperTokens.FocusBorder)
         assertTrue(PaperTokens.Hairline < 1.dp)
@@ -28,10 +32,36 @@ class PaperTokensTest {
 
     @Test
     fun borderStrokesKeepHairlineAndFocusWidths() {
-        val scheme = androidx.compose.material3.darkColorScheme()
+        val scheme = darkColorScheme()
         val relaxed = cardBorder(scheme, selected = false)
         val focused = cardBorder(scheme, selected = true)
         assertEquals(PaperTokens.Hairline, relaxed.width)
         assertEquals(PaperTokens.FocusBorder, focused.width)
+    }
+
+    @Test
+    fun subtleBorderColorPreservesLowAlphaOutlineVariant() {
+        val original = Color(0x1224221F)
+        val scheme = lightColorScheme(outlineVariant = original)
+        assertEquals(original, subtleBorderColor(scheme))
+        assertTrue(subtleBorderColor(scheme).alpha <= 0.10f)
+    }
+
+    @Test
+    fun topBarSegmentWidthClearsMenuAndActions() {
+        fun sideInset(inner: Float, seg: Float) = (inner - seg) / 2f
+        fun trailingGap(inner: Float, seg: Float) = inner - (inner + seg) / 2f
+
+        val seg288 = PaperTokens.topBarSegmentWidthDp(288f)
+        assertTrue(sideInset(288f, seg288) >= 40f)
+        assertTrue(trailingGap(288f, seg288) >= 84f)
+
+        val seg328 = PaperTokens.topBarSegmentWidthDp(328f)
+        assertTrue(sideInset(328f, seg328) >= 84f)
+        assertTrue(trailingGap(328f, seg328) >= 84f)
+
+        val seg380 = PaperTokens.topBarSegmentWidthDp(380f)
+        assertTrue(sideInset(380f, seg380) >= 84f)
+        assertTrue(trailingGap(380f, seg380) >= 84f)
     }
 }
