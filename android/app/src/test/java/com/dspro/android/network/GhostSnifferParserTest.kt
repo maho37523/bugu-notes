@@ -40,6 +40,15 @@ class GhostSnifferParserTest {
         assertNull(GhostSnifferParser.parse("null", SocialPlatform.XHS, page))
     }
 
+    @Test fun keepsVideoPostMarkerInSnapshotPayloadForDownstreamGate() {
+        val json = """{"title":"标题","description":"#标签","isVideoPost":true,"videoStreamUrl":"","imageUrls":["https://img.xhscdn.com/n/1.jpg"]}"""
+        val page = "https://www.xiaohongshu.com/explore/id"
+        val parsed = requireNotNull(GhostSnifferParser.parse(json, SocialPlatform.XHS, page))
+        assertEquals("标题", parsed.title)
+        assertNull(parsed.videoStreamUrl)
+        assertEquals(listOf("https://img.xhscdn.com/n/1.jpg"), parsed.imageUrls)
+    }
+
     @Test fun identifiesLoginWallWithoutTreatingItAsAuthoredText() {
         for (keyword in listOf("登录后查看", "验证码", "滑动拼图")) {
             val json = """{"title":"小红书","description":"平台默认文案","wallText":"请完成$keyword"}"""

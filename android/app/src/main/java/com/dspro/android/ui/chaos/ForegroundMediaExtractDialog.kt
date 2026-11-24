@@ -64,14 +64,8 @@ import java.util.concurrent.atomic.AtomicReference
 private const val DEFAULT_EXTRACT_TIMEOUT_MS = 20_000L
 private const val CHALLENGE_EXTRACT_TIMEOUT_MS = 90_000L
 private const val GENTLE_HINT_DELAY_MS = 10_000L
-private const val AUDIO_SNAPSHOT_JS = """(function() {
-    var audio = document.querySelector('audio');
-    var flags = /付费试听|购买后收听|订阅后收听|登录后收听|subscribers only/i;
-    return JSON.stringify({
-        restricted: !!(audio && audio.mediaKeys) || flags.test((document.body && document.body.innerText || '').slice(0, 12000)),
-        src: audio ? (audio.currentSrc || audio.src || '') : ''
-    });
-})()"""
+private const val AUDIO_SNAPSHOT_JS =
+    """(function(){var audio=document.querySelector('audio');var flags=/付费试听|购买后收听|订阅后收听|登录后收听|subscribers only/i;return JSON.stringify({restricted:!!(audio&&audio.mediaKeys)||flags.test((document.body&&document.body.innerText||'').slice(0,12000)),src:audio?(audio.currentSrc||audio.src||''):''});})()"""
 
 @Composable
 internal fun ForegroundMediaExtractDialog(
@@ -97,7 +91,8 @@ internal fun ForegroundMediaExtractDialog(
     var challenge by remember(pageUrl) { mutableStateOf(false) }
     var gentleHint by remember(pageUrl) { mutableStateOf(false) }
     var timedOut by remember(pageUrl) { mutableStateOf(false) }
-
+    var waitingForVideoStream by remember(pageUrl) { mutableStateOf(false) }
+    val pendingVideoMeta = remember(pageUrl) { AtomicReference<String?>(null) }
     fun release(rendererGone: Boolean = false) {
         val view = web ?: return
         web = null
@@ -123,9 +118,10 @@ internal fun ForegroundMediaExtractDialog(
                     url, cookie, view.settings.userAgentString, referer,
                 ).headers
             }.orEmpty()
+            val extractJson = pageExtractJson ?: PlatformMediaSniffer.mergePendingVideoMeta(pendingVideoMeta.get(), streamUrl)
             CookieManager.getInstance().flush()
             release()
-            deliver(DirectMediaPayload(pageUrl, streamUrl, cookie, headers, pageExtractJson))
+            deliver(DirectMediaPayload(pageUrl, streamUrl, cookie, headers, extractJson))
         }
     }
 
@@ -181,11 +177,14 @@ internal fun ForegroundMediaExtractDialog(
                 }
                 if (podcast == null && platform == SocialPlatform.XHS) {
                     val sniffed = GhostSnifferParser.parse(snapshot, platform, currentPage)
+                    val xhs = PlatformMediaSniffer.parseXhsPageSnapshot(snapshot)
                     when {
                         sniffed?.hitLoginWall == true -> Unit
-                        sniffed?.videoStreamUrl != null -> capture(sniffed.videoStreamUrl, snapshot)
-                        sniffed != null && (sniffed.imageUrls.isNotEmpty() || sniffed.description.isNotBlank()) ->
-                            capture(pageExtractJson = snapshot)
+                        PlatformMediaSniffer.isHttpMediaUrl(sniffed?.videoStreamUrl) -> capture(sniffed?.videoStreamUrl, snapshot)
+                        xhs?.isVideoPost == true -> {
+                            pendingVideoMeta.compareAndSet(null, snapshot); waitingForVideoStream = true
+                        }
+                        xhs != null && PlatformMediaSniffer.xhsMayCaptureImageSnapshot(xhs) -> capture(pageExtractJson = snapshot)
                         else -> Unit
                     }
                 } else if (podcast == null && platform != null) {
@@ -208,8 +207,8 @@ internal fun ForegroundMediaExtractDialog(
 
     val statusBanner = when {
         challenge -> "检测到平台验证或登录墙，请在下方划过验证，通过后将自动继续抓取"
-        gentleHint || timedOut ->
-            "尚未抓到视频流：可在下方点击播放，或一键从相册/文件导入本地视频"
+        waitingForVideoStream -> "检测到视频，正在捕获视频流（如未播放请轻点画面）…"
+        gentleHint || timedOut -> "尚未抓到视频流：可在下方点击播放，或一键从相册/文件导入本地视频"
         else -> "页面加载或起播后自动捕获，如遇验证请手动完成"
     }
 
@@ -271,8 +270,9 @@ internal fun ForegroundMediaExtractDialog(
                                                         platform, url, contentType, null, destination,
                                                     )
                                                     if (sniffed == StreamKind.VIDEO) {
-                                                        capture(url)
-                                                    } else PlatformMediaResolver.networkVideoUrl(platform, url)?.let { capture(it) }
+                                                        capture(url, pendingVideoMeta.get())
+                                                    } else PlatformMediaResolver.networkVideoUrl(platform, url)
+                                                        ?.let { capture(it, pendingVideoMeta.get()) }
                                                 } else {
                                                     val uri = webUri(url)
                                                     val destination = request.requestHeaders.entries.firstOrNull {

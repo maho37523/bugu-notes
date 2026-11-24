@@ -1,6 +1,7 @@
 package com.dspro.android.media
 
 import com.dspro.android.domain.media.MediaSource
+import com.dspro.android.network.PlatformMediaSniffer
 import com.dspro.android.network.SocialPlatform
 import com.dspro.android.network.hasLoginCookie
 import com.dspro.android.network.hostWithin
@@ -284,7 +285,7 @@ internal class PlatformMediaResolver(
         // Consume string literals first so a post containing ":undefined" is preserved verbatim.
         private val undefined = Regex(""""(?:\\.|[^"\\])*"|([:\[,])\s*undefined\b""")
         private val htmlVideoType = Regex(
-            """<meta\b(?=[^>]*\b(?:property|name)\s*=\s*["']og:type["'])(?=[^>]*\bcontent\s*=\s*["'][^"']*video)[^>]*>""",
+            """<meta\b(?=[^>]*\b(?:property|name)\s*=\s*["']og:type["'])(?=[^>]*\bcontent\s*=\s*["'][^"']*video)[^>]*>|<meta\b[^>]*\bproperty\s*=\s*["']og:video""",
             RegexOption.IGNORE_CASE,
         )
         private val noWatermark = Regex("""(/)playwm(?=[/?#]|$)""")
@@ -322,7 +323,9 @@ internal class PlatformMediaResolver(
             }, platform)
             val stream = videoUrlFromJson(note, platform)
             val video = stream != null || note.string("type").equals("video", ignoreCase = true) ||
-                findValuesByKey(note, "video").any { it != JSONObject.NULL } || htmlVideoType.containsMatchIn(html)
+                findValuesByKey(note, "video").any { it != JSONObject.NULL } ||
+                findValuesByKey(note, "stream").any { it != JSONObject.NULL } ||
+                htmlVideoType.containsMatchIn(html)
             val kind = if (video) ResolvedMediaType.VIDEO else ResolvedMediaType.IMAGE_POST
             val anchored = ResolvedMedia(kind, note.string("title"), note.string("desc"), coverUrl = images.firstOrNull())
             return when {
@@ -391,17 +394,9 @@ internal class PlatformMediaResolver(
         }
 
         private fun videoUrlFromJson(root: JSONObject, platform: SocialPlatform): String? {
-            fun strings(key: String) = findValuesByKey(root, key).filterIsInstance<String>()
+            fun resolved(raw: String) = mediaUrl(raw, platform)
             return when (platform) {
-                SocialPlatform.XHS -> {
-                    val original = strings("originVideoKey").mapNotNull { raw ->
-                        val key = raw.trim().trimStart('/')
-                        if (key.isNotBlank() && "://" !in key) mediaUrl("https://sns-video-bd.xhscdn.com/$key", platform)
-                        else null
-                    }.firstOrNull()
-                    original ?: (strings("masterUrl") + findValuesByKey(root, "backupUrls").filterIsInstance<JSONArray>()
-                        .flatMap { it.strings().asSequence() }).firstNotNullOfOrNull { mediaUrl(it, platform) }
-                }
+                SocialPlatform.XHS -> PlatformMediaSniffer.xhsSsrVideoUrl(root, ::resolved)
                 SocialPlatform.DOUYIN -> findValuesByKey(root, "play_addr").filterIsInstance<JSONObject>()
                     .flatMap { findValuesByKey(it, "url_list").filterIsInstance<JSONArray>() }
                     .flatMap { it.strings().asSequence() }
@@ -427,8 +422,9 @@ internal class PlatformMediaResolver(
             if (raw.startsWith("blob:", ignoreCase = true)) return null
             val uri = webUri(raw)?.takeIf(platform::acceptsResource) ?: return null
             val path = uri.path.orEmpty().lowercase()
-            val xhsVideo = uri.hostWithin("xhscdn.com") &&
-                (uri.host.orEmpty().startsWith("sns-video") || path.contains("/video/") || path.contains("/stream/"))
+            val xhsVideo = uri.hostWithin("xhscdn.com") && !path.contains("sns-webpic") &&
+                (uri.host.orEmpty().startsWith("sns-video") || path.contains("spectrum") ||
+                    path.contains("/video/") || path.contains("/stream/") || path.endsWith(".mp4"))
             val host = uri.host.orEmpty().lowercase(Locale.ROOT)
             val douyinVideo = uri.hostWithin("douyinvod.com") || uri.hostWithin("zjcdn.com") ||
                 host.contains("bytevcloud") ||

@@ -9,6 +9,9 @@ import com.dspro.android.data.DeepSeekClient
 import com.dspro.android.data.DistillCompletion
 import com.dspro.android.data.notes.NoteEntity
 import com.dspro.android.domain.media.MediaSource
+import com.dspro.android.media.asr.LocalMediaTranscriptProvider
+import com.dspro.android.media.asr.LocalTranscriptResult
+import com.dspro.android.media.asr.UnifiedTranscriptRouter
 import com.dspro.android.distill.NoteDistillTasks
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -289,6 +292,49 @@ class VideoDistillerTest {
         assertEquals(2, peak)
         assertEquals(1, reduces)
         assertFalse("第 1 段" in result.derived.toMarkdown())
+    }
+
+    @Test fun xhsVideoPostWithoutStreamFailsInsteadOfImageFallback() = runBlocking {
+        val page = "https://www.xiaohongshu.com/explore/fixture"
+        val entry = note.copy(content = page)
+        var calls = 0
+        val extractJson = """{
+            "title":"封面标题","description":"#热词","isVideoPost":true,
+            "imageUrls":["https://img.xhscdn.com/n/1.jpg"],"videoStreamUrl":""
+        }"""
+        val distiller = VideoDistiller({ config }, { error("unexpected metadata fallback") },
+            resolve = { error("page resolve must not run") },
+            prepareVisuals = { _, _, _ ->
+                calls++
+                DistillVisuals(imageCollage = files.newFile("should-not-run.jpg"))
+            },
+            complete = { _, _, _, _, _, _ -> calls++; DistillCompletion(draft) })
+        val blocked = distiller.distill(entry, page, DirectMediaPayload(page, pageExtractJson = extractJson))
+        assertTrue(blocked is ChaosDistillResult.Failed)
+        assertTrue((blocked as ChaosDistillResult.Failed).error.contains("未捕获到可下载视频流"))
+        assertEquals(0, calls)
+    }
+
+    @Test fun xhsDirectVideoStreamEntersDownloadPipeline() = runBlocking {
+        val page = "https://www.xiaohongshu.com/explore/fixture"
+        val mediaUrl = "https://sns-video-bd.xhscdn.com/fixture.mp4"
+        val extractJson = """{"title":"标题","description":"正文","isVideoPost":true,"videoStreamUrl":"$mediaUrl"}"""
+        var downloaded = false
+        val distiller = VideoDistiller({ config }, { error("unexpected metadata fallback") },
+            resolve = { error("page resolve must not run") },
+            downloadTrack = { source, _, _ ->
+                downloaded = true
+                assertEquals(mediaUrl, source.url)
+                files.newFile("foreground.mp4")
+            },
+            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("foreground.jpg"))) },
+            encodeImage = { _, _ -> "evidence" },
+            transcriptRouter = UnifiedTranscriptRouter(
+                LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
+            ),
+            complete = { _, _, _, _, _, _ -> DistillCompletion(draft) })
+        assertTrue(distiller.distill(note.copy(content = page), page, DirectMediaPayload(page, pageExtractJson = extractJson)) is ChaosDistillResult.Done)
+        assertTrue(downloaded)
     }
 
     @Test fun foregroundStateGatesAiAndTheDirectPayloadSkipsPageResolution() = runBlocking {

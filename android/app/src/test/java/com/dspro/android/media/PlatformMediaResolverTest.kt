@@ -224,6 +224,35 @@ class PlatformMediaResolverTest {
         assertTrue(broken.failure?.message.orEmpty().contains("域名不可达"))
     }
 
+    @Test fun xiaohongshuStreamCodecPriorityAndVideoWithoutUrlNeedsForeground() {
+        val h264First = xhsHtml("video", """
+            "video":{"media":{"stream":{"h264":[{"masterUrl":"https://sns-video.xhscdn.com/h264.mp4"}],
+            "h265":[{"masterUrl":"https://sns-video.xhscdn.com/h265.mp4"}]}}},
+            "consumer":{"originVideoKey":"stream/key.mp4"}
+        """.trimIndent())
+        assertEquals(
+            "https://sns-video.xhscdn.com/h264.mp4",
+            PlatformMediaResolver.parseXiaohongshu(h264First, "fixture").video?.url,
+        )
+        val originBeforeH265 = xhsHtml("video", """
+            "video":{"media":{"stream":{"h265":[{"masterUrl":"https://sns-video.xhscdn.com/h265-only.mp4"}]}}},
+            "consumer":{"originVideoKey":"stream/preferred.mp4"}
+        """.trimIndent())
+        assertEquals(
+            "https://sns-video-bd.xhscdn.com/stream/preferred.mp4",
+            PlatformMediaResolver.parseXiaohongshu(originBeforeH265, "fixture").video?.url,
+        )
+        val backup = xhsHtml("video", """
+            "video":{"media":{"stream":{"h264":[{"backupUrls":["https://sns-video.xhscdn.com/backup.mp4"]}]}}}
+        """.trimIndent())
+        assertEquals(
+            "https://sns-video.xhscdn.com/backup.mp4",
+            PlatformMediaResolver.parseXiaohongshu(backup, "fixture").video?.url,
+        )
+        val videoOnly = xhsHtml("video", """"imageList":[{"urlDefault":"https://sns-img.xhscdn.com/cover.jpg"}]""")
+        assertEquals(ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT, PlatformMediaResolver.parseXiaohongshu(videoOnly, "fixture").mediaType)
+    }
+
     @Test fun xiaohongshuPrefersOriginKeyAndScopesSearchToTheSharedNote() {
         val html = xhsHtml("video", """
             "video":{"media":{"stream":[{"masterUrl":"https://sns-video.xhscdn.com/fallback.mp4"}]},
@@ -263,6 +292,11 @@ class PlatformMediaResolverTest {
         assertNull(PlatformMediaResolver.networkVideoUrl(platform, "https://douyinvod.com.fixture.invalid/foreign.mp4"))
         assertNull(PlatformMediaResolver.networkVideoUrl(platform, "blob:https://www.douyin.com/temporary"))
         assertNull(PlatformMediaResolver.networkVideoUrl(SocialPlatform.XHS, "https://sns-img.xhscdn.com/cover.jpg"))
+        assertNull(PlatformMediaResolver.networkVideoUrl(SocialPlatform.XHS, "https://sns-webpic.xhscdn.com/2024/cover.avif"))
+        assertEquals(
+            "https://sns-video-bd.xhscdn.com/spectrum/stream",
+            PlatformMediaResolver.networkVideoUrl(SocialPlatform.XHS, "https://sns-video-bd.xhscdn.com/spectrum/stream"),
+        )
         assertEquals("https://v.douyinvod.com/real.mp4", PlatformMediaResolver.networkVideoUrl(platform, "https://v.douyinvod.com/real.mp4"))
         assertEquals(
             "https://v.zjcdn.com/synthetic.mp4",

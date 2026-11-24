@@ -29,6 +29,7 @@ import com.dspro.android.media.asr.TranscriptFingerprint
 import com.dspro.android.media.asr.UnifiedTranscriptRouter
 import com.dspro.android.network.DouyinXhsShareUrls
 import com.dspro.android.network.GhostSnifferParser
+import com.dspro.android.network.PlatformMediaSniffer
 import com.dspro.android.network.SocialPlatform
 import com.dspro.android.network.StreamKind
 import com.dspro.android.network.StreamUrlClassifier
@@ -40,6 +41,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import org.json.JSONObject
 
 internal data class DistillVisuals(
     val subtitleWalls: List<File> = emptyList(),
@@ -177,39 +179,32 @@ internal class VideoDistiller(
             direct != null -> {
                 require(direct.pageUrl == url && platform != null) { "原始链接已变更，请重新提取" }
                 val sniffed = direct.pageExtractJson?.let { GhostSnifferParser.parse(it, platform, direct.pageUrl) }
-                if (sniffed != null && sniffed.imageUrls.isNotEmpty() && sniffed.videoStreamUrl == null) {
-                    ResolvedMedia(
-                        ResolvedMediaType.IMAGE_POST,
-                        sniffed.title,
-                        sniffed.description,
-                        imageUrls = sniffed.imageUrls,
+                val isVideoPost = direct.pageExtractJson?.let { payload ->
+                    runCatching { JSONObject(payload).optBoolean("isVideoPost") }.getOrDefault(false)
+                } ?: false
+                val stream = (sniffed?.videoStreamUrl?.takeIf { PlatformMediaSniffer.isHttpMediaUrl(it) }
+                    ?: direct.videoUrl)?.let {
+                    PlatformMediaResolver.capturedMedia(
+                        platform, it, direct.cookie, direct.pageUrl, direct.captureHeaders,
                     )
-                } else if (sniffed != null && sniffed.title.isNotBlank()) {
-                    val stream = sniffed.videoStreamUrl?.let {
-                        PlatformMediaResolver.capturedMedia(
-                            platform, it, direct.cookie, direct.pageUrl, direct.captureHeaders,
-                        )
-                    } ?: direct.videoUrl?.let {
-                        PlatformMediaResolver.capturedMedia(
-                            platform, it, direct.cookie, direct.pageUrl, direct.captureHeaders,
-                        )
-                    }
-                    if (stream != null) {
-                        ResolvedMedia(ResolvedMediaType.VIDEO, sniffed.title, sniffed.description, video = stream)
-                    } else {
-                        ResolvedMedia(
-                            ResolvedMediaType.IMAGE_POST,
-                            sniffed.title,
-                            sniffed.description,
-                            imageUrls = sniffed.imageUrls,
-                        )
-                    }
-                } else {
+                }
+                when {
+                    stream != null -> ResolvedMedia(
+                        ResolvedMediaType.VIDEO, sniffed?.title.orEmpty(), sniffed?.description.orEmpty(), video = stream,
+                    )
+                    isVideoPost && platform == SocialPlatform.XHS -> return ChaosDistillResult.Failed(
+                        "检测到小红书视频，未捕获到可下载视频流，请点『页面提取』轻点播放视频，或保存后从相册导入",
+                    )
+                    sniffed != null && (sniffed.imageUrls.isNotEmpty() || sniffed.title.isNotBlank()) -> ResolvedMedia(
+                        ResolvedMediaType.IMAGE_POST, sniffed.title, sniffed.description, imageUrls = sniffed.imageUrls,
+                    )
+                    else -> {
                     val mediaUrl = requireNotNull(direct.videoUrl) { "页面视频地址无效，请重新提取" }
                     val source = PlatformMediaResolver.capturedMedia(
                         platform, mediaUrl, direct.cookie, direct.pageUrl, direct.captureHeaders,
                     ) ?: error("页面视频地址无效，请重新提取")
                     ResolvedMedia(ResolvedMediaType.VIDEO, video = source)
+                    }
                 }
             }
             address != null && platform != null && platform != SocialPlatform.YOUTUBE ->
@@ -343,6 +338,11 @@ internal class VideoDistiller(
                     }
                 }
                 if (transcriptError == null && lastDownloadError != null) {
+                    if (platform == SocialPlatform.XHS && lastDownloadError.orEmpty().let {
+                            it.contains("403", ignoreCase = true) || it.contains("404", ignoreCase = true)
+                        }) {
+                        return ChaosDistillResult.NeedsForegroundExtract
+                    }
                     val message = if (platform == SocialPlatform.YOUTUBE && lastDownloadError.contains("403", ignoreCase = true)) {
                         "YouTube 音轨下载受限（HTTP 403），可切换干净代理节点，或点击导入本地视频"
                     } else {
