@@ -389,3 +389,44 @@ internal fun ChaosCompactAction(
         )
     }
 }
+
+@Composable
+fun PaperScopePill(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val pressSource = remember { MutableInteractionSource() }
+    Surface(
+        modifier = modifier
+            .height(30.dp)
+            .paperPressable(enabled = enabled, interactionSource = pressSource)
+            .clickable(
+                enabled = enabled,
+                interactionSource = pressSource,
+                indication = ripple(bounded = true),
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        shape = PaperTokens.PillShape,
+        color = scheme.surfaceContainerLow,
+        border = cardBorder(scheme, selected = false),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+        }
+    }
+}

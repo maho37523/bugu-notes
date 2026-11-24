@@ -17,7 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,13 +54,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role as SemanticRole
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
@@ -115,7 +113,7 @@ internal fun NoteCollaborationChat(
     }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("AI 协作", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -182,7 +180,7 @@ internal fun ChatScaffold(
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize().background(colors.paperBackground).statusBarsPadding().imePadding()) {
         Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = PaperTokens.ScreenPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
@@ -321,7 +319,7 @@ internal fun ChatConversation(
                     contentColor = colors.onSurface,
                     border = BorderStroke(1.dp, colors.outlineVariant),
                     shadowElevation = 4.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 8.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = PaperTokens.ScreenPadding, bottom = 8.dp),
                 ) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -333,13 +331,6 @@ internal fun ChatConversation(
         }
 
         editorContext?.invoke()
-        if (noteScope != null) {
-            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.paperBackground),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                PaperDivider()
-                noteScope()
-            }
-        }
         Composer(
             input = input,
             onInputChange = onInputChange,
@@ -357,6 +348,7 @@ internal fun ChatConversation(
             embedded = editorActions != null,
             modelLabel = modelLabel,
             onOpenModelPicker = onOpenModelPicker,
+            noteScope = noteScope,
         )
     }
 }
@@ -386,15 +378,15 @@ private fun EmptyInspirationChat(
                 "头脑风暴结构大纲" to "和我一起头脑风暴，先厘清主题和读者，再搭一份结构大纲。",
                 "自由灵感问答" to "我想聊一个还没成形的想法。请先问我一个问题，帮我把想法说清楚。",
             )
+            val scheme = MaterialTheme.colorScheme
             prompts.forEach { (label, prompt) ->
-                FilledTonalButton(
-                    onClick = { onPrompt(prompt) }, enabled = enabled,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 13.dp),
-                ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+                Surface(
+                    onClick = { onPrompt(prompt) }, enabled = enabled, shape = PaperTokens.PillShape,
+                    color = scheme.surfaceContainerLow, border = cardBorder(scheme, false),
+                    modifier = Modifier.paperPressable(enabled = enabled),
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp))
+                }
             }
         }
         if (onConfigure != null) TextButton(onClick = onConfigure) { Text("配置模型连接") }
@@ -421,7 +413,7 @@ private fun MessageList(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp),
+        contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, top = 18.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
@@ -473,7 +465,7 @@ private fun MessageItem(
                 msg.quoteText?.let { quote ->
                     QuoteCard(quote, Modifier.widthIn(max = 320.dp).padding(bottom = 6.dp))
                 }
-                if (msg.text.isNotBlank()) Surface(color = c.userBubble, shape = RoundedCornerShape(18.dp)) {
+                if (msg.text.isNotBlank()) Surface(color = c.userBubble, shape = PaperTokens.ShapeLg) {
                     SelectionContainer {
                         MarkdownText(
                             text = msg.text,
@@ -504,7 +496,7 @@ private fun MessageItem(
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(msg.time, color = c.subtle, fontSize = 10.sp)
+                    Text(msg.time, color = c.subtle, style = MaterialTheme.typography.labelSmall)
                     if (editorActions == null && msg.text.isNotBlank()) {
                         ActionIcon(Icons.Outlined.FormatQuote, "选取引用") { onSelectQuote(msg.text) }
                     }
@@ -543,7 +535,7 @@ private fun MessageItem(
         }
 
         if (msg.searchStatus.isNotBlank() && !msg.searching) {
-            Text(msg.searchStatus, color = c.muted, fontSize = 10.5.sp, modifier = Modifier.padding(bottom = 5.dp))
+            Text(msg.searchStatus, color = c.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 5.dp))
         }
         if (msg.error != null) {
             if (msg.text.isNotEmpty()) {
@@ -554,7 +546,7 @@ private fun MessageItem(
             }
             ErrorCard(msg.error)
         } else if (msg.searching) {
-            Text(msg.searchStatus.ifBlank { "正在联网搜索…" }, color = c.muted, fontSize = 11.sp)
+            Text(msg.searchStatus.ifBlank { "正在联网搜索…" }, color = c.muted, style = MaterialTheme.typography.labelMedium)
         } else if (msg.status == MsgStatus.THINKING && msg.text.isEmpty() && toolStatus == null) {
             TypingRow()
         } else {
@@ -567,12 +559,12 @@ private fun MessageItem(
                     }
                 }
                 if (msg.status == MsgStatus.STREAMING) {
-                    Text("▍", color = c.accent, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
+                    Text("▍", color = c.accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
                 }
             }
             if (msg.status == MsgStatus.STOPPED) {
                 Spacer(Modifier.height(6.dp))
-                Text("已停止", color = c.subtle, fontSize = 10.sp)
+                Text("已停止", color = c.subtle, style = MaterialTheme.typography.labelSmall)
             }
         }
 
@@ -584,11 +576,11 @@ private fun MessageItem(
                 Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("来源 ${msg.sources.size}", color = c.subtle, fontSize = 10.5.sp, modifier = Modifier.weight(1f))
+                Text("来源 ${msg.sources.size}", color = c.subtle, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
                 Text(
                     "查看全部",
                     color = c.accent,
-                    fontSize = 10.5.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.clickable { onOpenSources(msg) },
                 )
             }
@@ -768,7 +760,7 @@ private fun InspirationReplyBar(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = PaperTokens.ShapeSm,
         color = colors.surfaceContainer.copy(alpha = 0.55f),
         border = BorderStroke(0.5.dp, Dsh.colors.hairline),
         modifier = Modifier.fillMaxWidth(),
@@ -839,7 +831,7 @@ private fun ErrorCard(message: String) {
     Surface(
         color = colors.errorContainer,
         contentColor = colors.onErrorContainer,
-        shape = RoundedCornerShape(10.dp),
+        shape = PaperTokens.ShapeSm,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -862,7 +854,7 @@ private fun TypingRow() {
                 Box(Modifier.size(4.dp).clip(CircleShape).background(c.subtle))
             }
         }
-        Text("正在思考…", color = c.subtle, fontSize = 11.sp)
+        Text("正在思考…", color = c.subtle, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -885,25 +877,27 @@ private fun QuoteSelectionSheet(
     ) {
         Column(
             Modifier.align(Alignment.CenterHorizontally)
-                .widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp),
+                .widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding)
+                .padding(bottom = PaperTokens.ScreenPadding),
         ) {
-            Text("选取引用", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("选取引用", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 "长按消息原文并拖动选区手柄，选好后加入输入框。",
-                color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                color = c.muted, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
             )
             Surface(
                 color = c.background,
-                shape = RoundedCornerShape(14.dp),
+                shape = PaperTokens.ShapeMd,
                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             ) {
                 BasicTextField(
                     value = value,
                     onValueChange = { value = it },
                     readOnly = true,
-                    textStyle = TextStyle(
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 16.sp, lineHeight = 26.sp,
+                        lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.35f,
                     ),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 320.dp)
                         .padding(14.dp),
@@ -911,7 +905,7 @@ private fun QuoteSelectionSheet(
             }
             if (selected.length > MAX_QUOTE_LENGTH) {
                 Text("最多引用 $MAX_QUOTE_LENGTH 个字符，请缩小选区。", color = MaterialTheme.colorScheme.error,
-                    fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -938,7 +932,7 @@ private fun QuoteCard(text: String, modifier: Modifier = Modifier, onRemove: (()
     var expanded by remember(text) { mutableStateOf(false) }
     Surface(
         color = c.accentSoft,
-        shape = RoundedCornerShape(12.dp),
+        shape = PaperTokens.ShapeSm,
         modifier = modifier,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -950,7 +944,7 @@ private fun QuoteCard(text: String, modifier: Modifier = Modifier, onRemove: (()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.FormatQuote, null, Modifier.size(14.dp), tint = c.accent)
                     Spacer(Modifier.width(5.dp))
-                    Text("引用片段", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("引用片段", color = c.accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.width(4.dp))
                     Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                         null, Modifier.size(13.dp), tint = c.accent)
@@ -958,8 +952,7 @@ private fun QuoteCard(text: String, modifier: Modifier = Modifier, onRemove: (()
                 Text(
                     text = text,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = if (expanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (expanded) Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState()) else Modifier,
@@ -992,9 +985,13 @@ private fun Composer(
     embedded: Boolean,
     modelLabel: String,
     onOpenModelPicker: (() -> Unit)?,
+    noteScope: @Composable (() -> Unit)? = null,
 ) {
     val c = Dsh.colors
+    val scheme = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
+    var inputFocused by remember { mutableStateOf(false) }
+    val dockBorder = if (inputFocused) BorderStroke(PaperTokens.FocusBorder, scheme.primary) else cardBorder(scheme, false)
     val canSend = !busy && (input.isNotBlank() || attachment != null || noteTitles.isNotEmpty() || !quotedText.isNullOrBlank())
     val inputField: @Composable (Modifier) -> Unit = { modifier ->
         BasicTextField(
@@ -1011,7 +1008,9 @@ private fun Composer(
                 }
             }),
             maxLines = if (embedded) 3 else 5,
-            modifier = modifier.heightIn(min = 48.dp, max = if (embedded) 88.dp else 142.dp),
+            modifier = modifier
+                .heightIn(min = 48.dp, max = if (embedded) 88.dp else 142.dp)
+                .onFocusChanged { inputFocused = it.isFocused },
             decorationBox = { inner ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp)) {
                     if (input.isEmpty()) Text(
@@ -1050,12 +1049,13 @@ private fun Composer(
             )
         }
     }
-    Surface(
-        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().navigationBarsPadding().padding(12.dp),
-        color = MaterialTheme.colorScheme.paperBackground,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
+    Column(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = PaperTokens.ScreenPadding, vertical = PaperTokens.CompactPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (noteScope != null) Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.CenterStart) { noteScope() }
+        Surface(Modifier.fillMaxWidth(), color = scheme.surfaceContainerLow, shape = PaperTokens.ShapeLg, border = dockBorder) {
         Column {
             if (attachment != null || noteTitles.isNotEmpty() || !quotedText.isNullOrBlank()) {
                 LazyRow(
@@ -1111,10 +1111,9 @@ private fun Composer(
                     sendButton()
                 }
             }
-        }
+        } }
     }
 }
-
 @Composable
 private fun ComposerContextPill(
     label: String,
@@ -1142,7 +1141,7 @@ private fun ComposerContextPill(
 @Composable
 private fun ApiBanner(onClick: () -> Unit, message: String) {
     val c = Dsh.colors
-    Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 22.dp),
+    Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = c.subtle)
         Text(message, color = c.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))

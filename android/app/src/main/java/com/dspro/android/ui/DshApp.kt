@@ -2461,9 +2461,7 @@ internal fun DshApp(
                                 toolStatus = toolStatus,
                                 noteScope = {
                                     Box {
-                                        AssistChip(onClick = { showInspirationScope = true },
-                                            enabled = !validatingNoteDraft && !isStreaming,
-                                            label = { Text("范围：$inspirationScopeLabel") })
+                                        PaperScopePill("范围 · $inspirationScopeLabel", enabled = !validatingNoteDraft && !isStreaming, onClick = { showInspirationScope = true })
                                         DropdownMenu(showInspirationScope, { showInspirationScope = false }) {
                                             val options = listOf(
                                                 "当前分组（${inspirationGroup ?: UNCATEGORIZED_WORKSPACE_LABEL}）" to currentInspirationGroup,
