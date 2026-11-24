@@ -160,7 +160,7 @@ internal fun NoteBlockFlowBody(
     val textLayouts = remember { mutableStateOf<Map<String, TextLayoutResult>>(emptyMap()) }
     val readLineMetrics = remember { mutableStateMapOf<String, BlockReadLineMetrics>() }
     var pendingFocus by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    val c = Dsh.colors
+    val overlaySettled = com.dspro.android.ui.LocalOverlayTransitionSettled.current; val c = Dsh.colors
     val bodyRenderer = remember(colors, c) {
         NoteLineRenderer(
             c.accent, codeBlockSurface(colors), inlineCodeBg(colors), inlineCodeFg(colors),
@@ -434,8 +434,8 @@ internal fun NoteBlockFlowBody(
                                     document.blockFlowCaret = block.id to safe
                                     pendingFocus = null
                                 }
-                                LaunchedEffect(focusBody, block.id) {
-                                    if (focusBody && isLastBlock) {
+                                LaunchedEffect(overlaySettled, focusBody, block.id) {
+                                    if (overlaySettled && focusBody && isLastBlock) {
                                         focusRequester.requestFocus()
                                         onFocusApplied()
                                     }

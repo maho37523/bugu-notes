@@ -1,6 +1,5 @@
 package com.dspro.android.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -195,11 +194,8 @@ internal fun ChatScaffold(
             ) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel, Modifier.size(19.dp))
             }
-            var previousTitle by remember { mutableStateOf(title) }
-            LaunchedEffect(title) { previousTitle = title }
-            AnimatedContent(title, Modifier.weight(1f).padding(horizontal = 4.dp), rememberPaperSlideContentSpec(title >= previousTitle), label = "灵感对话标题") { displayed ->
-                Text(displayed, Modifier.fillMaxWidth(), color = colors.onBackground, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(title, Modifier.weight(1f).padding(horizontal = 4.dp).fillMaxWidth(), color = colors.onBackground,
+                style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconButton(onClick = {
                 focus.clearFocus(force = true)
                 keyboard?.hide()

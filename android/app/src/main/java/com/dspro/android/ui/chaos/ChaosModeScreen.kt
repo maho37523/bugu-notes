@@ -70,7 +70,6 @@ import com.dspro.android.ui.rememberChaosCardTransitionSpec
 import com.dspro.android.ui.paperFastVerticalExpand
 import com.dspro.android.ui.paperFastVerticalShrink
 import com.dspro.android.ui.paperPressable
-import com.dspro.android.ui.paperAnimateContentSize
 import com.dspro.android.ui.rememberAnimatedProgress
 import com.dspro.android.ui.rememberPaperMotionTokens
 import com.dspro.android.ui.paperBackground
@@ -349,7 +348,6 @@ private fun ChaosCard(
     ) {
         Column(
             Modifier.semantics { selected?.let { this.selected = it } }
-                .paperAnimateContentSize()
                 .clip(PaperTokens.ShapeMd)
                 .combinedClickable(
                     onClickLabel = if (selected == null) "打开笔记" else "切换选择",

@@ -228,7 +228,7 @@ internal fun NoteEditorScreen(
     val meaningfulNewNote = newDraft != null && (document?.readMarkdown()?.isNotBlank() == true || (titleEdited && title.isNotBlank()) || revisions.isNotEmpty() || noteAttachments.isNotEmpty())
     var draftSaved by remember(noteId) { mutableStateOf(false) }
     val storedNote by remember(repository, noteId) { repository.observeNote(noteId) }.collectAsStateWithLifecycle(initialValue = null)
-    val transcriptMeta by repository.observeTranscriptMeta(noteId).collectAsStateWithLifecycle(initialValue = null)
+    val transcriptMeta by (if (newDraft != null) remember(noteId) { kotlinx.coroutines.flow.flowOf(null) } else remember(noteId) { repository.observeTranscriptMeta(noteId) }).collectAsStateWithLifecycle(null)
     var showTranscriptSheet by remember(noteId) { mutableStateOf(false) }
     val distillProgress by chaos?.distillProgress?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(emptyMap()) }
     val reorganizingTranscript = noteId in distillProgress

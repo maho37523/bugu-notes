@@ -87,7 +87,7 @@ internal fun NoteTitleField(
     onEdit: () -> Unit, onChange: (String) -> Unit,
     onFocusChange: (Boolean) -> Unit = {},
 ) {
-    val colors = MaterialTheme.colorScheme
+    val overlaySettled = com.dspro.android.ui.LocalOverlayTransitionSettled.current; val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.titleLarge.copy(color = colors.onBackground)
     val keyboard = LocalSoftwareKeyboardController.current
     val requester = remember { FocusRequester() }
@@ -111,8 +111,8 @@ internal fun NoteTitleField(
                 }
             },
         )
-        LaunchedEffect(focusTitle) {
-            if (focusTitle) {
+        LaunchedEffect(overlaySettled, focusTitle) {
+            if (overlaySettled && focusTitle) {
                 requester.requestFocus()
                 keyboard?.show()
                 onFocusApplied()

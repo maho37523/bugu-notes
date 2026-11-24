@@ -19,17 +19,19 @@ class PaperMotionPolicyTest {
         assertEquals(0, PaperMotionPolicy.resolveDurationMs(PaperMotionPolicy.STANDARD_MS, 0f))
         assertEquals(0, PaperMotionPolicy.resolveDurationMs(PaperMotionPolicy.STANDARD_MS, -1f))
         assertEquals(0, PaperMotionPolicy.resolveDurationMs(0, 1f))
-        assertEquals(220, PaperMotionPolicy.resolveDurationMs(220, 1f))
-        assertEquals(260, PaperMotionPolicy.resolveDurationMs(300, 1f))
-        assertEquals(260, PaperMotionPolicy.resolveDurationMs(100, 8f))
+        assertEquals(190, PaperMotionPolicy.resolveDurationMs(190, 1f))
+        assertEquals(220, PaperMotionPolicy.resolveDurationMs(300, 1f))
+        assertEquals(220, PaperMotionPolicy.resolveDurationMs(100, 8f))
         assertEquals(0, PaperMotionPolicy.resolveDurationMs(100, Float.NaN))
     }
 
     @Test
     fun motionTokensStayCommerciallyRestrained() {
-        assertEquals(120, PaperMotionPolicy.MICRO_MS)
-        assertEquals(160, PaperMotionPolicy.FAST_MS)
-        assertEquals(220, PaperMotionPolicy.STANDARD_MS)
+        assertEquals(100, PaperMotionPolicy.MICRO_MS)
+        assertEquals(140, PaperMotionPolicy.FAST_MS)
+        assertEquals(190, PaperMotionPolicy.STANDARD_MS)
+        assertEquals(160, PaperMotionPolicy.POP_MS)
+        assertEquals(220, PaperMotionPolicy.MAX_MS)
         assertEquals(24f, PaperMotionPolicy.SLIDE_DP, 0.001f)
     }
 
@@ -47,12 +49,12 @@ class PaperMotionPolicyTest {
     }
 
     @Test
-    fun shouldAwaitFrameBeforeAnimateOnlyOnColdOverlayPush() {
-        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0f, 220))
-        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0.009f, 160))
-        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(false, 0f, 220))
-        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0.02f, 220))
-        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0f, 0))
+    fun shouldAwaitFrameBeforePushOnlyOnColdOverlayPush() {
+        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0f, 190))
+        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0.009f, 140))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(false, 0f, 190))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0.02f, 190))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0f, 0))
     }
 
     @Test

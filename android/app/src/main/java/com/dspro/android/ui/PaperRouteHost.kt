@@ -5,21 +5,24 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,56 +41,49 @@ import kotlinx.coroutines.delay
 val PaperEaseOut = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 val PaperEaseExit = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 
+val LocalOverlayTransitionSettled = compositionLocalOf { true }
+
 private fun paperClip(enter: EnterTransition, exit: ExitTransition): ContentTransform =
     ContentTransform(enter, exit, sizeTransform = null)
 
 internal object PaperContentTransforms {
     fun none(): ContentTransform = paperClip(EnterTransition.None, ExitTransition.None)
 
+    fun overlaySlidePush(ms: Int, slidePx: Int): ContentTransform {
+        if (ms <= 0) return none()
+        val slideInSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseOut)
+        val slideOutSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseExit)
+        return paperClip(
+            slideInHorizontally(slideInSpec) { slidePx },
+            slideOutHorizontally(slideOutSpec) { -slidePx / 2 },
+        )
+    }
+
+    fun overlaySlidePop(ms: Int, slidePx: Int): ContentTransform {
+        if (ms <= 0) return none()
+        val slideInSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseOut)
+        val slideOutSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseExit)
+        return paperClip(
+            slideInHorizontally(slideInSpec) { -slidePx },
+            slideOutHorizontally(slideOutSpec) { slidePx },
+        )
+    }
+
     fun tab(forward: Boolean, ms: Int, slidePx: Int): ContentTransform {
         if (ms <= 0) return none()
-        val fadeInSpec = tween<Float>(durationMillis = ms, easing = PaperEaseOut)
-        val fadeOutSpec = tween<Float>(durationMillis = ms, easing = PaperEaseExit)
         val slideInSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseOut)
         val slideOutSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseExit)
         val enterOffset = if (forward) slidePx else -slidePx
         val exitOffset = if (forward) -slidePx else slidePx
         return paperClip(
-            fadeIn(fadeInSpec) + slideInHorizontally(slideInSpec) { enterOffset },
-            fadeOut(fadeOutSpec) + slideOutHorizontally(slideOutSpec) { exitOffset },
+            slideInHorizontally(slideInSpec) { enterOffset },
+            slideOutHorizontally(slideOutSpec) { exitOffset },
         )
     }
 
-    fun pagePush(ms: Int, slidePx: Int): ContentTransform {
-        if (ms <= 0) return none()
-        val fadeInSpec = tween<Float>(durationMillis = ms, easing = PaperEaseOut)
-        val fadeOutSpec = tween<Float>(durationMillis = ms, easing = PaperEaseExit)
-        val slideInSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseOut)
-        val slideOutSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseExit)
-        return paperClip(
-            fadeIn(fadeInSpec) + slideInHorizontally(slideInSpec) { slidePx },
-            fadeOut(fadeOutSpec) + slideOutHorizontally(slideOutSpec) { -slidePx / 2 },
-        )
-    }
+    fun pagePush(ms: Int, slidePx: Int) = overlaySlidePush(ms, slidePx)
 
-    fun pagePop(ms: Int, slidePx: Int): ContentTransform {
-        if (ms <= 0) return none()
-        val fadeInSpec = tween<Float>(durationMillis = ms, easing = PaperEaseOut)
-        val fadeOutSpec = tween<Float>(durationMillis = ms, easing = PaperEaseExit)
-        val slideInSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseOut)
-        val slideOutSpec = tween<IntOffset>(durationMillis = ms, easing = PaperEaseExit)
-        return paperClip(
-            fadeIn(fadeInSpec) + slideInHorizontally(slideInSpec) { -slidePx },
-            fadeOut(fadeOutSpec) + slideOutHorizontally(slideOutSpec) { slidePx },
-        )
-    }
-
-    fun crossfade(ms: Int): ContentTransform {
-        if (ms <= 0) return none()
-        val fadeInSpec = tween<Float>(durationMillis = ms, easing = PaperEaseOut)
-        val fadeOutSpec = tween<Float>(durationMillis = ms, easing = PaperEaseExit)
-        return paperClip(fadeIn(fadeInSpec), fadeOut(fadeOutSpec))
-    }
+    fun pagePop(ms: Int, slidePx: Int) = overlaySlidePop(ms, slidePx)
 }
 
 @Composable
@@ -102,9 +98,8 @@ private fun rememberPaperOverlayInnerSpec(
             val kind = ScreenTransitionPolicy.transitionKind(initialState, targetState)
             when {
                 ms <= 0 || initialState == targetState -> PaperContentTransforms.none()
-                kind == TopTransitionKind.Crossfade -> PaperContentTransforms.crossfade(motion.durationMs(PaperMotionPolicy.FAST_MS))
-                kind == TopTransitionKind.Pop -> PaperContentTransforms.pagePop(ms, slidePx)
-                else -> PaperContentTransforms.pagePush(ms, slidePx)
+                kind == TopTransitionKind.Pop -> PaperContentTransforms.overlaySlidePop(ms, slidePx)
+                else -> PaperContentTransforms.overlaySlidePush(ms, slidePx)
             }
         }
     }
@@ -116,28 +111,27 @@ internal object PaperOverlayRouteLogic {
 
     fun baseLayerAlpha(overlayProgress: Float, overlayFullyVisible: Boolean): Float {
         val progress = PaperMotionPolicy.clampProgress(overlayProgress)
-        return when {
-            overlayFullyVisible && progress >= 0.999f -> 0f
-            progress <= 0.001f -> 1f
-            else -> 1f - 0.12f * progress
-        }
+        return if (overlayFullyVisible && progress >= 0.999f) 0f else 1f
     }
 
-    fun baseLayerTranslationXDp(overlayProgress: Float): Float {
+    fun baseLayerTranslationXPx(viewWidthPx: Float, overlayProgress: Float): Float {
         val progress = PaperMotionPolicy.clampProgress(overlayProgress)
-        return if (progress <= 0.001f || progress >= 0.999f) 0f else -14f * progress
+        return if (progress <= 0.001f) 0f else -viewWidthPx * 0.14f * progress
     }
 
-    fun shouldShowOverlayContent(overlayProgress: Float, routeIsOverlay: Boolean): Boolean =
-        routeIsOverlay || overlayProgress > 0.001f
+    fun overlayTranslationXPx(viewWidthPx: Float, overlayProgress: Float): Float =
+        viewWidthPx * (1f - PaperMotionPolicy.clampProgress(overlayProgress))
 
-    fun overlayEnterAlpha(overlayProgress: Float): Float = PaperMotionPolicy.clampProgress(overlayProgress)
+    fun overlayAlpha(@Suppress("UNUSED_PARAMETER") overlayProgress: Float): Float = 1f
 
-    fun overlayEnterTranslationX(slidePx: Float, overlayProgress: Float): Float =
-        slidePx * (1f - PaperMotionPolicy.clampProgress(overlayProgress))
+    fun scrimAlpha(overlayProgress: Float): Float =
+        0.08f * PaperMotionPolicy.clampProgress(overlayProgress)
+
+    fun shouldAwaitFrameBeforePush(targetVisible: Boolean, currentProgress: Float, durationMs: Int): Boolean =
+        targetVisible && currentProgress < 0.01f && durationMs > 0
 
     fun shouldAwaitFrameBeforeAnimate(targetVisible: Boolean, currentProgress: Float, durationMs: Int): Boolean =
-        targetVisible && currentProgress < 0.01f && durationMs > 0
+        shouldAwaitFrameBeforePush(targetVisible, currentProgress, durationMs)
 }
 
 @Composable
@@ -152,57 +146,57 @@ internal fun PaperOverlayRouteHost(
         TopRouteKey.Loading -> loading()
         else -> {
             val motion = rememberPaperMotionTokens()
-            val density = LocalDensity.current
-            val slidePx = with(density) { PaperMotionPolicy.SLIDE_DP.dp.toPx() }
             val routeIsOverlay = PaperOverlayRouteLogic.isOverlayRoute(route)
+            val pushDurationMs = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
+            val popDurationMs = motion.durationMs(PaperMotionPolicy.POP_MS)
             val overlayProgress = remember { Animatable(if (routeIsOverlay) 1f else 0f) }
-            val durationMs = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
-            var heldOverlay by remember { mutableStateOf<TopRouteKey?>(null) }
-            LaunchedEffect(routeIsOverlay, route, durationMs) {
+            var mountedOverlay by remember { mutableStateOf<TopRouteKey?>(if (routeIsOverlay) route else null) }
+            var overlaySettled by remember { mutableStateOf(!routeIsOverlay) }
+            LaunchedEffect(routeIsOverlay, route, pushDurationMs, popDurationMs) {
                 if (routeIsOverlay) {
-                    heldOverlay = route
+                    mountedOverlay = route
+                    overlaySettled = false
                     overlayProgress.snapTo(0f)
                     when {
-                        durationMs <= 0 -> overlayProgress.snapTo(1f)
-                        PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, overlayProgress.value, durationMs) -> {
+                        pushDurationMs <= 0 -> overlayProgress.snapTo(1f)
+                        PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, overlayProgress.value, pushDurationMs) -> {
                             withFrameNanos { }
-                            overlayProgress.animateTo(1f, tween(durationMs, easing = PaperEaseOut))
+                            overlayProgress.animateTo(1f, tween(pushDurationMs, easing = PaperEaseOut))
                         }
-                        else -> overlayProgress.animateTo(1f, tween(durationMs, easing = PaperEaseOut))
+                        else -> overlayProgress.animateTo(1f, tween(pushDurationMs, easing = PaperEaseOut))
                     }
+                    overlaySettled = true
                 } else {
-                    if (durationMs <= 0) overlayProgress.snapTo(0f)
-                    else overlayProgress.animateTo(0f, tween(durationMs, easing = PaperEaseOut))
+                    overlaySettled = false
+                    when {
+                        popDurationMs <= 0 -> overlayProgress.snapTo(0f)
+                        else -> overlayProgress.animateTo(0f, tween(popDurationMs, easing = PaperEaseOut))
+                    }
+                    mountedOverlay = null
+                    overlaySettled = true
                 }
             }
-            LaunchedEffect(overlayProgress.value, routeIsOverlay) {
-                if (!routeIsOverlay && overlayProgress.value <= 0.001f) heldOverlay = null
-            }
-            val progress = overlayProgress.value
-            val showOverlay = PaperOverlayRouteLogic.shouldShowOverlayContent(progress, routeIsOverlay)
-            val overlayKey = if (routeIsOverlay) route else heldOverlay
-            val baseAlpha = PaperOverlayRouteLogic.baseLayerAlpha(progress, routeIsOverlay)
-            val baseShiftPx = with(density) {
-                PaperOverlayRouteLogic.baseLayerTranslationXDp(progress).dp.toPx()
-            }
-            val paperBackground = MaterialTheme.colorScheme.paperBackground
+            val scrimBase = MaterialTheme.colorScheme.scrim
+            val edgeColor = MaterialTheme.colorScheme.outlineVariant
             Box(modifier) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = baseAlpha
-                            translationX = baseShiftPx
+                            val progress = overlayProgress.value
+                            alpha = PaperOverlayRouteLogic.baseLayerAlpha(progress, routeIsOverlay)
+                            translationX = PaperOverlayRouteLogic.baseLayerTranslationXPx(size.width, progress)
                         },
                 ) {
-                    workspace()
+                    key("workspace-shell") { workspace() }
                 }
-                if (showOverlay && progress in 0.001f..0.999f) {
+                if (mountedOverlay != null) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(paperBackground)
-                            .pointerInput(progress) {
+                            .graphicsLayer { alpha = PaperOverlayRouteLogic.scrimAlpha(overlayProgress.value) }
+                            .background(scrimBase)
+                            .pointerInput(mountedOverlay) {
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -212,19 +206,27 @@ internal fun PaperOverlayRouteHost(
                             },
                     )
                 }
-                if (showOverlay && overlayKey != null) {
-                    val overlayAlpha = PaperOverlayRouteLogic.overlayEnterAlpha(progress)
-                    val overlayShift = PaperOverlayRouteLogic.overlayEnterTranslationX(slidePx, progress)
+                mountedOverlay?.let { overlayKey ->
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = overlayAlpha
-                                translationX = overlayShift
+                                val progress = overlayProgress.value
+                                alpha = PaperOverlayRouteLogic.overlayAlpha(progress)
+                                translationX = PaperOverlayRouteLogic.overlayTranslationXPx(size.width, progress)
                             }
                             .zIndex(2f),
                     ) {
-                        overlay(overlayKey)
+                        CompositionLocalProvider(LocalOverlayTransitionSettled provides overlaySettled) {
+                            overlay(overlayKey)
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .width(0.5.dp)
+                                .fillMaxHeight()
+                                .background(edgeColor),
+                        )
                     }
                 }
             }
@@ -249,63 +251,18 @@ internal fun WorkspaceTabHost(
         libraryAlive = true
         chaosAlive = true
     }
-    val motion = rememberPaperMotionTokens()
-    val slidePx = with(LocalDensity.current) { PaperMotionPolicy.SLIDE_DP.dp.toPx() }
-    val tabIndexAnim = remember { Animatable(if (workspacePane == "chaos") 1f else 0f) }
-    LaunchedEffect(workspacePane) {
-        val tabDurationMs = motion.durationMs(PaperMotionPolicy.FAST_MS)
-        val target = if (workspacePane == "chaos") 1f else 0f
-        val coldMount = when (workspacePane) {
-            "library" -> {
-                val cold = !libraryAlive
-                libraryAlive = true
-                cold
-            }
-            "chaos" -> {
-                val cold = !chaosAlive
-                chaosAlive = true
-                cold
-            }
-            else -> false
-        }
-        when {
-            workspacePane != "library" && workspacePane != "chaos" -> Unit
-            tabDurationMs <= 0 -> tabIndexAnim.snapTo(target)
-            coldMount -> {
-                withFrameNanos { }
-                tabIndexAnim.animateTo(target, tween(tabDurationMs, easing = PaperEaseOut))
-            }
-            else -> tabIndexAnim.animateTo(target, tween(tabDurationMs, easing = PaperEaseOut))
-        }
-    }
-    val tabIndex = tabIndexAnim.value
     val libraryActive = workspacePane == "library"
     val chaosActive = workspacePane == "chaos"
-    val dualTabs = libraryAlive && chaosAlive
     Box(modifier) {
         when (workspacePane) {
             "trash" -> trashContent()
             "archive" -> libraryContent()
             else -> {
                 if (libraryAlive) {
-                    WorkspaceTabLayer(
-                        active = libraryActive,
-                        dualTabs = dualTabs,
-                        tabIndex = tabIndex,
-                        fromRight = false,
-                        slidePx = slidePx,
-                        content = libraryContent,
-                    )
+                    WorkspaceTabLayer(active = libraryActive, content = libraryContent)
                 }
                 if (chaosAlive) {
-                    WorkspaceTabLayer(
-                        active = chaosActive,
-                        dualTabs = dualTabs,
-                        tabIndex = tabIndex,
-                        fromRight = true,
-                        slidePx = slidePx,
-                        content = chaosContent,
-                    )
+                    WorkspaceTabLayer(active = chaosActive, content = chaosContent)
                 }
             }
         }
@@ -315,10 +272,6 @@ internal fun WorkspaceTabHost(
 @Composable
 private fun WorkspaceTabLayer(
     active: Boolean,
-    dualTabs: Boolean,
-    tabIndex: Float,
-    fromRight: Boolean,
-    slidePx: Float,
     content: @Composable () -> Unit,
 ) {
     Box(
@@ -326,18 +279,8 @@ private fun WorkspaceTabLayer(
             .fillMaxSize()
             .zIndex(if (active) 1f else 0f)
             .graphicsLayer {
-                if (!dualTabs || (!active && tabIndex <= 0.001f && fromRight)) {
-                    alpha = if (active) 1f else 0f
-                    translationX = 0f
-                } else if (fromRight) {
-                    translationX = slidePx * (1f - tabIndex)
-                    alpha = tabIndex.coerceIn(0f, 1f)
-                    if (!active && tabIndex >= 0.999f) alpha = 0f
-                } else {
-                    translationX = -slidePx * tabIndex
-                    alpha = (1f - 0.12f * tabIndex).coerceIn(0f, 1f)
-                    if (!active && tabIndex >= 0.999f) alpha = 0f
-                }
+                alpha = if (active) 1f else 0f
+                translationX = 0f
             }
             .then(
                 if (!active) {

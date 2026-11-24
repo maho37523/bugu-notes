@@ -3,7 +3,7 @@ package com.dspro.android.ui
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -130,10 +130,13 @@ internal fun PaperSegmentedControl(
     ) {
         val segmentWidth = maxWidth / options.size
         val slotWidthPx = with(LocalDensity.current) { segmentWidth.toPx() }
-        val animatedIndex by animateFloatAsState(selectedIndex.toFloat(), tween(animMs, easing = PaperEaseOut), label = "paperSegmentSlider")
+        val animatedIndex = remember { Animatable(selectedIndex.toFloat()) }
+        LaunchedEffect(selectedIndex, animMs) {
+            animatedIndex.animateTo(selectedIndex.toFloat(), tween(animMs, easing = PaperEaseOut))
+        }
         Box(
             Modifier
-                .graphicsLayer { translationX = animatedIndex * slotWidthPx }
+                .graphicsLayer { translationX = animatedIndex.value * slotWidthPx }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .padding(3.dp)

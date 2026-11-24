@@ -107,7 +107,7 @@ internal fun LiveMarkdownBody(
     onImageSelection: (ImageSpanSelection?) -> Unit = {},
     imageToolbar: @Composable (ImageSpanSelection, Modifier) -> Unit = { _, _ -> },
 ) {
-    val c = Dsh.colors
+    val overlaySettled = com.dspro.android.ui.LocalOverlayTransitionSettled.current; val c = Dsh.colors
     val isDark = Dsh.dark
     val scheme = MaterialTheme.colorScheme
     val foreground = scheme.onBackground
@@ -261,9 +261,9 @@ internal fun LiveMarkdownBody(
         )
     }
     }
-    LaunchedEffect(native, isEditing, focusBody) {
+    LaunchedEffect(native, isEditing, overlaySettled, focusBody) {
         val input = native ?: return@LaunchedEffect
-        if (isEditing && focusBody) {
+        if (isEditing && overlaySettled && focusBody) {
             input.requestFocus()
             input.post {
                 if (input.hasFocus()) context.getSystemService(InputMethodManager::class.java)

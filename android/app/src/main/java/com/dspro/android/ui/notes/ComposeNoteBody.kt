@@ -39,7 +39,7 @@ internal fun ComposeNoteBody(
     onEditAt: (Int?) -> Unit, onFocus: (Boolean) -> Unit, suggestion: PaperSuggestion?,
     inlineAction: PaperInlineAction?, onAcceptSuggestion: () -> Unit,
 ) {
-    val c = Dsh.colors
+    val overlaySettled = com.dspro.android.ui.LocalOverlayTransitionSettled.current; val c = Dsh.colors
     val colors = MaterialTheme.colorScheme
     val style = canonicalPaperBodyStyle(MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground))
     val markdown = document.markdown
@@ -104,7 +104,13 @@ internal fun ComposeNoteBody(
                     }
                 }
             }
-            LaunchedEffect(focusBody) { if (focusBody) { focus.requestFocus(); keyboard?.show(); onFocusApplied() } }
+            LaunchedEffect(overlaySettled, focusBody) {
+                if (overlaySettled && focusBody) {
+                    focus.requestFocus()
+                    keyboard?.show()
+                    onFocusApplied()
+                }
+            }
         }
     }
 }

@@ -4,17 +4,17 @@ import kotlin.math.roundToInt
 
 /** JVM-testable motion tokens for restrained paper-feel UI. */
 object PaperMotionPolicy {
-    const val MICRO_MS = 120
-    const val FAST_MS = 160
-    const val STANDARD_MS = 220
-    const val MAX_MS = 260
+    const val MICRO_MS = 100
+    const val FAST_MS = 140
+    const val STANDARD_MS = 190
+    const val POP_MS = 160
+    const val MAX_MS = 220
 
     const val PRESS_SCALE = 0.975f
     const val SLIDE_DP = 24f
 
     const val PROGRESS_MIN = 0f
     const val PROGRESS_MAX = 1f
-
     private const val SCALE_CLAMP_MIN = 0f
     private const val SCALE_CLAMP_MAX = 8f
 

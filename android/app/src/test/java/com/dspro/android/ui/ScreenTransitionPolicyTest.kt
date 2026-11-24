@@ -1,6 +1,8 @@
 package com.dspro.android.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenTransitionPolicyTest {
@@ -31,7 +33,29 @@ class ScreenTransitionPolicyTest {
         assertEquals(true, PaperOverlayRouteLogic.isOverlayRoute(TopRouteKey.NoteEditor))
         assertEquals(0f, PaperOverlayRouteLogic.baseLayerAlpha(1f, overlayFullyVisible = true), 0.001f)
         assertEquals(1f, PaperOverlayRouteLogic.baseLayerAlpha(0f, overlayFullyVisible = false), 0.001f)
-        assertEquals(true, PaperOverlayRouteLogic.shouldShowOverlayContent(0.2f, routeIsOverlay = false))
+    }
+
+    @Test
+    fun zeroFboOpaqueOverlayPolicy() {
+        val midProgress = listOf(0.05f, 0.25f, 0.5f, 0.85f)
+        midProgress.forEach { progress ->
+            assertEquals(1f, PaperOverlayRouteLogic.baseLayerAlpha(progress, overlayFullyVisible = true), 0.001f)
+            assertEquals(1f, PaperOverlayRouteLogic.overlayAlpha(progress), 0.001f)
+        }
+        assertEquals(0f, PaperOverlayRouteLogic.baseLayerAlpha(0.999f, overlayFullyVisible = true), 0.001f)
+        midProgress.forEach { progress ->
+            val scrim = PaperOverlayRouteLogic.scrimAlpha(progress)
+            assertTrue("scrim $scrim at $progress", scrim in 0f..0.08f)
+        }
+    }
+
+    @Test
+    fun shouldAwaitFrameBeforePush() {
+        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0f, 190))
+        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0.009f, 160))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(false, 0f, 190))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0.02f, 190))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0f, 0))
     }
 
     @Test
