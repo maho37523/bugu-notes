@@ -58,6 +58,7 @@ internal data class ResolvedMedia(
     val softSubtitle: String? = null,
     val failure: MediaResolveFailure? = null,
     val audio: MediaSource? = null,
+    val fallbackVideos: List<MediaSource> = emptyList(),
 )
 
 internal class PlatformMediaResolver(
@@ -185,9 +186,14 @@ internal class PlatformMediaResolver(
         }
         val id = xhsPath.find(result.uri.path.orEmpty())?.groupValues?.get(1)
             ?: return needsForeground(MediaResolveError.SHARE_REDIRECT, "小红书跳转后未找到笔记编号，可能触发风控")
+        val page = result.uri.toASCIIString()
         return parseXiaohongshu(result.body.orEmpty(), id).let { parsed ->
-            parsed.copy(video = parsed.video?.let { capturedMedia(platform, it.url, mediaCookie(it.url)) },
-                imageHeaders = headers)
+            fun bind(url: String) = capturedMedia(platform, url, mediaCookie(url), page)
+            parsed.copy(
+                video = parsed.video?.url?.let { bind(it) },
+                fallbackVideos = parsed.fallbackVideos.mapNotNull { bind(it.url) },
+                imageHeaders = headers,
+            )
         }
     }
 
@@ -269,8 +275,7 @@ internal class PlatformMediaResolver(
         return resolved.copy(video = MediaSource(final.uri.toASCIIString(), mediaHeaders))
     }
 
-    private fun mediaCookie(url: String): String? =
-        webUri(url)?.takeIf { it.scheme == "https" }?.let { cookieFor(it.toASCIIString()) }
+    private fun mediaCookie(url: String): String? = webUri(url)?.let { cookieFor(it.toASCIIString()) }
 
     private data class BiliResponse(val code: String, val data: JSONObject?)
 
@@ -284,10 +289,6 @@ internal class PlatformMediaResolver(
         private val renderData = Regex("""<script\b[^>]*\bid\s*=\s*['"]RENDER_DATA['"][^>]*>([\s\S]*?)</script\s*>""", RegexOption.IGNORE_CASE)
         // Consume string literals first so a post containing ":undefined" is preserved verbatim.
         private val undefined = Regex(""""(?:\\.|[^"\\])*"|([:\[,])\s*undefined\b""")
-        private val htmlVideoType = Regex(
-            """<meta\b(?=[^>]*\b(?:property|name)\s*=\s*["']og:type["'])(?=[^>]*\bcontent\s*=\s*["'][^"']*video)[^>]*>|<meta\b[^>]*\bproperty\s*=\s*["']og:video""",
-            RegexOption.IGNORE_CASE,
-        )
         private val noWatermark = Regex("""(/)playwm(?=[/?#]|$)""")
         private const val JSON_LIMIT = 1024 * 1024
         private const val HTML_LIMIT = 6 * 1024 * 1024
@@ -321,18 +322,9 @@ internal class PlatformMediaResolver(
             val images = filterPostImages(note.optJSONArray("imageList").objects().asSequence().flatMap {
                 sequenceOf(it.string("urlDefault"), it.string("urlPre"))
             }, platform)
-            val stream = videoUrlFromJson(note, platform)
-            val video = stream != null || note.string("type").equals("video", ignoreCase = true) ||
-                findValuesByKey(note, "video").any { it != JSONObject.NULL } ||
-                findValuesByKey(note, "stream").any { it != JSONObject.NULL } ||
-                htmlVideoType.containsMatchIn(html)
-            val kind = if (video) ResolvedMediaType.VIDEO else ResolvedMediaType.IMAGE_POST
-            val anchored = ResolvedMedia(kind, note.string("title"), note.string("desc"), coverUrl = images.firstOrNull())
-            return when {
-                stream != null -> anchored.copy(video = MediaSource(stream))
-                !video && note.string("type") == "normal" && images.isNotEmpty() -> anchored.copy(imageUrls = images)
-                else -> needsForeground(MediaResolveError.VIDEO_URL, "小红书分享页未返回可用的媒体")
-            }
+            return XhsPostClassifier.resolveSsr(
+                note, html, note.string("title"), note.string("desc"), images,
+            ) { mediaUrl(it, platform) }
         }
 
         internal fun parseDouyin(html: String, videoPage: Boolean, id: String): ResolvedMedia {
@@ -396,7 +388,7 @@ internal class PlatformMediaResolver(
         private fun videoUrlFromJson(root: JSONObject, platform: SocialPlatform): String? {
             fun resolved(raw: String) = mediaUrl(raw, platform)
             return when (platform) {
-                SocialPlatform.XHS -> PlatformMediaSniffer.xhsSsrVideoUrl(root, ::resolved)
+                SocialPlatform.XHS -> XhsPostClassifier.extractVideoCandidates(root).firstNotNullOfOrNull(::resolved)
                 SocialPlatform.DOUYIN -> findValuesByKey(root, "play_addr").filterIsInstance<JSONObject>()
                     .flatMap { findValuesByKey(it, "url_list").filterIsInstance<JSONArray>() }
                     .flatMap { it.strings().asSequence() }
@@ -421,18 +413,17 @@ internal class PlatformMediaResolver(
         internal fun networkVideoUrl(platform: SocialPlatform, raw: String): String? {
             if (raw.startsWith("blob:", ignoreCase = true)) return null
             val uri = webUri(raw)?.takeIf(platform::acceptsResource) ?: return null
+            if (platform == SocialPlatform.XHS) {
+                return if (XhsPostClassifier.isXhsVideoUrl(raw)) mediaUrl(raw, platform) else null
+            }
             val path = uri.path.orEmpty().lowercase()
-            val xhsVideo = uri.hostWithin("xhscdn.com") && !path.contains("sns-webpic") &&
-                (uri.host.orEmpty().startsWith("sns-video") || path.contains("spectrum") ||
-                    path.contains("/video/") || path.contains("/stream/") || path.endsWith(".mp4"))
             val host = uri.host.orEmpty().lowercase(Locale.ROOT)
             val douyinVideo = uri.hostWithin("douyinvod.com") || uri.hostWithin("zjcdn.com") ||
                 host.contains("bytevcloud") ||
                 (uri.hostWithin("snssdk.com") && (path.contains("/play") || path.contains("/aweme/"))) ||
                 path.startsWith("/aweme/v1/play")
             if (path.substringAfterLast('/').substringAfterLast('.', "") in setOf("m3u8", "mpd", "m4s", "jpg", "jpeg", "webp", "png")) return null
-            if (!path.endsWith(".mp4") && !(platform == SocialPlatform.XHS && xhsVideo) &&
-                !(platform == SocialPlatform.DOUYIN && douyinVideo)) return null
+            if (!path.endsWith(".mp4") && !(platform == SocialPlatform.DOUYIN && douyinVideo)) return null
             return mediaUrl(raw, platform)
         }
 
@@ -456,8 +447,7 @@ internal class PlatformMediaResolver(
                 }
             }
             val scopedCookie = (captureHeaders["Cookie"] ?: cookie)?.takeIf {
-                url.startsWith("https://") && mediaHostAllowsSessionCookie(url) &&
-                    it.length <= 32_768 && '\r' !in it && '\n' !in it
+                mediaHostAllowsSessionCookie(url) && it.length <= 32_768 && '\r' !in it && '\n' !in it
             }
             return MediaSource(url, if (scopedCookie.isNullOrBlank()) headers else headers + ("Cookie" to scopedCookie))
         }

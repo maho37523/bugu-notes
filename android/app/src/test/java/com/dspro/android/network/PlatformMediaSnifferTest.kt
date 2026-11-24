@@ -28,6 +28,8 @@ class PlatformMediaSnifferTest {
         assertTrue(PlatformMediaSniffer.DOUYIN_PAGE_SNAPSHOT_JS.contains("hitChallenge"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("isVideoPost"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("h264"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("noteType"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("videoStreamUrls"))
         assertNull(PlatformMediaSniffer.classifyStream(
             SocialPlatform.DOUYIN, "blob:https://www.douyin.com/temporary",
         ))

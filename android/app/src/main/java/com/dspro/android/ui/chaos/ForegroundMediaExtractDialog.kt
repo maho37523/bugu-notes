@@ -257,33 +257,31 @@ internal fun ForegroundMediaExtractDialog(
 
                                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                         val url = request.url.toString()
-                                        if (!request.isForMainFrame && request.url.scheme == "https") {
-                                            if (request.method == "GET") {
-                                                if (platform != null) {
-                                                    val destination = request.requestHeaders.entries.firstOrNull {
-                                                        it.key.equals("Sec-Fetch-Dest", true)
-                                                    }?.value
-                                                    val contentType = request.requestHeaders.entries.firstOrNull {
-                                                        it.key.equals("Content-Type", true)
-                                                    }?.value
-                                                    val sniffed = PlatformMediaSniffer.classifyStream(
-                                                        platform, url, contentType, null, destination,
-                                                    )
-                                                    if (sniffed == StreamKind.VIDEO) {
-                                                        capture(url, pendingVideoMeta.get())
-                                                    } else PlatformMediaResolver.networkVideoUrl(platform, url)
-                                                        ?.let { capture(it, pendingVideoMeta.get()) }
-                                                } else {
-                                                    val uri = webUri(url)
-                                                    val destination = request.requestHeaders.entries.firstOrNull {
-                                                        it.key.equals("Sec-Fetch-Dest", true)
-                                                    }?.value
-                                                    val accept = request.requestHeaders.entries.firstOrNull {
-                                                        it.key.equals("Accept", true)
-                                                    }?.value.orEmpty()
-                                                    if (uri != null && (destination == "audio" || PodcastLinkResolver.isAudio(uri, accept))) {
-                                                        audioRequest.compareAndSet(null, url)
-                                                    }
+                                        if (!request.isForMainFrame && request.url.scheme.orEmpty().lowercase() in setOf("http", "https") && request.method == "GET") {
+                                            val destination = request.requestHeaders.entries.firstOrNull {
+                                                it.key.equals("Sec-Fetch-Dest", true)
+                                            }?.value
+                                            val contentType = request.requestHeaders.entries.firstOrNull {
+                                                it.key.equals("Content-Type", true)
+                                            }?.value
+                                            if (platform != null) {
+                                                val sniffed = PlatformMediaSniffer.classifyStream(
+                                                    platform, url, contentType, null, destination,
+                                                )
+                                                val scheme = request.url.scheme.orEmpty().lowercase()
+                                                if (sniffed == StreamKind.VIDEO || PlatformMediaSniffer.logXhsForegroundIntercept(
+                                                        url, scheme, request.url.host.orEmpty(),
+                                                    )) {
+                                                    capture(url, PlatformMediaSniffer.mergePendingVideoMeta(pendingVideoMeta.get(), url))
+                                                } else PlatformMediaResolver.networkVideoUrl(platform, url)
+                                                    ?.let { capture(it, PlatformMediaSniffer.mergePendingVideoMeta(pendingVideoMeta.get(), it)) }
+                                            } else {
+                                                val uri = webUri(url)
+                                                val accept = request.requestHeaders.entries.firstOrNull {
+                                                    it.key.equals("Accept", true)
+                                                }?.value.orEmpty()
+                                                if (uri != null && (destination == "audio" || PodcastLinkResolver.isAudio(uri, accept))) {
+                                                    audioRequest.compareAndSet(null, url)
                                                 }
                                             }
                                             return null

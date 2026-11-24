@@ -40,6 +40,17 @@ class GhostSnifferParserTest {
         assertNull(GhostSnifferParser.parse("null", SocialPlatform.XHS, page))
     }
 
+    @Test fun keepsNoteTypeAndMultiStreamUrlsFromSnapshot() {
+        val json = """{
+            "title":"标题","description":"#标签","noteType":"video","isVideoPost":true,
+            "videoStreamUrls":["http://sns-video.xhscdn.com/primary.mp4","https://sns-video.xhscdn.com/backup.mp4"],
+            "videoStreamUrl":"http://sns-video.xhscdn.com/primary.mp4"
+        }"""
+        val snapshot = requireNotNull(PlatformMediaSniffer.parseXhsPageSnapshot(json))
+        assertTrue(snapshot.isVideoPost)
+        assertEquals("http://sns-video.xhscdn.com/primary.mp4", snapshot.videoStreamUrl)
+    }
+
     @Test fun keepsVideoPostMarkerInSnapshotPayloadForDownstreamGate() {
         val json = """{"title":"标题","description":"#标签","isVideoPost":true,"videoStreamUrl":"","imageUrls":["https://img.xhscdn.com/n/1.jpg"]}"""
         val page = "https://www.xiaohongshu.com/explore/id"

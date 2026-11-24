@@ -337,6 +337,55 @@ class VideoDistillerTest {
         assertTrue(downloaded)
     }
 
+    @Test fun xhsFallbackVideoRetriesAfterPrimaryForbidden() = runBlocking {
+        val page = "https://www.xiaohongshu.com/explore/fixture"
+        val primary = "https://sns-video.xhscdn.com/primary.mp4"
+        val fallback = "https://sns-video.xhscdn.com/backup.mp4"
+        val attempts = mutableListOf<String>()
+        val distiller = VideoDistiller({ config }, { error("unexpected metadata fallback") },
+            resolve = {
+                ResolvedMedia(
+                    ResolvedMediaType.VIDEO, "标题", "正文",
+                    video = MediaSource(primary),
+                    fallbackVideos = listOf(MediaSource(fallback)),
+                )
+            },
+            downloadTrack = { source, _, _ ->
+                attempts += source.url
+                if (source.url == primary) error("HTTP 403")
+                files.newFile("backup.mp4")
+            },
+            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
+            encodeImage = { _, _ -> "evidence" },
+            transcriptRouter = UnifiedTranscriptRouter(
+                LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
+            ),
+            complete = { _, _, _, _, _, _ -> DistillCompletion(draft) })
+        assertTrue(distiller.distill(note.copy(content = page), page) is ChaosDistillResult.Done)
+        assertEquals(listOf(primary, fallback), attempts)
+    }
+
+    @Test fun xhsTextOnlyImagePostSkipsDownloadAndDistills() = runBlocking {
+        val page = "https://www.xiaohongshu.com/explore/fixture"
+        var downloads = 0
+        var distilled = false
+        val distiller = VideoDistiller({ config }, { error("unexpected page fetch") },
+            resolve = {
+                ResolvedMedia(ResolvedMediaType.IMAGE_POST, "纯文字标题", "这是一段足够长的纯文字正文", imageUrls = emptyList())
+            },
+            downloadTrack = { _, _, _ -> downloads++; error("should not download") },
+            prepareVisuals = { _, _, _ -> DistillVisuals() },
+            complete = { _, _, input, images, _, _ ->
+                distilled = true
+                assertTrue("这是一段足够长的纯文字正文" in input)
+                assertTrue(images.isEmpty())
+                DistillCompletion(draft)
+            })
+        assertTrue(distiller.distill(note.copy(content = page), page) is ChaosDistillResult.Done)
+        assertEquals(0, downloads)
+        assertTrue(distilled)
+    }
+
     @Test fun foregroundStateGatesAiAndTheDirectPayloadSkipsPageResolution() = runBlocking {
         val page = "https://www.xiaohongshu.com/explore/fixture"
         val mediaUrl = "https://sns-video-bd.xhscdn.com/fixture.mp4"

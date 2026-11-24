@@ -267,9 +267,11 @@ class PlatformMediaResolverTest {
         val xhsWithCover = xhsHtml("normal", """"imageList":[{"urlDefault":"https://sns-img.xhscdn.com/cover.jpg"}]""")
         val xhsVideo = """<meta content="video.other" property="og:type">$xhsWithCover"""
         val dyVideo = DOUYIN_JSON.replace("https://aweme.snssdk.com/aweme/v1/playwm/?video_id=fixture", "blob:fixture")
+        val normalWithOgVideo = PlatformMediaResolver.parseXiaohongshu(xhsVideo, "fixture")
+        assertEquals(ResolvedMediaType.IMAGE_POST, normalWithOgVideo.mediaType)
+        assertEquals(listOf("https://sns-img.xhscdn.com/cover.jpg"), normalWithOgVideo.imageUrls)
         val cases = listOf(
             PlatformMediaResolver.parseXiaohongshu("<html>请完成验证</html>", "fixture"),
-            PlatformMediaResolver.parseXiaohongshu(xhsVideo, "fixture"),
             PlatformMediaResolver.parseDouyin("<script>document.cookie='__ac_nonce=fixture'</script>", true, "42"),
             PlatformMediaResolver.parseDouyin("<script>window._ROUTER_DATA = $dyVideo;</script>", true, "42"),
             PlatformMediaResolver(HttpRedirectClient({}, { Response(it, status = 403) }))
@@ -296,6 +298,10 @@ class PlatformMediaResolverTest {
         assertEquals(
             "https://sns-video-bd.xhscdn.com/spectrum/stream",
             PlatformMediaResolver.networkVideoUrl(SocialPlatform.XHS, "https://sns-video-bd.xhscdn.com/spectrum/stream"),
+        )
+        assertEquals(
+            "http://sns-video.xhscdn.com/primary.mp4",
+            PlatformMediaResolver.networkVideoUrl(SocialPlatform.XHS, "http://sns-video.xhscdn.com/primary.mp4"),
         )
         assertEquals("https://v.douyinvod.com/real.mp4", PlatformMediaResolver.networkVideoUrl(platform, "https://v.douyinvod.com/real.mp4"))
         assertEquals(

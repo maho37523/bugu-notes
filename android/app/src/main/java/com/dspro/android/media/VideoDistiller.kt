@@ -174,32 +174,17 @@ internal class VideoDistiller(
             direct != null -> {
                 require(direct.pageUrl == url && platform != null) { "原始链接已变更，请重新提取" }
                 val sniffed = direct.pageExtractJson?.let { GhostSnifferParser.parse(it, platform, direct.pageUrl) }
-                val isVideoPost = direct.pageExtractJson?.let { payload ->
-                    runCatching { JSONObject(payload).optBoolean("isVideoPost") }.getOrDefault(false)
-                } ?: false
-                val stream = (sniffed?.videoStreamUrl?.takeIf { PlatformMediaSniffer.isHttpMediaUrl(it) }
-                    ?: direct.videoUrl)?.let {
+                val bindUrl = { mediaUrl: String ->
                     PlatformMediaResolver.capturedMedia(
-                        platform, it, direct.cookie, direct.pageUrl, direct.captureHeaders,
+                        platform, mediaUrl, direct.cookie, direct.pageUrl, direct.captureHeaders,
                     )
                 }
-                when {
-                    stream != null -> ResolvedMedia(
-                        ResolvedMediaType.VIDEO, sniffed?.title.orEmpty(), sniffed?.description.orEmpty(), video = stream,
-                    )
-                    isVideoPost && platform == SocialPlatform.XHS -> return ChaosDistillResult.Failed(
-                        "检测到小红书视频，未捕获到可下载视频流，请点『页面提取』轻点播放视频，或保存后从相册导入",
-                    )
-                    sniffed != null && (sniffed.imageUrls.isNotEmpty() || sniffed.title.isNotBlank()) -> ResolvedMedia(
-                        ResolvedMediaType.IMAGE_POST, sniffed.title, sniffed.description, imageUrls = sniffed.imageUrls,
-                    )
-                    else -> {
+                val (media, fail) = XhsPostClassifier.resolveDirectNote(platform, direct, sniffed, bindUrl)
+                if (fail != null) return ChaosDistillResult.Failed(fail)
+                media ?: run {
                     val mediaUrl = requireNotNull(direct.videoUrl) { "页面视频地址无效，请重新提取" }
-                    val source = PlatformMediaResolver.capturedMedia(
-                        platform, mediaUrl, direct.cookie, direct.pageUrl, direct.captureHeaders,
-                    ) ?: error("页面视频地址无效，请重新提取")
+                    val source = bindUrl(mediaUrl) ?: error("页面视频地址无效，请重新提取")
                     ResolvedMedia(ResolvedMediaType.VIDEO, video = source)
-                    }
                 }
             }
             address != null && platform != null && platform != SocialPlatform.YOUTUBE ->
@@ -272,8 +257,9 @@ internal class VideoDistiller(
             } else if (address != null && downloadTrack != null && (active.video != null || active.audio != null)) {
                 if (transcriptRouter.usesCloud()) mainDistillConfig(startingConfig)
                 checkCurrent(note)
-                val candidates = listOfNotNull(active.video?.let { it to false }, active.audio?.let { it to true })
+                val candidates = XhsPostClassifier.downloadCandidates(platform, active, direct, address)
                 var lastDownloadError: String? = null
+                var videoIdx = 0
                 for ((track, audioOnly) in candidates) {
                     val key = TranscriptFingerprint.remote(track.url)
                     val cached = transcriptRouter.cachedMedia(key, address, note.id)
@@ -286,6 +272,7 @@ internal class VideoDistiller(
                     }
                     onStage(DistillStage.EXTRACTING_MEDIA)
                     val downloadStarted = System.nanoTime()
+                    val idx = if (audioOnly) -1 else videoIdx++
                     val file = try {
                         downloadTrack.invoke(track, platform, audioOnly)
                     } catch (error: CancellationException) {
@@ -293,6 +280,9 @@ internal class VideoDistiller(
                     } catch (error: Exception) {
                         lastDownloadError = error.message?.trim()?.takeIf { it.isNotBlank() }
                             ?: error.javaClass.simpleName
+                        if (platform == SocialPlatform.XHS && !audioOnly) {
+                            XhsPostClassifier.logDownloadTry(track.url, idx, ok = false, status = lastDownloadError)
+                        }
                         DistillTrace.w(
                             "distill_download_fail",
                             mapOf(
@@ -302,6 +292,9 @@ internal class VideoDistiller(
                             ),
                         )
                         continue
+                    }
+                    if (platform == SocialPlatform.XHS && !audioOnly) {
+                        XhsPostClassifier.logDownloadTry(track.url, idx, ok = true, status = "200")
                     }
                     DistillTrace.i(
                         "distill_download_ok",
