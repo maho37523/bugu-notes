@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import com.dspro.android.ui.Dsh
 import com.dspro.android.ui.EditorMarkdownCodeCard
 import com.dspro.android.ui.codeBlockSurface
@@ -48,10 +51,16 @@ import com.dspro.android.ui.subtleBorderColor
 internal class BlockReadLineMetrics(
     val heightPx: Float,
     private val spanBottomPx: List<Pair<Int, Float>>,
+    private val spanTopPx: List<Pair<Int, Float>>,
 ) {
     fun lineBottomForOffset(charOffset: Int): Float {
         val hit = spanBottomPx.lastOrNull { it.first <= charOffset }
         return hit?.second ?: heightPx
+    }
+
+    fun lineTopForOffset(charOffset: Int): Float {
+        val hit = spanTopPx.lastOrNull { it.first <= charOffset }
+        return hit?.second ?: 0f
     }
 }
 
@@ -62,6 +71,7 @@ internal fun PaperMarkdownReadView(
     onEditAt: (Int) -> Unit,
     onToggleTask: (lineStartOffset: Int) -> Unit,
     onLineMetrics: ((BlockReadLineMetrics) -> Unit)? = null,
+    onParagraphAnchorOffsets: ((List<Pair<Int, Float>>) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val c = Dsh.colors
@@ -81,20 +91,38 @@ internal fun PaperMarkdownReadView(
         )
     }
     val segments = remember(markdown) { MarkdownSyntaxCore.splitReadSegments(markdown) }
-  val density = LocalDensity.current
+    val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     var totalHeightPx by remember(markdown) { mutableFloatStateOf(0f) }
     val spanBottoms = remember(markdown) { mutableListOf<Pair<Int, Float>>() }
+    val spanTops = remember(markdown) { mutableListOf<Pair<Int, Float>>() }
+    val anchorSamples = remember(markdown) { mutableListOf<Pair<Int, Float>>() }
+
+    fun recordSpanTop(startOffset: Int, topPx: Float) {
+        spanTops.removeAll { it.first == startOffset }
+        spanTops += startOffset to topPx
+        spanTops.sortBy { it.first }
+        anchorSamples.removeAll { it.first == startOffset }
+        anchorSamples += startOffset to topPx
+        anchorSamples.sortBy { it.first }
+    }
 
     fun recordSpanBottom(startOffset: Int, bottomPx: Float) {
         spanBottoms.removeAll { it.first == startOffset }
         spanBottoms += startOffset to bottomPx
         spanBottoms.sortBy { it.first }
+        anchorSamples.removeAll { it.first == startOffset }
+        anchorSamples += startOffset to bottomPx
+        anchorSamples.sortBy { it.first }
     }
 
-    LaunchedEffect(totalHeightPx, spanBottoms.toList()) {
-        if (onLineMetrics == null) return@LaunchedEffect
-        onLineMetrics(BlockReadLineMetrics(totalHeightPx, spanBottoms.toList()))
+    LaunchedEffect(totalHeightPx, spanBottoms.toList(), spanTops.toList()) {
+        if (onLineMetrics != null) {
+            onLineMetrics(BlockReadLineMetrics(totalHeightPx, spanBottoms.toList(), spanTops.toList()))
+        }
+    }
+    LaunchedEffect(anchorSamples.toList()) {
+        onParagraphAnchorOffsets?.invoke(anchorSamples.toList())
     }
 
     Column(modifier.onGloballyPositioned { totalHeightPx = it.size.height.toFloat() }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -110,9 +138,11 @@ internal fun PaperMarkdownReadView(
                         Modifier
                             .fillMaxWidth()
                             .onGloballyPositioned { coords ->
-                                val bottom = coords.positionInParent().y + coords.size.height
+                                val top = coords.positionInParent().y
+                                recordSpanTop(segment.startOffset, top)
+                                val bottom = top + coords.size.height
                                 val lastLine = layout?.lineCount?.minus(1)?.coerceAtLeast(0) ?: 0
-                                val lineBottom = layout?.let { coords.positionInParent().y + it.getLineBottom(lastLine) } ?: bottom
+                                val lineBottom = layout?.let { top + it.getLineBottom(lastLine) } ?: bottom
                                 recordSpanBottom(segment.startOffset + segment.text.length, lineBottom)
                             }
                             .pointerInput(segment, markdown) {
@@ -134,6 +164,7 @@ internal fun PaperMarkdownReadView(
                     haptic,
                     onToggleTask,
                     onEditAt,
+                    ::recordSpanTop,
                     ::recordSpanBottom,
                 )
                 is ReadSegment.CodeBlock -> {
@@ -142,7 +173,9 @@ internal fun PaperMarkdownReadView(
                         Modifier
                             .fillMaxWidth()
                             .onGloballyPositioned { coords ->
-                                recordSpanBottom(segment.endOffset, coords.positionInParent().y + coords.size.height + bottomPad)
+                                val top = coords.positionInParent().y
+                                recordSpanTop(segment.startOffset, top)
+                                recordSpanBottom(segment.endOffset, top + coords.size.height + bottomPad)
                             },
                     ) {
                         EditorMarkdownCodeCard(
@@ -160,7 +193,9 @@ internal fun PaperMarkdownReadView(
                             .padding(vertical = pad)
                             .clickable { onEditAt(segment.startOffset) }
                             .onGloballyPositioned { coords ->
-                                recordSpanBottom(segment.startOffset + 1, coords.positionInParent().y + coords.size.height)
+                                val top = coords.positionInParent().y
+                                recordSpanTop(segment.startOffset, top)
+                                recordSpanBottom(segment.startOffset + 1, top + coords.size.height)
                             },
                     ) {
                         HorizontalDivider(thickness = 0.5.dp, color = subtleBorderColor(colors))
@@ -180,12 +215,16 @@ private fun TaskReadRow(
     haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
     onToggleTask: (Int) -> Unit,
     onEditAt: (Int) -> Unit,
+    recordSpanTop: (Int, Float) -> Unit,
     recordSpanBottom: (Int, Float) -> Unit,
 ) {
+    val density = LocalDensity.current
     val indent = (segment.indentLevel * 16).dp
-    val contentStyle = if (segment.checked) {
+    val lineHeight = bodyStyle.lineHeight.takeIf { it.isSpecified } ?: (bodyStyle.fontSize * 1.55f)
+    val firstLineHeightDp = with(density) { lineHeight.toDp() }
+    val contentStyle = (if (segment.checked) {
         bodyStyle.copy(color = colors.onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
-    } else bodyStyle
+    } else bodyStyle).copy(lineHeight = lineHeight)
     val rendered = remember(segment.content, renderer) {
         wrapLongAsciiRuns(renderer.render(segment.content, -1), segment.content)
     }
@@ -195,13 +234,18 @@ private fun TaskReadRow(
             .fillMaxWidth()
             .padding(start = indent)
             .onGloballyPositioned { coords ->
-                recordSpanBottom(segment.lineStartOffset + segment.content.length, coords.positionInParent().y + coords.size.height)
+                val top = coords.positionInParent().y
+                recordSpanTop(segment.lineStartOffset, top)
+                recordSpanBottom(segment.lineEndOffset, top + coords.size.height)
             },
         verticalAlignment = Alignment.Top,
     ) {
         Box(
             Modifier
-                .size(width = 36.dp, height = 34.dp)
+                .size(
+                    width = 28.dp,
+                    height = firstLineHeightDp.coerceAtLeast(28.dp),
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -209,7 +253,7 @@ private fun TaskReadRow(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleTask(segment.lineStartOffset)
                 },
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.CenterStart,
         ) {
             val boxColor = if (segment.checked) colors.primary else colors.outline
             val fill = if (segment.checked) colors.primary else androidx.compose.ui.graphics.Color.Transparent
@@ -236,7 +280,9 @@ private fun TaskReadRow(
         Text(
             rendered.text,
             Modifier
+                .padding(start = 8.dp)
                 .weight(1f)
+                .defaultMinSize(minHeight = firstLineHeightDp)
                 .pointerInput(segment) {
                     detectTapGestures { offset ->
                         val display = layout?.getOffsetForPosition(offset)?.coerceAtLeast(0) ?: 0

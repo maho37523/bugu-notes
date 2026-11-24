@@ -39,19 +39,19 @@ internal object ImageBlockFlowAnchor {
         val left = toolbarLeftPx(centerX, toolbarWidthPx, flowWidthPx, edgePaddingPx)
         val aboveTop = imageWindow.top - gapPx - toolbarHeightPx
         val belowTop = imageWindow.bottom + gapPx
-        val fitsAbove = aboveTop >= topChromeBottomInWindow + chromePaddingPx
-        val fitsBelow = belowTop + toolbarHeightPx <= bottomChromeTopInWindow - chromePaddingPx
+        val safeTop = topChromeBottomInWindow + chromePaddingPx
+        val safeBottom = bottomChromeTopInWindow - chromePaddingPx
+        val fitsAbove = aboveTop >= safeTop
+        val fitsBelow = belowTop + toolbarHeightPx <= safeBottom
+        if (fitsAbove) return CapsuleWindowPlacement(left, aboveTop, CapsuleVerticalPlacement.Above)
+        if (fitsBelow) return CapsuleWindowPlacement(left, belowTop, CapsuleVerticalPlacement.Below)
+        val embeddedTop = maxOf(imageWindow.top, safeTop)
+        val fitsEmbedded = embeddedTop + toolbarHeightPx <= minOf(imageWindow.bottom, safeBottom)
         return when {
-            fitsAbove -> CapsuleWindowPlacement(left, aboveTop, CapsuleVerticalPlacement.Above)
-            fitsBelow -> CapsuleWindowPlacement(left, belowTop, CapsuleVerticalPlacement.Below)
-            else -> {
-                val preferAbove = (aboveTop - topChromeBottomInWindow) >= (bottomChromeTopInWindow - belowTop - toolbarHeightPx)
-                if (preferAbove) {
-                    CapsuleWindowPlacement(left, aboveTop.coerceAtLeast(topChromeBottomInWindow + chromePaddingPx), CapsuleVerticalPlacement.Above)
-                } else {
-                    CapsuleWindowPlacement(left, belowTop, CapsuleVerticalPlacement.Below)
-                }
-            }
+            fitsEmbedded -> CapsuleWindowPlacement(left, embeddedTop, CapsuleVerticalPlacement.Above)
+            (safeBottom - belowTop - toolbarHeightPx) >= (safeTop - aboveTop) ->
+                CapsuleWindowPlacement(left, belowTop.coerceAtMost(safeBottom - toolbarHeightPx), CapsuleVerticalPlacement.Below)
+            else -> CapsuleWindowPlacement(left, maxOf(aboveTop, safeTop), CapsuleVerticalPlacement.Above)
         }
     }
 

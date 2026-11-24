@@ -53,7 +53,9 @@ import com.dspro.android.data.notes.NoteAttachmentFiles
 import com.dspro.android.data.notes.NoteDocBlock
 import com.dspro.android.ui.LocalImageDecode
 import com.dspro.android.ui.LongImageTilePlanner
+import com.dspro.android.ui.hairlineStroke
 import com.dspro.android.ui.paperSecondaryText
+import com.dspro.android.ui.subtleBorderColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -81,6 +83,7 @@ internal fun NoteDocImageBlock(
     onDragMove: (Offset) -> Unit,
     onDragEnd: (committed: Boolean) -> Unit,
     onThumbBitmap: (ImageBitmap?) -> Unit,
+    onImageFramePositioned: (LayoutCoordinates) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val container = containerWidthPx.toFloat().coerceAtLeast(1f)
@@ -188,13 +191,18 @@ internal fun NoteDocImageBlock(
 
     val selectionBorder = if (selected && !ghost) {
         Modifier.border(BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)), ImageBlockShape)
+    } else if (!ghost) {
+        Modifier.border(hairlineStroke(subtleBorderColor(scheme)), ImageBlockShape)
     } else Modifier
 
     val imageFrameModifier = Modifier.size(boxWidth, boxHeight)
     Box(modifier.fillMaxWidth(), contentAlignment = align) {
         Box(
             imageFrameModifier
-                .onGloballyPositioned { imageBoxCoords = it }
+                .onGloballyPositioned {
+                    imageBoxCoords = it
+                    onImageFramePositioned(it)
+                }
                 .pointerInput(block.id, "tap") {
                     detectTapGestures(
                         onTap = {

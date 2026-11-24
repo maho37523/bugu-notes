@@ -130,6 +130,7 @@ internal fun NoteBlockFlowBody(
     onImageToolbarOverlay: (ImageBlockToolbarOverlay?) -> Unit = {},
     topChromeBottomInWindow: Float = 0f,
     bottomChromeTopInWindow: Float = Float.MAX_VALUE,
+    contentScrollOffset: Int = 0,
 ) {
     val style = MaterialTheme.typography.bodyLarge
     val colors = MaterialTheme.colorScheme
@@ -150,6 +151,7 @@ internal fun NoteBlockFlowBody(
     var flowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val flowWidthPx = with(density) { containerWidthPx.toFloat() }
     val blockBoundsInFlow = remember { mutableStateMapOf<String, Rect>() }
+    val imageBoundsInFlow = remember { mutableStateMapOf<String, Rect>() }
     val thumbBitmaps = remember { mutableStateMapOf<String, ImageBitmap>() }
     val dropTargets = remember(blocks, draggingImageId) {
         draggingImageId?.let { NoteBlockDocument.buildImageDropTargets(blocks, it) }.orEmpty()
@@ -223,22 +225,24 @@ internal fun NoteBlockFlowBody(
         )
     }
 
+    fun blockRect(blockId: String): Rect? = imageBoundsInFlow[blockId] ?: blockBoundsInFlow[blockId]
+
     fun firstVisibleBlockBounds(): Rect? {
         for (block in blocks) {
             when (block) {
                 is NoteDocBlock.TextBlock -> {
                     if (block.text.isEmpty()) continue
-                    blockBoundsInFlow[block.id]?.let { return it }
+                    blockRect(block.id)?.let { return it }
                 }
-                is NoteDocBlock.ImageBlock -> blockBoundsInFlow[block.id]?.let { return it }
+                is NoteDocBlock.ImageBlock -> blockRect(block.id)?.let { return it }
             }
         }
-        return blocks.firstOrNull()?.id?.let { blockBoundsInFlow[it] }
+        return blocks.firstOrNull()?.id?.let { blockRect(it) }
     }
 
     fun recomputeSlotPositions() {
         val mapping = mutableMapOf<ImageDropTarget, Float>()
-        val blockRects = blocks.map { blockBoundsInFlow[it.id] }
+        val blockRects = blocks.map { blockRect(it.id) }
         if (blockRects.any { it == null }) return
         val rects = blockRects.filterNotNull()
         val firstContentTop = firstVisibleBlockBounds()?.top ?: rects.first().top
@@ -328,12 +332,36 @@ internal fun NoteBlockFlowBody(
         onEditAt(globalOffset(blockId, localOffset))
     }
 
-    fun commit(next: List<NoteDocBlock>, selection: TextRange = document.value.selection, reselectImageId: String? = null) {
+    fun globalSelection(blockId: String, local: TextRange): TextRange {
+        val start = globalOffset(blockId, local.start)
+        val end = globalOffset(blockId, local.end)
+        return TextRange(start, end)
+    }
+
+    fun syncDocumentSelection(blockId: String, local: Int) {
+        val next = TextRange(globalOffset(blockId, local))
+        val current = document.value
+        if (current.text == NoteBlockDocument.serialize(blocks) && current.selection != next) {
+            document.edit(current.copy(selection = next))
+        }
+    }
+
+    fun commit(
+        next: List<NoteDocBlock>,
+        caretBlockId: String? = null,
+        caretLocal: TextRange? = null,
+        reselectImageId: String? = null,
+    ) {
         blocks = next
         val text = NoteBlockDocument.serialize(next)
         if (text != document.markdown) {
-            val end = selection.end.coerceIn(0, text.length)
-            document.edit(TextFieldValue(text, TextRange(end, end)))
+            val selection = when {
+                caretBlockId != null && caretLocal != null -> globalSelection(caretBlockId, caretLocal)
+                else -> document.value.selection
+            }
+            val safeStart = selection.start.coerceIn(0, text.length)
+            val safeEnd = selection.end.coerceIn(0, text.length)
+            document.edit(TextFieldValue(text, TextRange(safeStart, safeEnd)))
         }
         reselectImageId?.let { selectImage(it) }
     }
@@ -389,8 +417,16 @@ internal fun NoteBlockFlowBody(
                                     )
                                 }
                                 val transformation = remember(rendered) { VisualTransformation { rendered } }
-                                LaunchedEffect(block.text, document.revision) {
+                                LaunchedEffect(block.text, document.revision, document.value.selection) {
                                     if (field.text != block.text) field = field.copy(text = block.text)
+                                    if (!fieldFocused) return@LaunchedEffect
+                                    val blockStart = globalOffset(block.id, 0)
+                                    val caret = document.value.selection
+                                    if (caret.min in blockStart..(blockStart + block.text.length)) {
+                                        val local = (caret.min - blockStart).coerceIn(0, field.text.length)
+                                        val localRange = TextRange(local, (caret.max - blockStart).coerceIn(0, field.text.length))
+                                        if (field.selection != localRange) field = field.copy(selection = localRange)
+                                    }
                                 }
                                 LaunchedEffect(pendingFocus, isEditing) {
                                     val pending = pendingFocus ?: return@LaunchedEffect
@@ -410,14 +446,17 @@ internal fun NoteBlockFlowBody(
                                 BasicTextField(
                                     value = field,
                                     onValueChange = { next ->
-                                        val edited = if (field.text == next.text) next else automaticEdit(field, next)
+                                        val edited = if (field.text == next.text) {
+                                            syncDocumentSelection(block.id, next.selection.start)
+                                            next
+                                        } else automaticEdit(field, next)
                                         field = edited
                                         document.blockFlowCaret = block.id to edited.selection.start
                                         val index = blocks.indexOfFirst { it.id == block.id }
                                         if (index < 0) return@BasicTextField
                                         val nextBlocks = blocks.toMutableList()
                                         nextBlocks[index] = block.copy(text = edited.text)
-                                        commit(nextBlocks, edited.selection)
+                                        commit(nextBlocks, block.id, edited.selection)
                                     },
                                     textStyle = textStyle,
                                     cursorBrush = SolidColor(colors.primary),
@@ -435,6 +474,7 @@ internal fun NoteBlockFlowBody(
                                             if (state.isFocused) {
                                                 onImageSelection(null)
                                                 document.blockFlowCaret = block.id to field.selection.start
+                                                syncDocumentSelection(block.id, field.selection.start)
                                                 onFocus(true)
                                             } else {
                                                 onFocus(false)
@@ -480,11 +520,7 @@ internal fun NoteBlockFlowBody(
                         val selected = selectedImageId == block.id
                         val ghost = draggingImageId == block.id
                         var resizingThis by remember(block.id) { mutableStateOf(false) }
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { recordBoundsInFlow(block.id, it) },
-                        ) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                             NoteDocImageBlock(
                                 flowCoords = flowCoords,
                                 block = block,
@@ -573,6 +609,17 @@ internal fun NoteBlockFlowBody(
                                 onThumbBitmap = { bmp ->
                                     if (bmp != null) thumbBitmaps[block.id] = bmp else thumbBitmaps.remove(block.id)
                                 },
+                                onImageFramePositioned = { coords ->
+                                    val flow = flowCoords ?: return@NoteDocImageBlock
+                                    val topLeft = flow.localPositionOf(coords, Offset.Zero)
+                                    val size = coords.size
+                                    imageBoundsInFlow[block.id] = Rect(
+                                        topLeft.x,
+                                        topLeft.y,
+                                        topLeft.x + size.width,
+                                        topLeft.y + size.height,
+                                    )
+                                },
                             )
                         }
                     }
@@ -592,10 +639,12 @@ internal fun NoteBlockFlowBody(
             isResizingImage,
             imageSelection,
             blockBoundsInFlow.size,
+            imageBoundsInFlow.size,
             editorViewportInWindow,
             measuredToolbarWidthPx,
             topChromeBottomInWindow,
             bottomChromeTopInWindow,
+            contentScrollOffset,
         ) {
             val image = overlaySelected
             val flow = flowCoords
@@ -603,11 +652,15 @@ internal fun NoteBlockFlowBody(
                 image != null && draggingImageId == null && !isResizingImage &&
                 imageSelection != null && flow != null && topChromeBottomInWindow > 0f
             ) {
-                val bounds = blockBoundsInFlow[image.id]
+                val bounds = imageBoundsInFlow[image.id]
                 if (bounds != null) {
                     val topLeft = flow.localToWindow(Offset(bounds.left, bounds.top))
                     val bottomRight = flow.localToWindow(Offset(bounds.right, bounds.bottom))
                     val windowRect = Rect(topLeft.x, topLeft.y, bottomRight.x, bottomRight.y)
+                    val viewport = editorViewportInWindow
+                    if (viewport != null && (windowRect.bottom < viewport.top || windowRect.top > viewport.bottom)) {
+                        onImageToolbarOverlay(null)
+                    } else {
                     val placement = ImageBlockFlowAnchor.capsuleWindowPlacement(
                         imageWindow = windowRect,
                         toolbarWidthPx = measuredToolbarWidthPx,
@@ -630,6 +683,7 @@ internal fun NoteBlockFlowBody(
                             onDelete = { onDetachImage(image.id) },
                         ),
                     )
+                    }
                 } else {
                     onImageToolbarOverlay(null)
                 }
@@ -734,7 +788,7 @@ private fun dropSlotYInFlow(
         val nextTop = layout?.let {
             val safe = nextOff.coerceIn(0, (it.layoutInput.text.length - 1).coerceAtLeast(0))
             blockTopInFlow + it.getLineTop(it.getLineForOffset(safe))
-        } ?: blockTopInFlow + (metrics?.lineBottomForOffset(nextOff) ?: blockHeight)
+        } ?: blockTopInFlow + (metrics?.lineTopForOffset(nextOff) ?: blockHeight)
         return (bottom + nextTop) / 2f
     }
     return when (slot.afterParagraphIndex) {

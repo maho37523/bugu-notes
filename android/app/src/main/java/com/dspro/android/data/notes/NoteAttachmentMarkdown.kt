@@ -132,8 +132,6 @@ internal object NoteAttachmentMarkdown {
 
     fun automaticTitle(source: String): String {
         val withoutImages = rewrite(source) { if (it.image) "" else null }
-        return withoutImages.lineSequence()
-            .map { it.trim().trimStart('#').trim() }
-            .firstOrNull { it.isNotBlank() }.orEmpty().take(40)
+        return com.dspro.android.ui.notes.MarkdownSyntaxCore.automaticTitleFromBody(withoutImages)
     }
 }

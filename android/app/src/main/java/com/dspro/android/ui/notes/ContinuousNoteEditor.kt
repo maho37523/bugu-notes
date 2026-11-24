@@ -447,7 +447,11 @@ internal fun ContinuousNoteEditor(
     var editorViewportInWindow by remember { mutableStateOf<Rect?>(null) }
     var headerBottomInWindow by remember { mutableFloatStateOf(0f) }
     var bottomChromeTopInWindow by remember { mutableFloatStateOf(Float.MAX_VALUE) }
-    val imageToolbarNavBottomInWindow = navChromeBottomInWindow
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val capsuleChromePadPx = with(density) { 8.dp.toPx() }
+    val imageToolbarNavBottomInWindow = remember(navChromeBottomInWindow, headerBottomInWindow) {
+        maxOf(navChromeBottomInWindow, headerBottomInWindow) + capsuleChromePadPx
+    }
     BackHandler(enabled = imageSelection != null) { imageSelection = null }
     val selectedAttachment = remember(imageSelection, attachments) {
         imageSelection?.let { selection ->
@@ -532,6 +536,7 @@ internal fun ContinuousNoteEditor(
                         onImageToolbarOverlay = { imageToolbarOverlay = it },
                         topChromeBottomInWindow = imageToolbarNavBottomInWindow,
                         bottomChromeTopInWindow = bottomChromeTopInWindow,
+                        contentScrollOffset = scroll.value,
                     )
                 } else if (rendersRichContent || isEditing && editingRichContent) {
                     LiveMarkdownBody(

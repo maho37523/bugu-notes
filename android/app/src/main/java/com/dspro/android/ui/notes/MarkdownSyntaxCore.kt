@@ -33,6 +33,7 @@ internal sealed interface ReadSegment {
         val checked: Boolean,
         val content: String,
         val lineStartOffset: Int,
+        val lineEndOffset: Int,
         val contentStartOffset: Int,
     ) : ReadSegment
     data class CodeBlock(
@@ -50,6 +51,14 @@ internal object MarkdownSyntaxCore {
   private val openFence = Regex("""^\s{0,3}(`{3,}|~{3,})(.*)$""")
     private val taskLine =
         Regex("""^(\s*)[-*+]\s+\[([ xX])\](\s+|$)""")
+    private val taskTitlePrefix = Regex("""^[-*+]\s+\[[ xX]\]\s*""", RegexOption.IGNORE_CASE)
+    private val unorderedTitlePrefix = Regex("""^[-*+]\s+""")
+    private val orderedTitlePrefix = Regex("""^\d+[.)]\s+""")
+    private val quoteTitlePrefix = Regex("""^>\s*""")
+    private val headingTitlePrefix = Regex("""^#{1,6}\s+""")
+    private val attachmentOnlyLine = Regex("""^\s*!?\[[^\]]*]\(attachment:[^)]+\)\s*$""")
+    private val wikiTitle = Regex("""\[\[(?:note:[^|\]]+\|)?([^\]]+)]]""")
+    private val mdLinkTitle = Regex("""\[([^]]+)]\([^)]+\)""")
     fun isHorizontalDividerLine(line: String): Boolean {
         val leading = line.takeWhile { it == ' ' || it == '\t' }.length
         if (leading > 3) return false
@@ -147,6 +156,7 @@ internal object MarkdownSyntaxCore {
                                 checked = task.checked,
                                 content = content,
                                 lineStartOffset = lineStart,
+                                lineEndOffset = lineStart + line.length,
                                 contentStartOffset = contentStart,
                             ),
                         )
@@ -194,6 +204,51 @@ internal object MarkdownSyntaxCore {
         val indent = match.groupValues[1]
         val checked = match.groupValues[2].isNotBlank()
         return TaskLineMatch(indent, checked, match.range.last + 1)
+    }
+
+    fun automaticTitleFromBody(body: String): String {
+        for (raw in body.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            if (parseFenceOpen(line) != null || isHorizontalDividerLine(line) || attachmentOnlyLine.matches(line)) continue
+            var peeled = line
+            while (true) {
+                val next = when {
+                    headingTitlePrefix.containsMatchIn(peeled) -> headingTitlePrefix.replaceFirst(peeled, "")
+                    taskTitlePrefix.containsMatchIn(peeled) -> taskTitlePrefix.replaceFirst(peeled, "")
+                    orderedTitlePrefix.containsMatchIn(peeled) -> orderedTitlePrefix.replaceFirst(peeled, "")
+                    unorderedTitlePrefix.containsMatchIn(peeled) -> unorderedTitlePrefix.replaceFirst(peeled, "")
+                    quoteTitlePrefix.containsMatchIn(peeled) -> quoteTitlePrefix.replaceFirst(peeled, "")
+                    else -> break
+                }
+                peeled = next.trim()
+            }
+            peeled = stripInlineTitleMarks(peeled)
+            if (peeled.isNotBlank()) return peeled.take(40)
+        }
+        return ""
+    }
+
+    private fun stripInlineTitleMarks(text: String): String {
+        var out = text
+        out = wikiTitle.replace(out) { it.groupValues[1] }
+        out = mdLinkTitle.replace(out) { it.groupValues[1] }
+        out = stripPaired(out, "**").let { stripPaired(it, "__") }.let { stripPaired(it, "~~") }
+        out = out.replace(Regex("""`([^`]+)`"""), "$1")
+        return out.trim()
+    }
+
+    private fun stripPaired(text: String, marker: String): String {
+        var out = text
+        while (true) {
+            val start = out.indexOf(marker)
+            if (start < 0) break
+            val end = out.indexOf(marker, start + marker.length)
+            if (end < 0) break
+            out = out.removeRange(end, end + marker.length)
+                .removeRange(start, start + marker.length)
+        }
+        return out
     }
 
     fun toggleTaskAtLine(markdown: String, lineIndex: Int): String? {

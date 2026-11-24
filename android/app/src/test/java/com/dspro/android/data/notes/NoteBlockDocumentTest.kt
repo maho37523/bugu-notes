@@ -381,6 +381,39 @@ class NoteBlockDocumentTest {
         assertTrue(upText.indexOf("attachment:b") > upText.indexOf("中"))
     }
 
+    @Test
+    fun blockGlobalCaretRoundTripAcrossMixedBlocks() {
+        val md = "前段\n- [ ] 任务\n\n${img("a1")}\n\n后段"
+        val blocks = NoteBlockDocument.parse(md)
+        val text = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first()
+        val local = text.text.indexOf("任务")
+        val global = globalOffsetForBlock(blocks, text.id, local)
+        val anchor = NoteBlockDocument.textAnchorForOffset(blocks, global)
+        assertNotNull(anchor)
+        assertEquals(text.id, anchor!!.first)
+        assertEquals(local, anchor.second)
+
+        val tail = blocks.filterIsInstance<NoteDocBlock.TextBlock>().last()
+        val tailLocal = tail.text.length
+        val tailGlobal = globalOffsetForBlock(blocks, tail.id, tailLocal)
+        val tailAnchor = NoteBlockDocument.textAnchorForOffset(blocks, tailGlobal)
+        assertEquals(tail.id to tailLocal, tailAnchor)
+    }
+
+    private fun globalOffsetForBlock(blocks: List<NoteDocBlock>, blockId: String, local: Int): Int {
+        var cursor = 0
+        blocks.forEach { block ->
+            when (block) {
+                is NoteDocBlock.TextBlock -> {
+                    if (block.id == blockId) return cursor + local
+                    cursor += block.text.length
+                }
+                is NoteDocBlock.ImageBlock -> cursor += img(block.attachmentId).length
+            }
+        }
+        return cursor + local
+    }
+
   private fun assertNoAdjacentImagesOnly(blocks: List<NoteDocBlock>) {
         blocks.windowed(2).forEach { pair ->
             assertTrue(!(pair[0] is NoteDocBlock.ImageBlock && pair[1] is NoteDocBlock.ImageBlock))
