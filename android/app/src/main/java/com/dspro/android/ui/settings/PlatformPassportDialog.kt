@@ -7,15 +7,9 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Key
@@ -39,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -57,6 +52,8 @@ import com.dspro.android.network.configurePlatformWebView
 import com.dspro.android.network.destroyPlatformWebView
 import com.dspro.android.network.webUri
 import com.dspro.android.ui.DshSheetShape
+import com.dspro.android.ui.PaperTokens
+import com.dspro.android.ui.cardBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,11 +98,8 @@ private fun WebView.configurePassportWebView(platform: SocialPlatform) {
     settings.apply {
         databaseEnabled = true
         if (platform == SocialPlatform.DOUYIN || platform == SocialPlatform.XHS) {
-            userAgentString = if (platform == SocialPlatform.DOUYIN) {
-                PlatformMediaResolver.MOBILE_SAFARI_UA
-            } else {
-                PlatformMediaResolver.DESKTOP_CHROME_UA
-            }
+            userAgentString = if (platform == SocialPlatform.DOUYIN) PlatformMediaResolver.MOBILE_SAFARI_UA
+            else PlatformMediaResolver.DESKTOP_CHROME_UA
             useWideViewPort = true
             loadWithOverviewMode = true
             setSupportZoom(true)
@@ -132,16 +126,18 @@ internal fun PlatformPassportEntry() {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (platform in passportPlatforms) {
                         val hasSession = saved[platform]
-                        val status = when (hasSession) {
-                            true -> "已保存"
-                            false -> "未保存"
-                            null -> "检测中"
-                        }
-                        Surface(shape = MaterialTheme.shapes.small,
-                            color = if (hasSession == true) scheme.secondaryContainer else scheme.surface,
-                            contentColor = if (hasSession == true) scheme.onSecondaryContainer else scheme.onSurface) {
-                            Text("${platform.label} · $status", Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelSmall)
+                        val status = when (hasSession) { true -> "已保存"; false -> "未保存"; null -> "检测中" }
+                        Surface(
+                            shape = PaperTokens.PillShape,
+                            color = if (hasSession == true) scheme.surfaceContainerHigh else scheme.surfaceContainer,
+                            border = cardBorder(scheme, false),
+                            contentColor = scheme.onSurfaceVariant,
+                        ) {
+                            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (hasSession == true) Box(Modifier.size(4.dp).clip(CircleShape).background(scheme.primary))
+                                Text("${platform.label} · $status", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
@@ -168,7 +164,6 @@ internal fun PlatformPassportDialog(
     var verifyVisible by rememberSaveable { mutableStateOf(false) }
     val saved = rememberWebSessionState(revision)
     val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var webView by remember { mutableStateOf<WebView?>(null) }
     var saveFailed by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
@@ -198,22 +193,14 @@ internal fun PlatformPassportDialog(
                             label = {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(platform.label)
-                                    Text(
-                                        if (saved[platform] == true) "已保存" else "未保存",
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
+                                    Text(if (saved[platform] == true) "已保存" else "未保存", style = MaterialTheme.typography.labelSmall)
                                 }
                             },
-                            colors = FilterChipDefaults.filterChipColors(
-                                labelColor = scheme.onSurface, selectedLabelColor = scheme.onSurface,
-                            ),
+                            colors = FilterChipDefaults.filterChipColors(labelColor = scheme.onSurface, selectedLabelColor = scheme.onSurface),
                         )
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(colors = actions, onClick = { verifyVisible = true; saveFailed = false }) {
                         Text("重新验证")
                     }
@@ -259,25 +246,18 @@ internal fun PlatformPassportDialog(
                                             if (request.url.scheme != "https") return true
                                             return request.isForMainFrame && super.shouldOverrideUrlLoading(view, request)
                                         }
-
                                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                             if (!request.isForMainFrame && request.url.scheme == "https") return null
                                             return super.shouldInterceptRequest(view, request)
                                         }
-
-                                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                            loading = true
-                                        }
-
+                                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { loading = true }
                                         override fun onPageFinished(view: WebView, url: String) {
                                             loading = false
                                             if (webUri(url)?.host != null) revision++
                                         }
-
                                         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                                             if (request.isForMainFrame) pageError = "无法打开平台页面，请检查网络后重试。"
                                         }
-
                                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                                             rendererGone = true
                                             if (webView === view) webView = null
