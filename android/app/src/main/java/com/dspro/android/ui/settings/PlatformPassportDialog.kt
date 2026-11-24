@@ -59,27 +59,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val passportPlatforms = listOf(SocialPlatform.BILIBILI, SocialPlatform.DOUYIN, SocialPlatform.XHS)
 private const val PASSPORT_LOAD_TIMEOUT_MS = 30_000L
-
-@Composable
-private fun rememberWebSessionState(revision: Int, enabled: Boolean = true): Map<SocialPlatform, Boolean> {
-    var saved by remember { mutableStateOf<Map<SocialPlatform, Boolean>>(emptyMap()) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, revision, enabled) {
-        if (!enabled) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                val manager = CookieManager.getInstance()
-                saved = passportPlatforms.associateWith { platform ->
-                    platform.hasLoginCookie(platformCookies(platform, manager::getCookie))
-                }
-                delay(1_000)
-            }
-        }
-    }
-    return saved
-}
+private val passportPlatforms = listOf(SocialPlatform.BILIBILI, SocialPlatform.DOUYIN, SocialPlatform.XHS)
 
 private suspend fun flushWebSessions(): Boolean = withContext(Dispatchers.IO) {
     runCatching { CookieManager.getInstance().flush() }.isSuccess
@@ -172,6 +153,13 @@ internal fun PlatformPassportDialog(
     val dismiss: () -> Unit = {
         scope.launch {
             if (flushWebSessions()) {
+                val manager = CookieManager.getInstance()
+                val snapshot = withContext(Dispatchers.IO) {
+                    listOf(SocialPlatform.BILIBILI, SocialPlatform.DOUYIN, SocialPlatform.XHS).associateWith { platform ->
+                        platform.hasLoginCookie(platformCookies(platform, manager::getCookie))
+                    }
+                }
+                WebSessionSnapshotCache.update(snapshot)
                 onSaved()
                 onDismiss()
             } else {
@@ -207,6 +195,11 @@ internal fun PlatformPassportDialog(
                     TextButton(colors = actions, onClick = {
                         scope.launch(Dispatchers.IO) {
                             clearPlatformWebSession(selected)
+                            WebSessionSnapshotCache.update(
+                                WebSessionSnapshotCache.current().toMutableMap().apply {
+                                    this[selected] = false
+                                },
+                            )
                             revision++
                         }
                     }) { Text("清除") }

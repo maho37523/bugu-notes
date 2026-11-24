@@ -13,8 +13,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
@@ -178,17 +181,23 @@ internal fun PaperOverlayRouteHost(
             }
             val scrimBase = MaterialTheme.colorScheme.scrim
             val edgeColor = MaterialTheme.colorScheme.outlineVariant
+            val bottomImeBlocked = mountedOverlay != null
             Box(modifier) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val progress = overlayProgress.value
-                            alpha = PaperOverlayRouteLogic.baseLayerAlpha(progress, routeIsOverlay)
-                            translationX = PaperOverlayRouteLogic.baseLayerTranslationXPx(size.width, progress)
-                        },
-                ) {
-                    key("workspace-shell") { workspace() }
+                CompositionLocalProvider(LocalBottomLayerImeBlocked provides bottomImeBlocked) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (bottomImeBlocked) Modifier.consumeWindowInsets(WindowInsets.ime) else Modifier,
+                            )
+                            .graphicsLayer {
+                                val progress = overlayProgress.value
+                                alpha = PaperOverlayRouteLogic.baseLayerAlpha(progress, routeIsOverlay)
+                                translationX = PaperOverlayRouteLogic.baseLayerTranslationXPx(size.width, progress)
+                            },
+                    ) {
+                        key("workspace-shell") { workspace() }
+                    }
                 }
                 if (mountedOverlay != null) {
                     Box(

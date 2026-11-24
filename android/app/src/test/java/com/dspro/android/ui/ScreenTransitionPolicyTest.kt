@@ -59,6 +59,14 @@ class ScreenTransitionPolicyTest {
     }
 
     @Test
+    fun shouldBlockBottomLayerImeWhenOverlayMounted() {
+        assertTrue(ScreenTransitionPolicy.shouldBlockBottomLayerIme(TopRouteKey.Settings))
+        assertTrue(ScreenTransitionPolicy.shouldBlockBottomLayerIme(TopRouteKey.NoteEditor))
+        assertFalse(ScreenTransitionPolicy.shouldBlockBottomLayerIme(null))
+        assertFalse(ScreenTransitionPolicy.shouldBlockBottomLayerIme(TopRouteKey.Workspace))
+    }
+
+    @Test
     fun coreNavigationDirections() {
         fun kind(from: TopRouteKey, to: TopRouteKey) = ScreenTransitionPolicy.transitionKind(from, to)
 

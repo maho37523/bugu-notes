@@ -372,7 +372,8 @@ internal fun ContinuousNoteEditor(
     onImageExport: (com.dspro.android.data.notes.AttachmentEntity) -> Unit = {},
     onImageReplace: (AttachmentInsertion) -> Unit = {},
     onAttachmentPrune: () -> Unit = {},
-    navChromeBottomInWindow: Float = 0f,
+    chromeMetrics: EditorChromeMetrics,
+    onImageCapsuleActive: (Boolean) -> Unit = {},
 ) {
     val c = Dsh.colors
     var activeToolPanel by remember(document) { mutableStateOf(EditorToolPanel.NONE) }
@@ -448,14 +449,14 @@ internal fun ContinuousNoteEditor(
     var imageSelection by remember(document) { mutableStateOf<ImageSpanSelection?>(null) }
     var imageToolbarOverlay by remember { mutableStateOf<ImageBlockToolbarOverlay?>(null) }
     var imageToolbarWidthPx by remember { mutableFloatStateOf(0f) }
-    var editorViewportInWindow by remember { mutableStateOf<Rect?>(null) }
     var headerBottomInWindow by remember { mutableFloatStateOf(0f) }
     var bottomChromeTopInWindow by remember { mutableFloatStateOf(Float.MAX_VALUE) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val capsuleChromePadPx = with(density) { 8.dp.toPx() }
-    val imageToolbarNavBottomInWindow = remember(navChromeBottomInWindow, headerBottomInWindow) {
-        maxOf(navChromeBottomInWindow, headerBottomInWindow) + capsuleChromePadPx
+    val imageToolbarNavBottomInWindow = remember(chromeMetrics.navChromeBottomInWindow, headerBottomInWindow) {
+        maxOf(chromeMetrics.navChromeBottomInWindow, headerBottomInWindow) + capsuleChromePadPx
     }
+    SideEffect { onImageCapsuleActive(imageSelection != null) }
     BackHandler(enabled = imageSelection != null) { imageSelection = null }
     val selectedAttachment = remember(imageSelection, attachments) {
         imageSelection?.let { selection ->
@@ -484,9 +485,10 @@ internal fun ContinuousNoteEditor(
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .onGloballyPositioned { coords ->
+                    if (imageSelection == null) return@onGloballyPositioned
                     val topLeft = coords.localToWindow(Offset.Zero)
                     val size = coords.size
-                    editorViewportInWindow = Rect(
+                    chromeMetrics.editorViewportInWindow = Rect(
                         topLeft.x,
                         topLeft.y,
                         topLeft.x + size.width,
@@ -505,7 +507,12 @@ internal fun ContinuousNoteEditor(
                         }
                     },
             ) {
-                Box(Modifier.onGloballyPositioned { headerBottomInWindow = it.boundsInWindow().bottom }) {
+                Box(Modifier.onGloballyPositioned {
+                    if (imageSelection == null) return@onGloballyPositioned
+                    val bottom = it.boundsInWindow().bottom
+                    chromeMetrics.assignHeaderBottom(bottom)
+                    if (kotlin.math.abs(headerBottomInWindow - bottom) >= 1f) headerBottomInWindow = bottom
+                }) {
                     header { imageSelection = null }
                 }
                 val updateFocus: (Boolean) -> Unit = { editorFocused = it }
@@ -535,7 +542,7 @@ internal fun ContinuousNoteEditor(
                             }
                         },
                         onImageDragActive = { blockImageDragging = it },
-                        editorViewportInWindow = editorViewportInWindow,
+                        editorViewportInWindow = chromeMetrics.editorViewportInWindow,
                         measuredToolbarWidthPx = imageToolbarWidthPx,
                         onImageToolbarOverlay = { imageToolbarOverlay = it },
                         topChromeBottomInWindow = imageToolbarNavBottomInWindow,
@@ -643,7 +650,12 @@ internal fun ContinuousNoteEditor(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .onGloballyPositioned { bottomChromeTopInWindow = it.boundsInWindow().top }
+                .onGloballyPositioned {
+                    if (imageSelection == null) return@onGloballyPositioned
+                    val top = it.boundsInWindow().top
+                    chromeMetrics.assignBottomChromeTop(top)
+                    if (kotlin.math.abs(bottomChromeTopInWindow - top) >= 1f) bottomChromeTopInWindow = top
+                }
                 .pointerInput(imageSelection) {
                     if (imageSelection != null) {
                         detectTapGestures { imageSelection = null }

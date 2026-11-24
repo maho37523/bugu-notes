@@ -40,7 +40,7 @@ internal fun MainShell(
         gesturesEnabled = drawerState.isOpen && !selectionActive,
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.paperBackground),
     ) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.exclude(WindowInsets.ime))) {
             content {
                 if (!selectionActive) {
                     keyboard?.hide()

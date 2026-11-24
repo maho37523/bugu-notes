@@ -45,8 +45,8 @@ import com.dspro.android.ai.ChaosEngineService
 import com.dspro.android.network.GhostSnifferParser
 import com.dspro.android.network.PLATFORM_LOGIN_ERROR
 import com.dspro.android.network.SocialPlatform
-import com.dspro.android.ui.settings.PlatformPassportDialog
 import com.dspro.android.ai.firstCharacters
+import com.dspro.android.ui.settings.PlatformPassportDialog
 import com.dspro.android.data.notes.NoteEntity
 import com.dspro.android.data.notes.NoteCardUiModel
 import com.dspro.android.data.notes.DistillStage
@@ -99,9 +99,8 @@ internal fun ChaosModeScreen(
     onEnterSelection: (String) -> Unit,
     onToggleSelected: (String) -> Unit,
     onVisibleNotes: (Set<String>) -> Unit,
-    onPromote: (String) -> Unit,
-    onTrash: (String) -> Unit,
-    batchBar: @Composable () -> Unit,
+    onPromote: (String) -> Unit, onTrash: (String) -> Unit,
+    batchBar: @Composable () -> Unit, chaosImeActive: Boolean = true,
 ) {
     val cards = remember(repository) { repository.observeChaosCards() }
     val persisted by cards.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -169,7 +168,9 @@ internal fun ChaosModeScreen(
                 batchBar()
             }
             if (!selection.active) Column(Modifier.fillMaxWidth().background(colors.paperBackground)
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
+                .windowInsetsPadding(
+                    if (chaosImeActive) WindowInsets.ime.union(WindowInsets.navigationBars) else WindowInsets.navigationBars,
+                )) {
                 PaperSubtleDivider()
                 Column(
                     Modifier

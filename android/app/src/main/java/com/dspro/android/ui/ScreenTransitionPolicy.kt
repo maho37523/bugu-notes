@@ -20,6 +20,9 @@ internal enum class TopTransitionKind {
 }
 
 internal object ScreenTransitionPolicy {
+    fun shouldBlockBottomLayerIme(mountedOverlay: TopRouteKey?): Boolean =
+        mountedOverlay != null && PaperOverlayRouteLogic.isOverlayRoute(mountedOverlay)
+
     fun routeKey(chatLoaded: Boolean, screen: Screen): TopRouteKey {
         if (!chatLoaded) return TopRouteKey.Loading
         return when (screen) {

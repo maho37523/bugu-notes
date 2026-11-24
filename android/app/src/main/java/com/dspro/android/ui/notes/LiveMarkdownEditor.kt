@@ -272,18 +272,7 @@ internal fun LiveMarkdownBody(
             onFocusApplied()
         }
     }
-    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-    val selection = document.value.selection.end
-    LaunchedEffect(isEditing, selection, imeBottom > 0) {
-        if (isEditing && native?.hasFocus() == true) {
-            val input = requireNotNull(native)
-            withFrameNanos { }
-            val layout = input.layout ?: return@LaunchedEffect
-            val line = layout.getLineForOffset(selection.coerceIn(0, input.length()))
-            requester.bringIntoView(Rect(0f, (input.totalPaddingTop + layout.getLineTop(line)).toFloat(),
-                input.width.toFloat(), (input.totalPaddingTop + layout.getLineBottom(line)).toFloat()))
-        }
-    }
+    LiveMarkdownImeBringIntoView(isEditing, document.value.selection.end, native, requester)
     if (files != null) viewing?.let { (index, images) ->
         NoteGalleryViewer(files, images, index, onClose = { viewing = null })
     }

@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val initialDark = initialTheme.darkMode.isDark(systemDark)
         applyWindowAppearance(initialDark, initialTheme.style.palette(initialDark).background.toArgb())
+        com.dspro.android.ui.PaperFontPrewarmer.prewarmFontsAsync(applicationContext, lifecycleScope)
         setContent {
             val requested by destination.collectAsStateWithLifecycle()
             val theme by container.appearance.collectAsStateWithLifecycle()
@@ -93,9 +94,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         (application as DsApplication).container.chaos.resumePending()
-        val scheduler = (application as DsApplication).container.noteReminders
-        scheduler.start()
-        lifecycleScope.launch { runCatching { scheduler.reconcile(force = true) } }
+        (application as DsApplication).container.noteReminders.start()
+        lifecycleScope.launch { runCatching { (application as DsApplication).container.noteReminders.reconcile(force = true) } }
     }
 
     private fun captureChaos(intent: Intent) {

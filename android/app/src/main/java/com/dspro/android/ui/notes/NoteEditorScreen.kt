@@ -213,8 +213,8 @@ internal fun NoteEditorScreen(
     }
     var attachmentMenu by remember(noteId, document) { mutableStateOf<AttachmentInsertion?>(null) }
     var attachmentAnchor by remember { mutableStateOf(IntRect.Zero) }
-    var editorOrigin by remember { mutableStateOf(IntOffset.Zero) }
-    var navChromeBottomInWindow by remember { mutableFloatStateOf(0f) }
+    val chromeMetrics = remember { EditorChromeMetrics() }
+    var imageCapsuleActive by remember { mutableStateOf(false) }
     var folderId by remember(noteId, newDraft, newDraftState) { mutableStateOf(if (newDraftState != null) newDraftState.folderId else newDraft?.folderId) }
     var projectId by remember(noteId, newDraft, newDraftState) { mutableStateOf(if (newDraftState != null) newDraftState.projectId else newDraft?.projectId) }
     var pinned by remember(noteId, newDraft, newDraftState) { mutableStateOf(newDraftState?.pinned ?: newDraft?.pinned ?: false) }
@@ -499,15 +499,7 @@ internal fun NoteEditorScreen(
     }
 
     BackHandler { if (isEditing) dismissInput() else saveAndLeave { onBack() } }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var shownIme by remember(noteId) { mutableStateOf(false) }
-    LaunchedEffect(imeVisible) {
-        if (imeVisible) shownIme = true
-        else if (shownIme) {
-            shownIme = false
-            if (isEditing) dismissInput()
-        }
-    }
+    EditorImeDismissWatcher(isEditing) { dismissInput() }
 
     LaunchedEffect(appliedRevision, collaboration != null) {
         if (collaboration == null && undoSnapshot != null) {
@@ -696,7 +688,7 @@ internal fun NoteEditorScreen(
             TextButton(onClick = { onBack() }) { Text(backLabel) }
         } else Column(Modifier.fillMaxSize().onGloballyPositioned {
             val origin = it.positionInRoot()
-            editorOrigin = IntOffset(origin.x.roundToInt(), origin.y.roundToInt())
+            chromeMetrics.editorOrigin = IntOffset(origin.x.roundToInt(), origin.y.roundToInt())
         }, horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
                 Modifier
@@ -704,7 +696,11 @@ internal fun NoteEditorScreen(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .padding(horizontal = 6.dp)
-                    .onGloballyPositioned { navChromeBottomInWindow = it.boundsInWindow().bottom },
+                    .onGloballyPositioned {
+                        if (imageCapsuleActive) {
+                            chromeMetrics.assignNavChromeBottom(it.boundsInWindow().bottom)
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 DshIconButton(Icons.AutoMirrored.Outlined.ArrowBack, backLabel, { saveAndLeave { onBack() } }, size = 48.dp)
@@ -955,7 +951,8 @@ internal fun NoteEditorScreen(
                             }
                         },
                         modifier = Modifier.weight(1f),
-                        navChromeBottomInWindow = navChromeBottomInWindow,
+                        chromeMetrics = chromeMetrics,
+                        onImageCapsuleActive = { imageCapsuleActive = it },
                     )
                 }
             } else {
@@ -966,7 +963,7 @@ internal fun NoteEditorScreen(
         }
         attachmentMenu?.let { insertion ->
             AttachmentMenu(
-                anchor = attachmentAnchor.translate(-editorOrigin),
+                anchor = attachmentAnchor.translate(-chromeMetrics.editorOrigin),
                 onDismiss = { attachmentMenu = null },
                 onAttach = { attachmentMenu = null; launchAttachmentPicker(insertion, "*/*") },
                 onPhoto = { attachmentMenu = null; launchAttachmentPicker(insertion, "image/*") },
@@ -1282,6 +1279,4 @@ internal fun NoteEditorScreen(
             }
         }
     }
-
 }
-

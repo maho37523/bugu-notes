@@ -144,6 +144,7 @@ internal fun DshApp(
     val startupLocation = remember { WorkspaceLocation.restore(savedLocation) }
     var locationReady by remember { mutableStateOf(false) }
     val readingPositions = remember { mutableMapOf<Long, ChatReadingPosition>() }
+    val navState = remember { DshNavState() }
     var showIdentity by remember { mutableStateOf(false) }
     var editorNavigationGuard by remember { mutableStateOf<((() -> Unit) -> Unit)?>(null) }
     var editingNoteId by remember { mutableStateOf<String?>(null) }
@@ -829,12 +830,10 @@ internal fun DshApp(
 
     fun openBlankNote(projectId: String?, folderId: String?, id: String = java.util.UUID.randomUUID().toString()) {
         val now = System.currentTimeMillis()
-        val draft = NoteEntity(id, "", "", folderId, projectId, createdAt = now, updatedAt = now)
         newNoteState = com.dspro.android.ui.notes.NewNoteEditorState(folderId = folderId, projectId = projectId)
+        val draft = NoteEntity(id, "", "", folderId, projectId, createdAt = now, updatedAt = now)
         blankNotes[id] = draft to newNoteState
-        newNoteDraft = draft
-        editingNoteId = id
-        screen = Screen.NoteEditor
+        newNoteDraft = draft; editingNoteId = id; screen = Screen.NoteEditor
     }
 
     fun openLibrary() {
@@ -1059,20 +1058,20 @@ internal fun DshApp(
     }
 
     fun selectWorkspaceItem(item: WorkspaceSidebarItem) = guardEditorNavigation {
-        workspaceChange {
-            if (item == WorkspaceSidebarItem.Settings) {
-                if (screen != Screen.Settings && screen != Screen.Api && screen != Screen.Memory) {
-                    settingsBack = screen
-                    screen = Screen.Settings
-                }
-            } else {
-                openLibrary()
-                archiveFolderId = null
-                screen = if (item == WorkspaceSidebarItem.Archive) Screen.Archive else Screen.Trash
-            }
-            drawerState.close()
+        val act = {
+            handleWorkspaceSidebarItem(
+                item, navState, screen, { screen = it }, { settingsBack = it }, ::openLibrary,
+            ) { archiveFolderId = null }
         }
+        val skipDraftWait = shouldSkipSidebarDraftWait(
+            item, screen, newNoteDraft, draftReady(), workspaceBusy, backupBusy, validatingNoteDraft,
+        )
+        if (skipDraftWait) act() else workspaceChange { act() }
     }
+
+    val topRoute = ScreenTransitionPolicy.routeKey(chatLoaded, screen)
+    val overlayCoveringWorkspace = PaperOverlayRouteLogic.isOverlayRoute(topRoute)
+    OverlayDrawerSnapEffect(overlayCoveringWorkspace, drawerState)
 
     LaunchedEffect(Unit) {
         generation.awaitRecovery()
@@ -1928,12 +1927,10 @@ internal fun DshApp(
                         }
                     },
                     workspace = {
-                        val workspacePane = when {
-                            screen == Screen.Trash -> "trash"
-                            screen == Screen.Archive -> "archive"
-                            chaosMode -> "chaos"
-                            else -> "library"
+                        val workspacePane by remember(chaosMode, screen) {
+                            derivedStateOf { workspacePaneFor(chaosMode, screen) }
                         }
+                        val chaosImeActive = workspacePane == "chaos" && !LocalBottomLayerImeBlocked.current
                         WorkspaceTabHost(
                             workspacePane = workspacePane,
                             modifier = Modifier.fillMaxSize(),
@@ -1978,6 +1975,7 @@ internal fun DshApp(
                                     },
                                     onPromote = { batchMove = true to BatchSelection(noteIds = setOf(it)) },
                                     onTrash = { trashNotes(setOf(it)) },
+                                    chaosImeActive = chaosImeActive,
                                     batchBar = {
                                         BatchActions(!batchSelection.isEmpty,
                                             onMove = { batchMove = true to batchSelection.copy(chatIds = emptySet()) },
@@ -2636,7 +2634,8 @@ internal fun DshApp(
     }) { openDrawer ->
         Box(Modifier.fillMaxSize()) {
             mainContent(openDrawer)
-            SnackbarHost(trashSnackbar, Modifier.align(Alignment.BottomCenter).imePadding())
+            SnackbarHost(trashSnackbar, Modifier.align(Alignment.BottomCenter)
+                .then(if (screen == Screen.Trash && topRoute == TopRouteKey.Workspace) Modifier.imePadding() else Modifier))
         }
     }
     batchMove?.let { (promote, selection) ->

@@ -1,5 +1,6 @@
 package com.dspro.android.ui
 
+import com.dspro.android.ui.settings.WebSessionSnapshotCache
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,6 +56,18 @@ class PaperMotionPolicyTest {
         assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(false, 0f, 190))
         assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0.02f, 190))
         assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforePush(true, 0f, 0))
+    }
+
+    @Test
+    fun webSessionSnapshotCacheDefaultsWithoutCookieManager() {
+        WebSessionSnapshotCache.resetForTest()
+        val snapshot = WebSessionSnapshotCache.current()
+        assertEquals(3, snapshot.size)
+        snapshot.values.forEach { assertFalse(it) }
+        WebSessionSnapshotCache.update(snapshot + (com.dspro.android.network.SocialPlatform.BILIBILI to true))
+        assertTrue(WebSessionSnapshotCache.current()[com.dspro.android.network.SocialPlatform.BILIBILI] == true)
+        WebSessionSnapshotCache.resetForTest()
+        assertFalse(WebSessionSnapshotCache.current().values.any { it })
     }
 
     @Test
