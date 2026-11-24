@@ -83,12 +83,19 @@ internal object AsrProgressFormatter {
 
     internal fun retryDetail(status: Int, waitMs: Long, completed: Int, total: Int?, activeIndex: Int = completed + 1): String {
         val chunk = total?.let { "$activeIndex/$it 段" } ?: "$activeIndex 段"
-        val prefix = if (status == 429) "云端限流 (429)" else "云端繁忙 ($status)"
-        return "$prefix，${waitMs / 1000} 秒后重试（$chunk）"
+        val prefix = when (status) {
+            429 -> "云端限流 (429)"
+            500 -> "服务暂不可用 (500)"
+            else -> "云端繁忙 ($status)"
+        }
+        return "$prefix，${waitMs / 1000}s 后重试（$chunk）"
     }
 
     internal fun uploadRetryDetail(status: Int, waitMs: Long, completed: Int, total: Int?, activeIndex: Int = completed + 1) =
         if (status == RETRY_TIMEOUT_STATUS) timeoutRetryDetail(waitMs) else retryDetail(status, waitMs, completed, total, activeIndex)
 
-    internal fun uploadWaitDetail(completed: Int, total: Int?, waitedSec: Int, activeIndex: Int) = "已等待 ${waitedSec}s"
+    internal fun uploadWaitDetail(waitedSec: Int) = "已等待 ${waitedSec}s"
+
+    internal fun uploadWaitDetail(completed: Int, total: Int?, waitedSec: Int, activeIndex: Int) =
+        uploadWaitDetail(waitedSec)
 }

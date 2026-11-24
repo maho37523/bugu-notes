@@ -122,7 +122,7 @@ class CloudAsrStreamingPipelineTest {
                 Response(uri.toURL()) { sample ->
                     val chunk = sample / 2048
                     attempted.add(chunk)
-                    if (failMiddle && uploads.incrementAndGet() == 2) 500 else 200
+                    if (failMiddle && uploads.incrementAndGet() == 2) 400 else 200
                 }
             })
             val engine = CloudAsrEngine(decoder(3), wavs, client = client)

@@ -122,6 +122,61 @@ class CloudAsrProgressTest {
         assertTrue(attempts.get() <= 3)
     }
 
+    @Test fun batchUploadHeartbeatWaitsMonotonicallyAcrossWorkers() = runBlocking {
+        val wavs = files.newFolder()
+        val progress = ConcurrentLinkedQueue<CloudAsrProgress>()
+        val client = CloudAsrClient(open = { uri ->
+            SlowResponse(uri.toURL()) {
+                Thread.sleep(5_500)
+                200
+            }
+        }, wait = { })
+        val decoder = AudioDecoder { _, emit ->
+            repeat(120) { second ->
+                emit(FloatArray(ASR_SAMPLE_RATE) { 0.2f }, (second + 1) * 1000L, 120_000)
+            }
+            AudioDecodeResult.Decoded(120_000)
+        }
+        val engine = CloudAsrEngine(decoder, wavs, client = client)
+        val task = async { engine.transcribe(config, "fixture", onProgress = progress::add) }
+        val waits = mutableListOf<Int>()
+        withTimeout(180_000) {
+            while (!task.isCompleted) {
+                progress.lastOrNull { it.detail?.contains("已等待") == true }
+                    ?.detail?.substringAfter("已等待 ")?.substringBefore('s')?.toIntOrNull()
+                    ?.let { value -> if (waits.isEmpty() || waits.last() < value) waits.add(value) }
+                delay(500)
+            }
+        }
+        assertTrue(task.await() is LocalTranscriptResult.Ready)
+        assertTrue(waits.size >= 2)
+        for (index in 1 until waits.size) {
+            assertTrue("wait jumped ${waits[index - 1]} -> ${waits[index]}", waits[index] >= waits[index - 1])
+        }
+    }
+
+    @Test fun http500RetriesUploadAndCompletesTranscript() = runBlocking {
+        val wavs = files.newFolder()
+        val attempts = AtomicInteger()
+        val limitBefore = AdaptiveConcurrencyLimiter.MAX_PARALLELISM
+        val client = CloudAsrClient(open = { uri ->
+            Response(uri.toURL()) {
+                if (attempts.incrementAndGet() == 1) 500 else 200
+            }
+        }, wait = { })
+        val decoder = AudioDecoder { _, emit ->
+            emit(FloatArray(ASR_SAMPLE_RATE) { 0.2f }, 1_000, 2_000)
+            AudioDecodeResult.Decoded(2_000)
+        }
+        val engine = CloudAsrEngine(decoder, wavs, client = client)
+        val progress = ConcurrentLinkedQueue<CloudAsrProgress>()
+        val result = engine.transcribe(config, "fixture", onProgress = progress::add)
+        assertTrue(result is LocalTranscriptResult.Ready)
+        assertTrue(progress.any { it.phase == CloudAsrPhase.RETRYING && it.detail?.contains("500") == true })
+        assertTrue(attempts.get() >= 2)
+        assertTrue(client.limiter.limit <= limitBefore)
+    }
+
     @Test fun retryReportsReadableDetailAndAuthFailsFastWithoutDrainingQueue() = runBlocking {
         val wavs = files.newFolder()
         val attempts = AtomicInteger()

@@ -78,6 +78,7 @@ class AsrProgressFormatterTest {
             detail = AsrProgressFormatter.retryDetail(503, 4_000, 0, 3, 1),
         )
         assertTrue(retry.contains("503"))
+        assertEquals("服务暂不可用 (500)，2s 后重试（1/1 段）", AsrProgressFormatter.retryDetail(500, 2_000, 0, 1, 1))
 
         val done = AsrProgressFormatter.formatCloudLabel(
             180_000L, 180_000L, 4, estimatedTotal = false,

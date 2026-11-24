@@ -49,7 +49,11 @@ cmd_check() {
   fi
   (cd "$ROOT" && python3 tools/check.py quick)
   export_java
-  (cd "$ANDROID_DIR" && ./gradlew testDebugUnitTest assembleDebug "${offline[@]}")
+  if ((${#offline[@]} > 0)); then
+    (cd "$ANDROID_DIR" && ./gradlew testDebugUnitTest assembleDebug "${offline[@]}")
+  else
+    (cd "$ANDROID_DIR" && ./gradlew testDebugUnitTest assembleDebug)
+  fi
 }
 
 cmd_install() {

@@ -278,6 +278,11 @@ internal class CloudAsrEngine(
         }
         try {
             return coroutineScope {
+                val batchHeartbeat = BatchAsrUploadHeartbeat(progressLock, ::publish) { elapsed ->
+                    phase = CloudAsrPhase.UPLOADING
+                    detail = AsrProgressFormatter.uploadWaitDetail(elapsed)
+                }
+                val batchHeartbeatJob = batchHeartbeat.start(this)
                 val uploads = List(workers) {
                     launch {
                         for (wav in queue) {
@@ -285,45 +290,35 @@ internal class CloudAsrEngine(
                             try {
                                 val digest = checkpoints?.let { CloudAsrCheckpoints.digest(wav.file, wav.offsetMs) }
                                 val cached = digest?.let { checkpoints?.read(index, it) }
+                                val chunkTotal = totalChunks
                                 val segments = cached ?: run {
                                     val audio = AsrAudioInput("wav", wav.file.length(), wav.durationMs, open = wav.file::inputStream)
-                                    val chunkTotal = totalChunks
                                     val uploadStarted = System.nanoTime()
-                                    val response = coroutineScope {
-                                        val heartbeat = launch {
-                                            delay(2_000)
-                                            var waited = 2
-                                            while (isActive) {
-                                                publish {
-                                                    phase = CloudAsrPhase.UPLOADING
-                                                    detail = AsrProgressFormatter.uploadWaitDetail(completedChunkCount, chunkTotal, waited, index)
-                                                }
-                                                delay(1_000)
-                                                waited++
+                                    batchHeartbeat.uploadStarting()
+                                    try {
+                                        val response = client.upload(config, audio) { status, waitMs ->
+                                            batchHeartbeat.markRetrying()
+                                            publish {
+                                                phase = CloudAsrPhase.RETRYING
+                                                detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, chunkTotal, index)
                                             }
                                         }
-                                        try {
-                                            client.upload(config, audio) { status, waitMs ->
-                                                publish {
-                                                    phase = CloudAsrPhase.RETRYING
-                                                    detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, chunkTotal, index)
-                                                }
+                                        batchHeartbeat.noteUploadSuccess()
+                                        DistillTrace.i("cloud_asr_upload", mapOf("ext" to "wav", "status" to 200, "bytes" to wav.file.length(), "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
+                                        val parsed = CloudAsrResponseParser.parse(response, wav.offsetMs, wav.durationMs)
+                                            .map { segment ->
+                                                segment.copy(speaker = segment.speaker?.let { "$index:$it" })
                                             }
-                                        } finally {
-                                            heartbeat.cancel()
-                                        }
+                                        if (digest != null) checkpoints?.write(index, digest, parsed)
+                                        client.limiter.succeeded()
+                                        parsed
+                                    } finally {
+                                        batchHeartbeat.uploadFinished()
                                     }
-                                    DistillTrace.i("cloud_asr_upload", mapOf("ext" to "wav", "status" to 200, "bytes" to wav.file.length(), "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
-                                    val parsed = CloudAsrResponseParser.parse(response, wav.offsetMs, wav.durationMs)
-                                        .map { segment ->
-                                            segment.copy(speaker = segment.speaker?.let { "$index:$it" })
-                                        }
-                                    if (digest != null) checkpoints?.write(index, digest, parsed)
-                                    client.limiter.succeeded()
-                                    parsed
                                 }
                                 results[index] = segments
                                 completedDurations[index] = chunkDurations[index] ?: wav.durationMs
+                                batchHeartbeat.noteUploadSuccess()
                                 publish {
                                     completedChunkCount++
                                     phase = CloudAsrPhase.UPLOADING
@@ -385,6 +380,7 @@ internal class CloudAsrEngine(
                 }
                 queue.close()
                 uploads.joinAll()
+                batchHeartbeatJob.cancel()
                 failure.get()?.let { throw it }
                 if (decoded is AudioDecodeResult.NoAudioTrack) LocalTranscriptResult.NoAudioTrack
                 else {
@@ -441,6 +437,11 @@ internal class CloudAsrEngine(
             }
         }
         return coroutineScope {
+            val batchHeartbeat = BatchAsrUploadHeartbeat(progressLock, ::publish) { elapsed ->
+                phase = CloudAsrPhase.UPLOADING
+                detail = AsrProgressFormatter.uploadWaitDetail(elapsed)
+            }
+            val batchHeartbeatJob = batchHeartbeat.start(this)
             val uploads = List(workers) {
                 launch {
                     for (chunk in queue) {
@@ -460,41 +461,31 @@ internal class CloudAsrEngine(
                                     uploadName = "chunk.m4a",
                                 )
                                 val uploadStarted = System.nanoTime()
-                                val response = coroutineScope {
-                                    val heartbeat = launch {
-                                        delay(2_000)
-                                        var waited = 2
-                                        while (isActive) {
-                                            publish {
-                                                phase = CloudAsrPhase.UPLOADING
-                                                detail = AsrProgressFormatter.uploadWaitDetail(completedChunkCount, totalChunks, waited, index)
-                                            }
-                                            delay(1_000)
-                                            waited++
+                                batchHeartbeat.uploadStarting()
+                                try {
+                                    val response = client.uploadM4a(config, audio) { status, waitMs ->
+                                        batchHeartbeat.markRetrying()
+                                        publish {
+                                            phase = CloudAsrPhase.RETRYING
+                                            detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, totalChunks, index)
                                         }
                                     }
-                                    try {
-                                        client.uploadM4a(config, audio) { status, waitMs ->
-                                            publish {
-                                                phase = CloudAsrPhase.RETRYING
-                                                detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, totalChunks, index)
-                                            }
+                                    batchHeartbeat.noteUploadSuccess()
+                                    DistillTrace.i("cloud_asr_upload", mapOf("ext" to "m4a", "status" to 200, "bytes" to audio.bytes, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
+                                    val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
+                                        .map { segment ->
+                                            segment.copy(speaker = segment.speaker?.let { "$index:$it" })
                                         }
-                                    } finally {
-                                        heartbeat.cancel()
-                                    }
+                                    if (digest != null) checkpoints?.write(index, digest, parsed)
+                                    client.limiter.succeeded()
+                                    parsed
+                                } finally {
+                                    batchHeartbeat.uploadFinished()
                                 }
-                                DistillTrace.i("cloud_asr_upload", mapOf("ext" to "m4a", "status" to 200, "bytes" to audio.bytes, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
-                                val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
-                                    .map { segment ->
-                                        segment.copy(speaker = segment.speaker?.let { "$index:$it" })
-                                    }
-                                if (digest != null) checkpoints?.write(index, digest, parsed)
-                                client.limiter.succeeded()
-                                parsed
                             }
                             results[index] = segments
                             completedDurations[index] = durationMs
+                            batchHeartbeat.noteUploadSuccess()
                             publish {
                                 completedChunkCount++
                                 phase = CloudAsrPhase.UPLOADING
@@ -520,6 +511,7 @@ internal class CloudAsrEngine(
             slice.chunks.forEach { queue.send(it) }
             queue.close()
             uploads.joinAll()
+            batchHeartbeatJob.cancel()
             failure.get()?.let { throw it }
             val segments = results.toSortedMap().values.flatten()
             onProgress(
@@ -565,6 +557,11 @@ internal class CloudAsrEngine(
             }
         }
         return coroutineScope {
+            val batchHeartbeat = BatchAsrUploadHeartbeat(progressLock, ::publish) { elapsed ->
+                phase = CloudAsrPhase.UPLOADING
+                detail = AsrProgressFormatter.uploadWaitDetail(elapsed)
+            }
+            val batchHeartbeatJob = batchHeartbeat.start(this)
             val uploads = List(workers) {
                 launch {
                     for (chunk in queue) {
@@ -584,41 +581,31 @@ internal class CloudAsrEngine(
                                     uploadName = "chunk_%03d.mp3".format(index),
                                 )
                                 val uploadStarted = System.nanoTime()
-                                val response = coroutineScope {
-                                    val heartbeat = launch {
-                                        delay(2_000)
-                                        var waited = 2
-                                        while (isActive) {
-                                            publish {
-                                                phase = CloudAsrPhase.UPLOADING
-                                                detail = AsrProgressFormatter.uploadWaitDetail(completedChunkCount, totalChunks, waited, index)
-                                            }
-                                            delay(1_000)
-                                            waited++
+                                batchHeartbeat.uploadStarting()
+                                try {
+                                    val response = client.upload(config, audio) { status, waitMs ->
+                                        batchHeartbeat.markRetrying()
+                                        publish {
+                                            phase = CloudAsrPhase.RETRYING
+                                            detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, totalChunks, index)
                                         }
                                     }
-                                    try {
-                                        client.upload(config, audio) { status, waitMs ->
-                                            publish {
-                                                phase = CloudAsrPhase.RETRYING
-                                                detail = AsrProgressFormatter.uploadRetryDetail(status, waitMs, completedChunkCount, totalChunks, index)
-                                            }
+                                    batchHeartbeat.noteUploadSuccess()
+                                    DistillTrace.i("cloud_asr_upload", mapOf("ext" to "mp3", "status" to 200, "bytes" to chunk.byteSize, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
+                                    val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
+                                        .map { segment ->
+                                            segment.copy(speaker = segment.speaker?.let { "$index:$it" })
                                         }
-                                    } finally {
-                                        heartbeat.cancel()
-                                    }
+                                    if (digest != null) checkpoints?.write(index, digest, parsed)
+                                    client.limiter.succeeded()
+                                    parsed
+                                } finally {
+                                    batchHeartbeat.uploadFinished()
                                 }
-                                DistillTrace.i("cloud_asr_upload", mapOf("ext" to "mp3", "status" to 200, "bytes" to chunk.byteSize, "ms" to (System.nanoTime() - uploadStarted) / 1_000_000, "chunks" to index))
-                                val parsed = CloudAsrResponseParser.parse(response, offsetMs, durationMs)
-                                    .map { segment ->
-                                        segment.copy(speaker = segment.speaker?.let { "$index:$it" })
-                                    }
-                                if (digest != null) checkpoints?.write(index, digest, parsed)
-                                client.limiter.succeeded()
-                                parsed
                             }
                             results[index] = segments
                             completedDurations[index] = durationMs
+                            batchHeartbeat.noteUploadSuccess()
                             publish {
                                 completedChunkCount++
                                 phase = CloudAsrPhase.UPLOADING
@@ -642,6 +629,7 @@ internal class CloudAsrEngine(
             slice.chunks.forEach { queue.send(it) }
             queue.close()
             uploads.joinAll()
+            batchHeartbeatJob.cancel()
             failure.get()?.let { throw it }
             val segments = results.toSortedMap().values.flatten()
             onProgress(
@@ -923,7 +911,7 @@ internal class CloudAsrClient(
     }
 
     private companion object {
-        val RETRY_STATUSES = setOf(429, 502, 503, 504)
+        val RETRY_STATUSES = setOf(429, 500, 502, 503, 504)
         val RETRY_DELAYS = longArrayOf(2000, 4000, 8000)
     }
 }

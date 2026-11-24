@@ -14,6 +14,7 @@ import com.dspro.android.media.asr.LocalMediaTranscriptProvider
 import com.dspro.android.media.asr.LocalTranscriptCache
 import com.dspro.android.media.asr.TranscriptFingerprint
 import com.dspro.android.media.asr.UnifiedTranscriptRouter
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -61,6 +62,64 @@ class LongContentDistillIntegrityTest {
         val result = LongContentDraft.finish(DistillCompletion(raw), "备用", url) as ChaosDistillResult.Done
         assertEquals(title, result.derived.title)
         assertEquals(body, result.payload(note, null).content)
+    }
+
+    @Test fun stitchOverlappingTailWithoutDuplicatingWords() {
+        val existing = "作品展映《热舞》系列，作者为"
+        val continuation = "作者为 Deborah Levy。"
+        val merged = TruncatedDraftStitcher.stitchTruncatedContinuation(existing, continuation)
+        assertEquals("作品展映《热舞》系列，作者为 Deborah Levy。", merged)
+    }
+
+    @Test fun stitchJoinsWithoutOverlapAndStripsFenceLead() {
+        val merged = TruncatedDraftStitcher.stitchTruncatedContinuation("段落一结束。", "```markdown\n段落二继续。")
+        assertEquals("段落一结束。段落二继续。", merged)
+        val plain = TruncatedDraftStitcher.stitchTruncatedContinuation("首段", "次段")
+        assertEquals("首段次段", plain)
+    }
+
+    @Test fun truncatedReduceAutoContinuesAndCapsAtTwoRounds() = runBlocking {
+        var reduceCalls = 0
+        var continueCalls = 0
+        val tail = "展映系列，作者为"
+        val cache = cachedTranscript()
+        val result = distiller(cache) { prompt ->
+            when (prompt) {
+                MAP_PROMPT -> DistillCompletion("提炼要点保留实体名称。")
+                REDUCE_PROMPT -> when (++reduceCalls) {
+                    1 -> DistillCompletion("# $title\n\n$tail", truncated = true)
+                    2 -> DistillCompletion("作者为 Deborah Levy。", truncated = true)
+                    else -> {
+                        continueCalls++
+                        DistillCompletion("并总结全书结构。", truncated = false)
+                    }
+                }
+                else -> error("unexpected prompt")
+            }
+        }.distill(note, url) as ChaosDistillResult.Done
+        val body = result.payload(note, null).content
+        assertTrue(body.contains("Deborah Levy"))
+        assertTrue(body.contains("全书结构"))
+        assertEquals(3, reduceCalls)
+        assertEquals(1, continueCalls)
+    }
+
+    @Test fun continuationNetworkFailureKeepsMergedDraft() = runBlocking {
+        val cache = cachedTranscript()
+        var reduceCalls = 0
+        val partial = "# $title\n\n${"作者为 Deborah Levy，梳理展映结构与叙事节奏。".repeat(4)}"
+        val result = distiller(cache) { prompt ->
+            when (prompt) {
+                MAP_PROMPT -> DistillCompletion("实体 Deborah Levy。")
+                REDUCE_PROMPT -> when (++reduceCalls) {
+                    1 -> DistillCompletion(partial, truncated = true)
+                    2 -> throw IOException("fixture network")
+                    else -> error("unexpected")
+                }
+                else -> error("unexpected")
+            }
+        }.distill(note, url) as ChaosDistillResult.Done
+        assertTrue(result.payload(note, null).content.contains("Deborah Levy"))
     }
 
     @Test fun emptyReduceCommitsMapBodyInOrderAndPreservesItsTail() = runBlocking {
