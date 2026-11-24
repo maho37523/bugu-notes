@@ -3,8 +3,7 @@ package com.dspro.android.ui
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,11 +74,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -129,14 +129,11 @@ internal fun PaperSegmentedControl(
             .semantics { contentDescription = options.joinToString("，") },
     ) {
         val segmentWidth = maxWidth / options.size
-        val sliderOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = tween(durationMillis = animMs, easing = FastOutSlowInEasing),
-            label = "paperSegmentSlider",
-        )
+        val slotWidthPx = with(LocalDensity.current) { segmentWidth.toPx() }
+        val animatedIndex by animateFloatAsState(selectedIndex.toFloat(), tween(animMs, easing = PaperEaseOut), label = "paperSegmentSlider")
         Box(
             Modifier
-                .offset(x = sliderOffset)
+                .graphicsLayer { translationX = animatedIndex * slotWidthPx }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .padding(3.dp)

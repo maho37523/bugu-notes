@@ -62,18 +62,18 @@ class PaperMotionTokens(
 
     fun floatSpec(token: Int): TweenSpec<Float> = tween(
         durationMillis = durationMs(token),
-        easing = FastOutSlowInEasing,
+        easing = PaperEaseOut,
     )
 
     fun colorSpec(token: Int): TweenSpec<Color> = tween(
         durationMillis = durationMs(token),
-        easing = FastOutSlowInEasing,
+        easing = PaperEaseOut,
     )
 
     fun crossfadeTransform(): ContentTransform {
         val ms = durationMs(PaperMotionPolicy.STANDARD_MS)
         if (ms <= 0) return EnterTransition.None togetherWith ExitTransition.None
-        val easing = FastOutSlowInEasing
+        val easing = PaperEaseOut
         return fadeIn(tween(durationMillis = ms, easing = easing)) togetherWith
             fadeOut(tween(durationMillis = ms, easing = easing))
     }
@@ -206,24 +206,6 @@ fun paperPageTransitionSpec(
 }
 
 @Composable
-internal fun rememberTopRouteTransitionSpec(): AnimatedContentTransitionScope<TopRouteKey>.() -> ContentTransform {
-    val motion = rememberPaperMotionTokens()
-    val slidePx = with(LocalDensity.current) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
-    return remember(motion, slidePx) {
-        {
-            val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
-            val fast = motion.durationMs(PaperMotionPolicy.FAST_MS)
-            when (ScreenTransitionPolicy.transitionKind(initialState, targetState)) {
-                TopTransitionKind.None -> PaperContentTransforms.none()
-                TopTransitionKind.Push -> PaperContentTransforms.pagePush(ms, slidePx)
-                TopTransitionKind.Pop -> PaperContentTransforms.pagePop(ms, slidePx)
-                TopTransitionKind.Crossfade -> PaperContentTransforms.crossfade(fast)
-            }
-        }
-    }
-}
-
-@Composable
 fun rememberPaperUndoBarEnter(): EnterTransition {
     val ms = rememberPaperMotionTokens().durationMs(PaperMotionPolicy.FAST_MS)
     return if (ms <= 0) EnterTransition.None else fadeIn(tween(ms, easing = FastOutSlowInEasing))
@@ -268,24 +250,3 @@ data class DistillStageKey(
     val needsAction: Boolean,
     val stageName: String,
 )
-
-@Composable
-fun rememberLibraryWorkspaceTransitionSpec(
-    forwardTab: Boolean,
-): AnimatedContentTransitionScope<String>.() -> ContentTransform {
-    val motion = rememberPaperMotionTokens()
-    val density = LocalDensity.current
-    val slidePx = with(density) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
-    val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
-    return remember(forwardTab, ms, slidePx) {
-        {
-            val tabSwitch = (initialState == "library" && targetState == "chaos") ||
-                (initialState == "chaos" && targetState == "library")
-            when {
-                ms <= 0 -> PaperContentTransforms.none()
-                tabSwitch -> PaperContentTransforms.tab(targetState == "chaos", ms, slidePx)
-                else -> PaperContentTransforms.crossfade(ms)
-            }
-        }
-    }
-}

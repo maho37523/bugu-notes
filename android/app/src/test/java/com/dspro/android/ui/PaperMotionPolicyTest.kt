@@ -25,6 +25,14 @@ class PaperMotionPolicyTest {
     }
 
     @Test
+    fun motionTokensStayCommerciallyRestrained() {
+        assertEquals(120, PaperMotionPolicy.MICRO_MS)
+        assertEquals(160, PaperMotionPolicy.FAST_MS)
+        assertEquals(220, PaperMotionPolicy.STANDARD_MS)
+        assertEquals(24f, PaperMotionPolicy.SLIDE_DP, 0.001f)
+    }
+
+    @Test
     fun clampPressScaleAndProgress() {
         assertEquals(PaperMotionPolicy.PRESS_SCALE, PaperMotionPolicy.clampPressScale(0.5f), 0.001f)
         assertEquals(1f, PaperMotionPolicy.clampPressScale(1.1f), 0.001f)

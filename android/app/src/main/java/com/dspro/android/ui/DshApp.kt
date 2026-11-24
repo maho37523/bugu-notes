@@ -42,7 +42,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.*
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1920,31 +1919,26 @@ internal fun DshApp(
             if (screen != Screen.StandaloneChat) workspaceStatus()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LaunchedEffect(screen, editingNoteId) { if (screen == Screen.NoteEditor) editingNoteId?.let { lastEditorNoteId = it } }
-                AnimatedContent(ScreenTransitionPolicy.routeKey(chatLoaded, screen), Modifier.fillMaxSize(), rememberTopRouteTransitionSpec(), label = "topRoute") { route ->
-                when (route) {
-                    TopRouteKey.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("正在恢复工作区…", color = c.muted, style = MaterialTheme.typography.bodySmall) }
-                    TopRouteKey.Workspace -> {
+                PaperOverlayRouteHost(
+                    route = ScreenTransitionPolicy.routeKey(chatLoaded, screen),
+                    modifier = Modifier.fillMaxSize(),
+                    loading = {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("正在恢复工作区…", color = c.muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    workspace = {
                         val workspacePane = when {
                             screen == Screen.Trash -> "trash"
                             screen == Screen.Archive -> "archive"
                             chaosMode -> "chaos"
                             else -> "library"
                         }
-                        var previousPane by rememberSaveable { mutableStateOf("library") }
-                        val forwardTab = remember(workspacePane, previousPane) {
-                            val order = mapOf("library" to 0, "chaos" to 1, "archive" to 2, "trash" to 3)
-                            (order[workspacePane] ?: 0) >= (order[previousPane] ?: 0)
-                        }
-                        LaunchedEffect(workspacePane) { previousPane = workspacePane }
-                        val workspaceTransition = rememberLibraryWorkspaceTransitionSpec(forwardTab)
-                        AnimatedContent(
-                            targetState = workspacePane,
+                        WorkspaceTabHost(
+                            workspacePane = workspacePane,
                             modifier = Modifier.fillMaxSize(),
-                            transitionSpec = workspaceTransition,
-                            label = "libraryWorkspace",
-                        ) { pane ->
-                        when (pane) {
-                            "trash" -> com.dspro.android.ui.notes.TrashScreen(
+                            trashContent = {
+                                com.dspro.android.ui.notes.TrashScreen(
                                 notes = trashedNotes,
                                 chats = standaloneTrash,
                                 onBack = ::returnToMainWorkspace,
@@ -1959,8 +1953,10 @@ internal fun DshApp(
                                     sessions = sessions.filterNot { it.id in chats }
                                 },
                                 onError = ::toast,
-                            )
-                            "chaos" -> libraryStateHolder.SaveableStateProvider("black-hole") {
+                                )
+                            },
+                            chaosContent = {
+                                libraryStateHolder.SaveableStateProvider("black-hole") {
                                 com.dspro.android.ui.chaos.ChaosModeScreen(
                                     notesRepository, appContainer.chaos, ::configureChatConnection,
                                     onAsrSettings = { workspaceChange {
@@ -2002,7 +1998,8 @@ internal fun DshApp(
                                     },
                                 )
                             }
-                            else -> {
+                            },
+                            libraryContent = {
                         val noteRows = libraryNoteRows
                         val visibleChats = when (librarySection) {
                             LibrarySection.Library -> sessions.filter { it.boundNoteId == null && it.projectId == activeProjectId && !it.archived && !it.deleted }
@@ -2111,10 +2108,12 @@ internal fun DshApp(
                                 }
                             },
                         )
-                            }
-                        }
-                        }
-                    }
+                            },
+                        )
+                    },
+                    overlay = { overlayRoute ->
+                        PaperOverlayInnerHost(overlayRoute, Modifier.fillMaxSize()) { key -> when (key) {
+                    TopRouteKey.Loading, TopRouteKey.Workspace -> Unit
                     TopRouteKey.Search -> WorkspaceSearchScreen(
                         query = searchQuery,
                         listState = searchListState,
@@ -2614,8 +2613,9 @@ internal fun DshApp(
                             )
                         }
                     }
-                }
-                }
+                    } }
+                    },
+                )
             }
         }
     }

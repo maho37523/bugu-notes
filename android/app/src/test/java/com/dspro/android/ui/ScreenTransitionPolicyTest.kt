@@ -25,6 +25,16 @@ class ScreenTransitionPolicyTest {
     }
 
     @Test
+    fun overlayRouteClassification() {
+        assertEquals(false, PaperOverlayRouteLogic.isOverlayRoute(TopRouteKey.Workspace))
+        assertEquals(false, PaperOverlayRouteLogic.isOverlayRoute(TopRouteKey.Loading))
+        assertEquals(true, PaperOverlayRouteLogic.isOverlayRoute(TopRouteKey.NoteEditor))
+        assertEquals(0f, PaperOverlayRouteLogic.baseLayerAlpha(1f, overlayFullyVisible = true), 0.001f)
+        assertEquals(1f, PaperOverlayRouteLogic.baseLayerAlpha(0f, overlayFullyVisible = false), 0.001f)
+        assertEquals(true, PaperOverlayRouteLogic.shouldShowOverlayContent(0.2f, routeIsOverlay = false))
+    }
+
+    @Test
     fun coreNavigationDirections() {
         fun kind(from: TopRouteKey, to: TopRouteKey) = ScreenTransitionPolicy.transitionKind(from, to)
 

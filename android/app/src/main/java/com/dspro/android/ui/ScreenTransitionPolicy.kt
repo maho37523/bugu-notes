@@ -1,20 +1,5 @@
 package com.dspro.android.ui
 
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.ui.unit.IntOffset
-
-private fun paperClip(enter: EnterTransition, exit: ExitTransition) =
-    ContentTransform(enter, exit, sizeTransform = SizeTransform(clip = true))
-
 internal enum class TopRouteKey {
     Loading,
     Workspace,
@@ -69,50 +54,5 @@ internal object ScreenTransitionPolicy {
         TopRouteKey.Search, TopRouteKey.Projects, TopRouteKey.Settings, TopRouteKey.StandaloneChat -> 1
         TopRouteKey.NoteEditor, TopRouteKey.Api, TopRouteKey.Memory -> 2
         TopRouteKey.Loading -> -1
-    }
-}
-
-internal object PaperContentTransforms {
-    fun none(): ContentTransform = paperClip(EnterTransition.None, ExitTransition.None)
-
-    fun tab(forward: Boolean, ms: Int, slidePx: Int): ContentTransform {
-        if (ms <= 0) return none()
-        val easing = FastOutSlowInEasing
-        val fade = tween<Float>(durationMillis = ms, easing = easing)
-        val slide = tween<IntOffset>(durationMillis = ms, easing = easing)
-        val enterOffset = if (forward) slidePx else -slidePx
-        val exitOffset = if (forward) -slidePx else slidePx
-        return paperClip(
-            fadeIn(fade) + slideInHorizontally(slide) { enterOffset },
-            fadeOut(fade) + slideOutHorizontally(slide) { exitOffset },
-        )
-    }
-
-    fun pagePush(ms: Int, slidePx: Int): ContentTransform {
-        if (ms <= 0) return none()
-        val easing = FastOutSlowInEasing
-        val fade = tween<Float>(durationMillis = ms, easing = easing)
-        val slide = tween<IntOffset>(durationMillis = ms, easing = easing)
-        return paperClip(
-            fadeIn(fade) + slideInHorizontally(slide) { slidePx },
-            fadeOut(fade) + slideOutHorizontally(slide) { -slidePx / 2 },
-        )
-    }
-
-    fun pagePop(ms: Int, slidePx: Int): ContentTransform {
-        if (ms <= 0) return none()
-        val easing = FastOutSlowInEasing
-        val fade = tween<Float>(durationMillis = ms, easing = easing)
-        val slide = tween<IntOffset>(durationMillis = ms, easing = easing)
-        return paperClip(
-            fadeIn(fade) + slideInHorizontally(slide) { -slidePx },
-            fadeOut(fade) + slideOutHorizontally(slide) { slidePx },
-        )
-    }
-
-    fun crossfade(ms: Int): ContentTransform {
-        if (ms <= 0) return none()
-        val fade = tween<Float>(durationMillis = ms, easing = FastOutSlowInEasing)
-        return paperClip(fadeIn(fade), fadeOut(fade))
     }
 }
