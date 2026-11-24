@@ -101,6 +101,30 @@ class Guardrails(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Symlink/outside'):
                 check.project_files(self.root)
 
+    def test_unauthorized_production_dependency_fails(self):
+        gradle = self.write(
+            'android/app/build.gradle.kts',
+            'dependencies {\n    implementation("com.evil:lib:1.0")\n}\n',
+        )
+        with self.assertRaisesRegex(ValueError, 'unauthorized production dependency'):
+            check.check_production_dependencies(self.root)
+
+    def test_fallback_migration_api_fails(self):
+        kt = self.write(
+            'android/app/src/main/java/Demo.kt',
+            'fun x() { fallbackToDestructiveMigration() }\n',
+        )
+        with self.assertRaisesRegex(ValueError, 'fallbackToDestructiveMigration'):
+            check.check_database_redlines(self.root)
+
+    def test_new_oversized_file_fails_without_baseline_entry(self):
+        metrics = {
+            'android/app/src/main/java/Big.kt': {'lines': 701, 'empty_catch': 0, 'legacy_terms': 0},
+        }
+        stored = {'file_line_limits': {}, 'empty_catch_by_file': {}, 'legacy_terms_by_file': {}}
+        errors = check.check_ratchet_metrics(self.root, metrics, stored)
+        self.assertTrue(any('701 lines exceeds new-file cap' in item for item in errors))
+
     def test_missing_offline_distribution_cannot_pass(self):
         for name in ['jdk/bin/java', 'jdk/bin/javac', 'sdk/platforms/android-35/android.jar']:
             self.write(name, 'synthetic')

@@ -66,7 +66,7 @@
 | [android/app/src/main/java/com/dspro/android/ui/Theme.kt](../android/app/src/main/java/com/dspro/android/ui/Theme.kt) | 当前原生浅/深色配色 | Android 主题色板和三套字体映射 |
 | [prototype/styles.css](../prototype/styles.css) | Web token、响应式与动效 | 演示样式原样保留 |
 | [android/app/src/main/java/com/dspro/android/data/notes](../android/app/src/main/java/com/dspro/android/data/notes) | 实体、DAO、Repository、内嵌 1→8 迁移、备份与导入 | 整套保护；详细边界见架构，不单独搬动迁移或备份 |
-| [android/app/src/main/java/com/dspro/android/data/MockData.kt](../android/app/src/main/java/com/dspro/android/data/MockData.kt) | Android 任务/插件等模拟数据 | 保留且明确演示身份，不当真实用户数据 |
+| （已移除）原 `data/MockData.kt` | 历史 Android 演示种子 | 源码已删除；演示数据仅在 `prototype/` 保留 |
 | [prototype/app.js](../prototype/app.js) | Web 状态、种子数据及模拟交互 | 保留独立原型边界 |
 | [tools/regression](../tools/regression) | 编辑器、生命周期、网络及历史回归，含测试替身与数据 | 保留当前和历史套件；不因版本目录旧而删除 |
 | [android/tools/regression](../android/tools/regression) | ZIP 与迁移补充回归 | 保留；迁移脚本兼容风险见质量说明 |

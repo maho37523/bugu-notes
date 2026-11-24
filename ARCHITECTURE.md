@@ -1,5 +1,25 @@
 # 架构
 
+## Feature Map
+
+路径均相对于 `android/app/src/main/java/com/dspro/android/`。
+
+| 用户功能 | 代码入口 |
+| --- | --- |
+| 笔记主页 / 归档列表 | `ui/LibraryScreen.kt`、`ui/DshApp.kt` |
+| 黑洞模式 | `ui/chaos/ChaosModeScreen.kt`、`ui/MainShell.kt` |
+| 侧边抽屉 / 回收站 | `ui/MainShell.kt`、`ui/Sidebar.kt`（`WorkspaceSidebar`）、`ui/notes/TrashScreen.kt` |
+| 纸面编辑器 / 块级图文 | `ui/notes/NoteEditorScreen.kt`、`ContinuousNoteEditor.kt`、`NoteBlockFlowBody.kt` |
+| 图片缩放画廊 | `ui/notes/NoteGalleryViewer.kt`、`ui/components/ZoomableImageView.kt` |
+| 逐字稿抽屉 | `ui/notes/TranscriptSheet.kt` |
+| 链接与抖/红解析 | `network/LinkMetaExtractor.kt`、`ShortVideoLinkParser.kt`、`DouyinXhsShareUrls.kt` |
+| 前台破盾 WebView | `ui/chaos/ForegroundMediaExtractDialog.kt`、`network/PlatformWebView.kt` |
+| 已保存网页会话 | `network/PlatformCookies.kt`、`ui/settings/PlatformPassportDialog.kt` |
+| 音频切片与双轨 ASR | `media/asr/CloudAsrEngine.kt`、`UnifiedTranscriptRouter.kt` |
+| 统一模型连接池 | `data/UnifiedAiConnection.kt`、`AppContainer.kt`、`ui/AiModelConnectionScreen.kt` |
+| 灵感对话 / 作用域 | `ui/ChatScreen.kt`、`data/WorkspaceHarnessProtocol.kt`、`data/notes/WorkspaceHarnessService.kt` |
+| 全局设置 | `ui/Screens.kt`（`SettingsScreen`） |
+
 基准：2026-11-06 只读审计及本轮源码复核。工程状态及证据来源见 [current-state](docs/current-state.md)，功能边界见 [product](docs/product.md)。
 
 ## 当前架构

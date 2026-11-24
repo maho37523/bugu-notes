@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ANDROID_DIR="$ROOT/android"
+APK="$ANDROID_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+export_java() {
+  if command -v /usr/libexec/java_home >/dev/null 2>&1; then
+    if jhome="$(/usr/libexec/java_home -v 21 2>/dev/null)"; then
+      export JAVA_HOME="$jhome"
+      return 0
+    fi
+  fi
+  if [[ -d /opt/homebrew/opt/openjdk@21 ]]; then
+    export JAVA_HOME="/opt/homebrew/opt/openjdk@21"
+    return 0
+  fi
+  echo "FAILED: JDK 21 not found (/usr/libexec/java_home -v 21 or /opt/homebrew/opt/openjdk@21)." >&2
+  exit 1
+}
+
+pick_device() {
+  local line serial state
+  local wireless=""
+  local wired=""
+  while IFS= read -r line; do
+  [[ -z "$line" ]] && continue
+    serial="${line%%[[:space:]]*}"
+    state="${line##*[[:space:]]}"
+    [[ "$state" != "device" ]] && continue
+    if [[ "$serial" == *:* ]]; then
+      wireless="$serial"
+    else
+      wired="$serial"
+    fi
+  done < <(adb devices 2>/dev/null | tail -n +2)
+  if [[ -n "$wireless" ]]; then
+    echo "$wireless"
+  elif [[ -n "$wired" ]]; then
+    echo "$wired"
+  fi
+}
+
+cmd_check() {
+  local offline=()
+  if [[ "${1:-}" == "--offline" ]]; then
+    offline=(--offline)
+  fi
+  (cd "$ROOT" && python3 tools/check.py quick)
+  export_java
+  (cd "$ANDROID_DIR" && ./gradlew testDebugUnitTest assembleDebug "${offline[@]}")
+}
+
+cmd_install() {
+  local serial
+  serial="$(pick_device || true)"
+  if [[ -z "$serial" ]]; then
+    echo "FAILED: no adb device in 'device' state; connect a device or enable wireless debugging." >&2
+    exit 1
+  fi
+  if [[ ! -f "$APK" ]]; then
+    echo "FAILED: missing $APK; run: bash tools/dev_verify.sh check" >&2
+    exit 1
+  fi
+  adb -s "$serial" install -r "$APK"
+}
+
+cmd_logcat() {
+  local mode="${1:-}"
+  local serial
+  serial="$(pick_device || true)"
+  if [[ -z "$serial" ]]; then
+    echo "FAILED: no adb device in 'device' state." >&2
+    exit 1
+  fi
+  case "$mode" in
+    clear)
+      adb -s "$serial" logcat -c
+      ;;
+    dump)
+      adb -s "$serial" logcat -d -v threadtime \
+        | grep -E 'SujianDistill|AttachmentImage|AndroidRuntime' \
+        | sed -E 's/(api[_-]?key|token|password|authorization)=[^[:space:]]+/\1=***REDACTED***/Ig'
+      ;;
+    *)
+      echo "Usage: bash tools/dev_verify.sh logcat [clear|dump]" >&2
+      exit 1
+      ;;
+  esac
+}
+
+cmd_screencap() {
+  local out="${1:-/tmp/sujian_screen.png}"
+  case "$out" in
+    "$ROOT"/*) echo "FAILED: refuse to write screencap inside the repo ($out)." >&2; exit 1 ;;
+  esac
+  local serial
+  serial="$(pick_device || true)"
+  if [[ -z "$serial" ]]; then
+    echo "FAILED: no adb device in 'device' state." >&2
+    exit 1
+  fi
+  adb -s "$serial" exec-out screencap -p >"$out"
+  echo "Screencap: $out"
+}
+
+usage() {
+  cat <<'EOF'
+Usage:
+  bash tools/dev_verify.sh check [--offline]
+  bash tools/dev_verify.sh install
+  bash tools/dev_verify.sh logcat clear|dump
+  bash tools/dev_verify.sh screencap [output_path]
+EOF
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    check) cmd_check "$@" ;;
+    install) cmd_install ;;
+    logcat) cmd_logcat "$@" ;;
+    screencap) cmd_screencap "$@" ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+main "$@"
