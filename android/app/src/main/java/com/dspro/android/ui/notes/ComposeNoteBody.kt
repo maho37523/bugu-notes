@@ -41,7 +41,7 @@ internal fun ComposeNoteBody(
 ) {
     val c = Dsh.colors
     val colors = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground, platformStyle = PlatformTextStyle(includeFontPadding = false))
+    val style = canonicalPaperBodyStyle(MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground))
     val markdown = document.markdown
     val renderer = remember(colors, c) {
         NoteLineRenderer(c.accent, codeBlockSurface(colors), inlineCodeBg(colors), inlineCodeFg(colors),

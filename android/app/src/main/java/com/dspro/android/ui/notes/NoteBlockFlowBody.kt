@@ -132,7 +132,7 @@ internal fun NoteBlockFlowBody(
     bottomChromeTopInWindow: Float = Float.MAX_VALUE,
     contentScrollOffset: Int = 0,
 ) {
-    val style = MaterialTheme.typography.bodyLarge
+    val style = canonicalPaperBodyStyle(MaterialTheme.typography.bodyLarge)
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -392,10 +392,7 @@ internal fun NoteBlockFlowBody(
                             isEmpty -> 24.dp
                             else -> 24.dp
                         }
-                        val textStyle = style.copy(
-                            color = colors.onBackground,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        )
+                        val textStyle = style.copy(color = colors.onBackground)
                         Box(
                             Modifier
                                 .fillMaxWidth()

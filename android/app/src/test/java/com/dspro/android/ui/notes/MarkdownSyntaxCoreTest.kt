@@ -58,6 +58,27 @@ class MarkdownSyntaxCoreTest {
     }
 
     @Test
+    fun taskCheckboxOffsetCentersInLineBox() {
+        listOf(24f, 26f, 30f).forEach { line ->
+            val top = computeTaskCheckboxTopOffsetDp(line, 18f)
+            val center = top + 18f / 2f
+            assertEquals(line / 2f, center, 0.01f)
+        }
+        assertEquals(0f, computeTaskCheckboxTopOffsetDp(12f, 18f), 0.001f)
+    }
+
+    @Test
+    fun multiTaskRoundTripWithInlineMarkdown() {
+        val source = "- [ ] 空待办 \n- [x] **粗体**\n- [ ] `代码`"
+        val tasks = MarkdownSyntaxCore.splitReadSegments(source).filterIsInstance<ReadSegment.TaskItem>()
+        assertEquals(3, tasks.size)
+        val toggled = requireNotNull(MarkdownSyntaxCore.toggleTaskAtOffset(source, tasks[0].lineStartOffset))
+        assertTrue(toggled.contains("- [x] 空待办"))
+        val back = requireNotNull(MarkdownSyntaxCore.toggleTaskAtOffset(toggled, tasks[0].lineStartOffset))
+        assertEquals(source, back)
+    }
+
+    @Test
     fun toggleTaskIsIdempotentAtOffset() {
         val source = "  - [ ] 保留正文"
         val toggled = requireNotNull(MarkdownSyntaxCore.toggleTaskAtOffset(source, 5))

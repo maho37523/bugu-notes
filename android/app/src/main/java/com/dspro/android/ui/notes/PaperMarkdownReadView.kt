@@ -6,7 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -75,9 +75,8 @@ internal fun PaperMarkdownReadView(
 ) {
     val colors = MaterialTheme.colorScheme
     val c = Dsh.colors
-    val style = MaterialTheme.typography.bodyLarge.copy(
-        color = colors.onBackground,
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    val style = canonicalPaperBodyStyle(
+        MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground),
     )
     val renderer = remember(colors, c) {
         NoteLineRenderer(
@@ -125,12 +124,22 @@ internal fun PaperMarkdownReadView(
         onParagraphAnchorOffsets?.invoke(anchorSamples.toList())
     }
 
-    Column(modifier.onGloballyPositioned { totalHeightPx = it.size.height.toFloat() }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        segments.forEach { segment ->
+    Column(modifier.onGloballyPositioned { totalHeightPx = it.size.height.toFloat() }) {
+        segments.forEachIndexed { index, segment ->
+            val prev = segments.getOrNull(index - 1)
+            val gap = when {
+                segment is ReadSegment.TaskItem && prev is ReadSegment.TaskItem -> 2.dp
+                segment is ReadSegment.TaskItem || prev is ReadSegment.TaskItem -> 6.dp
+                else -> 4.dp
+            }
+            if (index > 0) Spacer(Modifier.height(gap))
             when (segment) {
                 is ReadSegment.TextChunk -> if (segment.text.isEmpty()) Unit else {
                     var layout by remember(segment.text) { mutableStateOf<TextLayoutResult?>(null) }
-                    val read = remember(segment.text, renderer) {
+                    val styleKey = remember(style) {
+                        listOf(style.color, style.fontSize, style.fontFamily, style.lineHeight, style.fontWeight)
+                    }
+                    val read = remember(segment.text, renderer, styleKey) {
                         wrapLongAsciiRuns(renderer.render(segment.text, -1), segment.text)
                     }
                     Text(
@@ -203,95 +212,5 @@ internal fun PaperMarkdownReadView(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TaskReadRow(
-    segment: ReadSegment.TaskItem,
-    bodyStyle: androidx.compose.ui.text.TextStyle,
-    colors: androidx.compose.material3.ColorScheme,
-    renderer: NoteLineRenderer,
-    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
-    onToggleTask: (Int) -> Unit,
-    onEditAt: (Int) -> Unit,
-    recordSpanTop: (Int, Float) -> Unit,
-    recordSpanBottom: (Int, Float) -> Unit,
-) {
-    val density = LocalDensity.current
-    val indent = (segment.indentLevel * 16).dp
-    val lineHeight = bodyStyle.lineHeight.takeIf { it.isSpecified } ?: (bodyStyle.fontSize * 1.55f)
-    val firstLineHeightDp = with(density) { lineHeight.toDp() }
-    val contentStyle = (if (segment.checked) {
-        bodyStyle.copy(color = colors.onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
-    } else bodyStyle).copy(lineHeight = lineHeight)
-    val rendered = remember(segment.content, renderer) {
-        wrapLongAsciiRuns(renderer.render(segment.content, -1), segment.content)
-    }
-    var layout by remember(segment.content) { mutableStateOf<TextLayoutResult?>(null) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = indent)
-            .onGloballyPositioned { coords ->
-                val top = coords.positionInParent().y
-                recordSpanTop(segment.lineStartOffset, top)
-                recordSpanBottom(segment.lineEndOffset, top + coords.size.height)
-            },
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(
-            Modifier
-                .size(
-                    width = 28.dp,
-                    height = firstLineHeightDp.coerceAtLeast(28.dp),
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleTask(segment.lineStartOffset)
-                },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val boxColor = if (segment.checked) colors.primary else colors.outline
-            val fill = if (segment.checked) colors.primary else androidx.compose.ui.graphics.Color.Transparent
-            Box(
-                Modifier
-                    .size(18.dp)
-                    .drawBehind {
-                        drawRoundRect(fill, cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
-                        if (!segment.checked) {
-                            drawRoundRect(
-                                boxColor,
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()),
-                                style = Stroke(width = 1.5.dp.toPx()),
-                            )
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (segment.checked) {
-                    Icon(Icons.Rounded.Check, null, Modifier.size(14.dp), tint = colors.onPrimary)
-                }
-            }
-        }
-        Text(
-            rendered.text,
-            Modifier
-                .padding(start = 8.dp)
-                .weight(1f)
-                .defaultMinSize(minHeight = firstLineHeightDp)
-                .pointerInput(segment) {
-                    detectTapGestures { offset ->
-                        val display = layout?.getOffsetForPosition(offset)?.coerceAtLeast(0) ?: 0
-                        val local = rendered.offsetMapping.transformedToOriginal(display)
-                        onEditAt(segment.contentStartOffset + local)
-                    }
-                },
-            style = contentStyle,
-            onTextLayout = { layout = it },
-        )
     }
 }

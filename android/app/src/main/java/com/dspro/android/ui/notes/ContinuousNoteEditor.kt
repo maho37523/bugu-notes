@@ -659,7 +659,7 @@ internal fun ContinuousNoteEditor(
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Row(
-                                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+                                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (panel == EditorToolPanel.FORMAT) {

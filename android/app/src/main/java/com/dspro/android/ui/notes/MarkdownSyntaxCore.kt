@@ -4,6 +4,8 @@ import android.graphics.Typeface
 import androidx.compose.ui.graphics.Color
 import com.dspro.android.data.notes.AttachmentEntity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -12,7 +14,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.dspro.android.ui.MarkdownParser
 import com.dspro.android.ui.inlineMarkdown
@@ -46,6 +50,21 @@ internal sealed interface ReadSegment {
 }
 
 internal data class FenceOpenState(val fenceChar: Char, val fenceLen: Int, val infoString: String)
+
+internal fun canonicalPaperBodyStyle(base: TextStyle): TextStyle {
+    val resolvedLineHeight = base.lineHeight.takeIf { it.isSpecified } ?: (base.fontSize * 1.55f)
+    return base.copy(
+        lineHeight = resolvedLineHeight,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None,
+        ),
+    )
+}
+
+internal fun computeTaskCheckboxTopOffsetDp(lineHeightDp: Float, boxSizeDp: Float): Float =
+    ((lineHeightDp - boxSizeDp) / 2f).coerceAtLeast(0f)
 
 internal object MarkdownSyntaxCore {
   private val openFence = Regex("""^\s{0,3}(`{3,}|~{3,})(.*)$""")
