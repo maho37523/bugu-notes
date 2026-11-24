@@ -115,6 +115,25 @@ internal object MarkdownSyntaxCore {
         return count >= open.fenceLen && trimmed.drop(count).isBlank()
     }
 
+    fun containsMarkdownTable(markdown: String): Boolean {
+        if (!markdown.contains('|')) return false
+        val lines = markdown.replace("\r\n", "\n").replace('\r', '\n').lines()
+        val delimCell = Regex(":?-{3,}:?")
+        fun cells(line: String) = line.trim().removePrefix("|").removeSuffix("|").split(Regex("(?<!\\\\)\\|")).map { it.trim().replace("\\|", "|") }
+        var i = 0; var open: FenceOpenState? = null
+        while (i < lines.size) {
+            val line = lines[i]
+            when {
+                open != null -> { if (isFenceClose(line, open!!)) open = null; i++ }
+                parseFenceOpen(line) != null -> { open = parseFenceOpen(line); i++ }
+                else -> {
+                    if (i + 1 < lines.size) { val h = cells(line); val d = cells(lines[i + 1]); if (h.size > 1 && d.size == h.size && d.all { delimCell.matches(it) }) return true }
+                    i++
+                }
+            }
+        }
+        return false
+    }
     fun splitReadSegments(markdown: String): List<ReadSegment> {
         if (markdown.isEmpty()) return listOf(ReadSegment.TextChunk("", 0))
         val normalized = markdown.replace("\r\n", "\n").replace('\r', '\n')

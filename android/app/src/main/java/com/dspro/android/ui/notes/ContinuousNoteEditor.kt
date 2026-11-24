@@ -387,10 +387,13 @@ internal fun ContinuousNoteEditor(
     var replacement by remember(document) { mutableStateOf("") }
     var activeMatch by remember(document) { mutableIntStateOf(0) }
     val markdown = document.markdown
-    val matches = remember(markdown, query) { document.matches(query) }
+    val matches = remember(markdown, query) {
+        if (query.isBlank()) emptyList() else document.matches(query)
+    }
     var editorFocused by remember(document) { mutableStateOf(false) }
     val wikiLinks = remember(markdown) {
-        Regex("\\[\\[([^\\]]+)\\]\\]").findAll(markdown).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().toList()
+        if (!markdown.contains("[[")) emptyList()
+        else Regex("\\[\\[([^\\]]+)\\]\\]").findAll(markdown).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().toList()
     }
     val hostView = androidx.compose.ui.platform.LocalView.current
     val scroll = rememberScrollState(Snapshot.withoutReadObservation { document.scrollY })
@@ -404,15 +407,16 @@ internal fun ContinuousNoteEditor(
     }
     val scrolling by remember(scroll) { derivedStateOf { scroll.isScrollInProgress } }
     val latestScrolling by rememberUpdatedState(scrolling)
-    val hasMarkdownTable = remember(markdown) {
-        MarkdownParser.blocks(markdown).any { it is com.dspro.android.ui.MdBlock.Table }
-    }
+    val hasMarkdownTable = remember(markdown) { MarkdownSyntaxCore.containsMarkdownTable(markdown) }
     val hasNonImageAttachment = remember(markdown) {
-        NoteAttachmentMarkdown.references(markdown).any { !it.image }
+        if (!markdown.contains("(attachment:")) false
+        else NoteAttachmentMarkdown.references(markdown).any { !it.image }
     }
-    val blockFlowImages = remember(markdown) {
-        NoteBlockDocument.hasImageBlocks(markdown) && !hasMarkdownTable
+    val hasImageBlocks = remember(markdown) {
+        if (!markdown.contains("](attachment:")) false
+        else NoteBlockDocument.hasImageBlocks(markdown)
     }
+    val blockFlowImages = remember(hasImageBlocks, hasMarkdownTable) { hasImageBlocks && !hasMarkdownTable }
     val rendersRichContent = remember(markdown) {
         hasMarkdownTable || (hasNonImageAttachment && !blockFlowImages)
     }

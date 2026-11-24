@@ -3,11 +3,31 @@ package com.dspro.android.ui.notes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import com.dspro.android.ui.MarkdownParser
+import com.dspro.android.ui.MdBlock
 import com.dspro.android.ui.inlineCodeBg
 import org.junit.Assert.*
 import org.junit.Test
 
 class MarkdownSyntaxCoreTest {
+    @Test
+    fun containsMarkdownTableMatchesParserSemantics() {
+        val tables = listOf(
+            "| A | B |\n| --- | --- |\n| 1 | 2 |",
+            "| 左 | :--: | 右 |\n| :--- | ---: | :---: |",
+            "|列一|列二|列三|\n|---|---|---|\n|甲|乙|丙|",
+        )
+        tables.forEach { source ->
+            assertTrue(MarkdownSyntaxCore.containsMarkdownTable(source))
+            assertTrue(MarkdownParser.blocks(source).any { it is MdBlock.Table })
+        }
+        assertFalse(MarkdownSyntaxCore.containsMarkdownTable("管道 A | B 不是表格"))
+        assertFalse(MarkdownSyntaxCore.containsMarkdownTable("| 假 |\n| 表 |"))
+        val fenced = "```md\n| h1 | h2 |\n| --- | --- |\n| x | y |\n```"
+        assertFalse(MarkdownSyntaxCore.containsMarkdownTable(fenced))
+        assertFalse(MarkdownParser.blocks(fenced).any { it is MdBlock.Table })
+    }
+
     @Test
     fun fencedCodeWithLanguageDoesNotLeakPlainText() {
         val source = "```kotlin\n当当当\n```\n\n但当"

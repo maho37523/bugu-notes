@@ -417,10 +417,9 @@ private fun MessageList(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
-            val turnSnapshot = if (msg.role == Role.ASSISTANT) {
-                msg.contextSnapshot?.takeIf { WorkspaceActionTrace.decode(it).isEmpty() }
-                    ?: messages.getOrNull(index - 1)?.takeIf { it.role == Role.USER }?.contextSnapshot
-            } else null
+            val assistantTrace = remember(msg.id, msg.contextSnapshot) { WorkspaceActionTrace.decode(msg.contextSnapshot) }
+            val turnSnapshot = if (msg.role == Role.ASSISTANT) msg.contextSnapshot?.takeIf { assistantTrace.isEmpty() }
+                ?: messages.getOrNull(index - 1)?.takeIf { it.role == Role.USER }?.contextSnapshot else null
             MessageItem(
                 msg = msg,
                 toolStatus = toolStatus?.label?.takeIf { toolStatus.messageId == msg.id },

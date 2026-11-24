@@ -1,6 +1,7 @@
 package com.dspro.android.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,5 +44,20 @@ class PaperMotionPolicyTest {
         assertEquals(0f, PaperMotionPolicy.clampProgress(Float.NaN), 0.001f)
         assertEquals(0.42f, PaperMotionPolicy.progressFromPercent(42), 0.001f)
         assertEquals(0f, PaperMotionPolicy.progressFromPercent(null), 0.001f)
+    }
+
+    @Test
+    fun shouldAwaitFrameBeforeAnimateOnlyOnColdOverlayPush() {
+        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0f, 220))
+        assertTrue(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0.009f, 160))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(false, 0f, 220))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0.02f, 220))
+        assertFalse(PaperOverlayRouteLogic.shouldAwaitFrameBeforeAnimate(true, 0f, 0))
+    }
+
+    @Test
+    fun animatorScaleCacheResetForTest() {
+        AnimatorScaleCache.resetForTest()
+        AnimatorScaleCache.resetForTest()
     }
 }

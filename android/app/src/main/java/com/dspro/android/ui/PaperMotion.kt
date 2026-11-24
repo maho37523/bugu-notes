@@ -1,5 +1,6 @@
 package com.dspro.android.ui
 
+import android.content.Context
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -26,11 +27,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,18 +86,38 @@ class PaperMotionTokens(
     }
 }
 
-@Composable
-fun rememberAnimatorScale(): Float {
-    val context = LocalContext.current
-    return remember(context) {
+internal object AnimatorScaleCache {
+    @Volatile private var cached: Float? = null
+
+    fun read(context: Context): Float = cached ?: refresh(context)
+
+    fun refresh(context: Context): Float =
         runCatching {
             Settings.Global.getFloat(
                 context.contentResolver,
                 Settings.Global.ANIMATOR_DURATION_SCALE,
                 1f,
             )
-        }.getOrDefault(1f)
+        }.getOrDefault(1f).also { cached = it }
+
+    fun resetForTest() {
+        cached = null
     }
+}
+
+@Composable
+fun rememberAnimatorScale(): Float {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var scale by remember { mutableFloatStateOf(AnimatorScaleCache.read(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) scale = AnimatorScaleCache.refresh(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return scale
 }
 
 @Composable
