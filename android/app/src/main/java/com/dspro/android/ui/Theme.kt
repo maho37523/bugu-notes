@@ -1,6 +1,5 @@
 package com.dspro.android.ui
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -185,7 +184,7 @@ object Dsh {
 
 }
 
-internal val DshSheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+internal val DshSheetShape = PaperTokens.SheetShape
 
 private fun workspaceColors(dark: Boolean, palette: DshPalette, inverse: DshPalette) =
     (if (dark) darkColorScheme() else lightColorScheme()).run {
@@ -244,11 +243,11 @@ private fun typography(font: AppFontStyle) = Typography(
 )
 
 private val DshShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp),
+    extraSmall = PaperTokens.ShapeXs,
+    small = PaperTokens.ShapeSm,
+    medium = PaperTokens.ShapeMd,
+    large = PaperTokens.ShapeLg,
+    extraLarge = PaperTokens.ShapeLg,
 )
 
 @Composable

@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.selected
@@ -20,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -186,7 +184,7 @@ internal fun LibraryScreen(
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().background(c.main)) {
             LibraryFilters(filter, onFilter)
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, bottom = 24.dp)) {
                 if (folderId != null) item(key = "folder-breadcrumb") {
                     val path = buildList {
                         var current = folderId?.let(foldersById::get)
@@ -357,7 +355,7 @@ internal fun LibraryScreen(
 @Composable
 private fun LibraryFilters(filter: ContentFilter, onFilter: (ContentFilter) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-        .padding(horizontal = 16.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        .padding(horizontal = PaperTokens.ScreenPadding).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(PaperTokens.CompactPadding)) {
         ContentFilter.entries.forEach { item ->
             val label = when (item) {
                 ContentFilter.All -> "全部"
@@ -377,7 +375,7 @@ private fun LibraryFilters(filter: ContentFilter, onFilter: (ContentFilter) -> U
             )
         }
     }
-    PaperDivider(Modifier.padding(horizontal = 16.dp))
+    PaperDivider(Modifier.padding(horizontal = PaperTokens.ScreenPadding))
 }
 
 @Composable
@@ -448,7 +446,7 @@ private fun FolderTree(
         }
     }
     Column(modifier.background(c.main)) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, top = PaperTokens.CompactPadding, bottom = 88.dp)) {
             if (!selection.active && recentNoteTitle != null) item(key = "recent-note") {
                 Surface(
                     onClick = onResumeNote,
@@ -471,7 +469,7 @@ private fun FolderTree(
             item(key = "folder-tree-root") {
                 val selected = selectedId == null
                 val tint = if (selected) MaterialTheme.colorScheme.paperAccentText else MaterialTheme.colorScheme.paperSecondaryText
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(PaperTokens.ShapeSm)
                     .background(if (selected) c.navActive else c.main).clickable(enabled = !selection.active) { onFolder(null) }
                     .semantics { if (selected) contentDescription = "根目录，当前位置" }
                     .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -490,7 +488,7 @@ private fun FolderTree(
                     val hasChildren = !tree.children[folder.id].isNullOrEmpty() || leafCount(folder.id) > 0
                     val toggle = { onFolder(folder.id); if (hasChildren) onToggleFolder(folder.id) }
                     var menu by remember(folder.id) { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(6) * 12).dp).clip(RoundedCornerShape(8.dp))
+                    Row(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(6) * 12).dp).clip(PaperTokens.ShapeSm)
                         .background(if (selectedId == folder.id) c.navActive else c.main)
                         .clickable(enabled = !selection.active, onClick = toggle).semantics { contentDescription = "${folder.name}，层级 ${depth + 1}${if (selectedId == folder.id) "，当前位置" else ""}" },
                         verticalAlignment = Alignment.CenterVertically) {
@@ -534,20 +532,19 @@ private fun LibraryRow(
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val motion = rememberPaperMotionTokens()
-    val shape = RoundedCornerShape(if (paperCard) 14.dp else 8.dp)
+    val shape = if (paperCard) PaperTokens.ShapeMd else PaperTokens.ShapeSm
     val borderColor by animateColorAsState(
         targetValue = when {
             selected == true -> colors.primary
-            paperCard -> colors.outlineVariant
+            paperCard -> colors.outlineVariant.copy(alpha = 0.65f)
             else -> Color.Transparent
         },
         animationSpec = motion.colorSpec(PaperMotionPolicy.MICRO_MS),
         label = "libraryRowBorder",
     )
     val frame = when {
-        paperCard -> Modifier.background(colors.surfaceContainerLow, shape)
-            .border(1.dp, borderColor, shape)
-        selected == true -> Modifier.border(1.dp, borderColor, shape)
+        paperCard -> Modifier.background(colors.surfaceContainerLow, shape).hairlineBorder(borderColor, shape)
+        selected == true -> Modifier.focusBorder(borderColor, shape)
         else -> Modifier
     }
     val longClick = when {
@@ -559,7 +556,7 @@ private fun LibraryRow(
         .heightIn(min = if (compactCard) 44.dp else 48.dp).clip(shape).then(frame)
         .semantics { selected?.let { this.selected = it } }
         .combinedClickable(onClick = onOpen, onLongClick = longClick)
-        .then(if (paperCard) Modifier.padding(if (compactCard) 12.dp else 16.dp) else Modifier.padding(start = 10.dp)),
+        .then(if (paperCard) Modifier.padding(if (compactCard) 12.dp else PaperTokens.ScreenPadding) else Modifier.padding(start = 10.dp)),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             val ink = if (paperCard) colors.paperSecondaryText else c.subtle

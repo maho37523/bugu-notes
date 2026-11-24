@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -71,7 +70,7 @@ fun WorkspaceSidebar(
     modifier: Modifier = Modifier,
 ) {
     val c = Dsh.colors
-    Column(modifier.fillMaxHeight().background(c.sidebar).padding(horizontal = 14.dp)) {
+    Column(modifier.fillMaxHeight().background(c.sidebar).padding(horizontal = PaperTokens.ScreenPadding)) {
         Spacer(Modifier.height(20.dp))
         DshWordmark(Modifier.padding(start = 6.dp))
         Spacer(Modifier.height(20.dp))
@@ -81,7 +80,7 @@ fun WorkspaceSidebar(
                 WorkspaceSidebarItem.Trash to (Icons.Outlined.DeleteOutline to "回收站  $trashCount"),
             ).filter { it.first in visibleItems }.forEach { (entry, pair) ->
                 val (icon, label) = pair
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 2.dp).clip(PaperTokens.ShapeSm)
                     .background(if (selected == entry) c.navActive else androidx.compose.ui.graphics.Color.Transparent)
                     .selectable(selected = selected == entry, onClick = { onSelect(entry) })
                     .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -94,7 +93,7 @@ fun WorkspaceSidebar(
         }
         Spacer(Modifier.height(6.dp)); DshHairline()
         if (WorkspaceSidebarItem.Settings in visibleItems) Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onSelect(WorkspaceSidebarItem.Settings) }.padding(horizontal = 8.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().clip(PaperTokens.ShapeSm).clickable { onSelect(WorkspaceSidebarItem.Settings) }.padding(horizontal = PaperTokens.CompactPadding, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.Settings, null, Modifier.size(17.dp), tint = c.subtle)
@@ -133,7 +132,7 @@ fun SidebarContent(
         modifier
             .fillMaxHeight()
             .background(c.sidebar)
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = PaperTokens.ScreenPadding)
     ) {
         Spacer(Modifier.height(14.dp))
         DshWordmark()
@@ -143,11 +142,11 @@ fun SidebarContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(40.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .clip(PaperTokens.ShapeSm)
                 .clickable { onNewChat() },
             color = c.main,
-            shape = RoundedCornerShape(11.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, c.hairlineStrong),
+            shape = PaperTokens.ShapeSm,
+            border = hairlineStroke(c.hairlineStrong),
         ) {
             Row(
                 Modifier.padding(horizontal = 12.dp),
@@ -182,7 +181,7 @@ fun SidebarContent(
         Spacer(Modifier.height(6.dp))
         DshHairline()
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onSettings).padding(horizontal = 8.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().clip(PaperTokens.ShapeSm).clickable(onClick = onSettings).padding(horizontal = PaperTokens.CompactPadding, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp), tint = c.subtle)
@@ -206,7 +205,7 @@ private fun SidebarNavRow(icon: ImageVector, label: String, onClick: () -> Unit)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(PaperTokens.ShapeSm)
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -224,7 +223,7 @@ private fun SessionRow(session: Session, active: Boolean, onClick: () -> Unit, o
         Modifier
             .fillMaxWidth()
             .padding(vertical = 1.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(PaperTokens.ShapeSm)
             .background(if (active) c.navActive else androidx.compose.ui.graphics.Color.Transparent)
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 8.dp),

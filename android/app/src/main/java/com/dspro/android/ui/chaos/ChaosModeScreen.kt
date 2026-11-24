@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.*
@@ -53,6 +52,7 @@ import com.dspro.android.data.notes.NoteCardUiModel
 import com.dspro.android.data.notes.DistillStage
 import com.dspro.android.distill.UnifiedNotePayload
 import com.dspro.android.ui.BatchSelection
+import com.dspro.android.ui.PaperTokens
 import com.dspro.android.ui.DistillStageKey
 import com.dspro.android.ui.DshIconButton
 import com.dspro.android.ui.SelectionBadge
@@ -164,7 +164,7 @@ internal fun ChaosModeScreen(
             if (!selection.active) Column(Modifier.fillMaxWidth().background(colors.paperBackground)
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
                 PaperDivider()
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                Column(Modifier.fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding, vertical = PaperTokens.CompactPadding),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedTextField(
                         value = draft,
@@ -172,7 +172,7 @@ internal fun ChaosModeScreen(
                         placeholder = { Text("随手写下文字或链接", color = colors.paperSecondaryText) },
                         modifier = Modifier.fillMaxWidth(),
                         maxLines = 4,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = PaperTokens.ShapeMd,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = colors.onBackground.copy(alpha = 0.035f),
                             unfocusedContainerColor = colors.onBackground.copy(alpha = 0.025f),
@@ -206,8 +206,8 @@ internal fun ChaosModeScreen(
             }
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(PaperTokens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(PaperTokens.CardGap)) {
             if (entries.isEmpty()) item {
                 Text("文字、链接、图片、视频和音频都会先保存在这里。", color = colors.paperSecondaryText, modifier = Modifier.padding(8.dp))
                 TextButton(colors = inputActionColors, onClick = onConnection) { Text("主脑连接设置") }
@@ -327,19 +327,19 @@ private fun ChaosCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(0.5.dp, borderColor),
+        shape = PaperTokens.ShapeMd,
+        border = BorderStroke(PaperTokens.Divider, borderColor),
     ) {
         Column(
             Modifier.semantics { selected?.let { this.selected = it } }
                 .paperAnimateContentSize()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(PaperTokens.ShapeMd)
                 .combinedClickable(
                     onClickLabel = if (selected == null) "打开笔记" else "切换选择",
                     onClick = open,
                     onLongClick = onLongPress,
                 )
-                .padding(16.dp),
+                .padding(PaperTokens.ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(note.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleSmall,
@@ -350,13 +350,13 @@ private fun ChaosCard(
                     Text(note.previewText, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                         color = colors.paperSecondaryText, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     cover?.let { bitmap ->
-                        Box(Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))) {
+                        Box(Modifier.size(64.dp).clip(PaperTokens.ShapeSm)) {
                             Image(bitmap.asImageBitmap(), "封面", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             if (note.coverImagePath?.let(LocalThumbnailLoader::isLongImage) == true) {
                                 Text(
                                     "长图",
                                     Modifier.align(Alignment.BottomEnd).padding(2.dp)
-                                        .background(colors.surfaceContainerHigh.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
+                                        .background(colors.surfaceContainerHigh.copy(alpha = 0.9f), PaperTokens.ShapeXs)
                                         .padding(horizontal = 4.dp),
                                     fontSize = 9.sp,
                                     color = colors.paperSecondaryText,
@@ -396,7 +396,7 @@ private fun ChaosCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Row(
-                                    Modifier.weight(1f).heightIn(min = 28.dp).clip(RoundedCornerShape(12.dp))
+                                    Modifier.weight(1f).heightIn(min = 28.dp).clip(PaperTokens.ShapeSm)
                                         .background(colors.secondaryContainer).padding(horizontal = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -427,7 +427,7 @@ private fun ChaosCard(
                             if (percent != null) {
                                 LinearProgressIndicator(
                                     progress = { animated },
-                                    modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(50)),
+                                    modifier = Modifier.fillMaxWidth().height(2.dp).clip(PaperTokens.PillShape),
                                     color = colors.paperAccentText,
                                     trackColor = colors.outlineVariant.copy(alpha = 0.5f),
                                 )
@@ -473,7 +473,7 @@ private fun SmallAction(
     val colors = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     Box(
-        Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(50))
+        Modifier.heightIn(min = 28.dp).clip(PaperTokens.PillShape)
             .background(if (selected) colors.secondaryContainer else colors.surfaceVariant)
             .paperPressable(interactionSource = source)
             .clickable(
@@ -515,7 +515,7 @@ internal fun CapturedMediaPreview(note: NoteEntity, media: CapturedMedia) {
         Unit
     }
     if (image != null) {
-        Box(Modifier.fillMaxWidth().heightIn(max = 120.dp).clip(RoundedCornerShape(10.dp))
+        Box(Modifier.fillMaxWidth().heightIn(max = 120.dp).clip(PaperTokens.ShapeSm)
             .then(if (note.localMediaUri != null) Modifier.clickable(onClickLabel = "打开原始媒体", onClick = open) else Modifier)) {
             Image(requireNotNull(image).asImageBitmap(),
                 when (note.mediaType) {
@@ -525,7 +525,7 @@ internal fun CapturedMediaPreview(note: NoteEntity, media: CapturedMedia) {
                 },
                 Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
             duration?.let {
-                Surface(Modifier.align(Alignment.BottomEnd).padding(6.dp), shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.inverseSurface) {
+                Surface(Modifier.align(Alignment.BottomEnd).padding(6.dp), shape = PaperTokens.PillShape, color = MaterialTheme.colorScheme.inverseSurface) {
                     Text(String.format(Locale.ROOT, "%02d:%02d", it / 60_000, it / 1000 % 60),
                         color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }

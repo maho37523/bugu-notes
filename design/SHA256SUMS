@@ -1,6 +1,6 @@
 8f73dceac86176abfbbca3a6837c1ced237524b03f8aae160e5eb0479b28fd76  android/app/src/main/assets/brand/bugu_logo_original.png
 ebb21e9704b236ae91b1001c214d1b4b88f0ffbc78fb731fd0c821bfc1bed855  android/app/src/main/assets/brand/bugu_title_original.png
-6772307017b95da9544f5fee8ded63d15ce6348be8aa4e90baaf520f9b07bdde  android/app/src/main/java/com/dspro/android/ui/Theme.kt
+180e0f9cb3542ad675c0111bbc9fec2d537cf556c2f7c74225aab95b22da6d62  android/app/src/main/java/com/dspro/android/ui/Theme.kt
 788d49311fb5475bbba58d5d6b7ca53a4fa2135022ffe1ce4da031f751ab1ebb  design/brand-legacy/bugu_title.png
 3eeb7686c65b7626bd032754c13287ac77c3e81330127783e04ff865635dbf80  design/brand-legacy/launcher-hdpi.png
 c7487fc0eecb2fef5c4cae1a71cfb3cae687f9175576289e64ef321a830fb421  design/brand-legacy/launcher-mdpi.png

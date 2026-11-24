@@ -9,7 +9,7 @@
 | 笔记主页 / 归档列表 | `ui/LibraryScreen.kt`、`ui/DshApp.kt` |
 | 黑洞模式 | `ui/chaos/ChaosModeScreen.kt`、`ui/MainShell.kt` |
 | 侧边抽屉 / 回收站 | `ui/MainShell.kt`、`ui/Sidebar.kt`（`WorkspaceSidebar`）、`ui/notes/TrashScreen.kt` |
-| 纸面编辑器 / 块级图文 | `ui/notes/NoteEditorScreen.kt`、`ContinuousNoteEditor.kt`、`NoteBlockFlowBody.kt` |
+| 纸面编辑器 / 块级图文 | `ui/notes/NoteEditorScreen.kt`、`ui/notes/ContinuousNoteEditor.kt`、`ui/notes/NoteBlockFlowBody.kt` |
 | 图片缩放画廊 | `ui/notes/NoteGalleryViewer.kt`、`ui/components/ZoomableImageView.kt` |
 | 逐字稿抽屉 | `ui/notes/TranscriptSheet.kt` |
 | 链接与抖/红解析 | `network/LinkMetaExtractor.kt`、`ShortVideoLinkParser.kt`、`DouyinXhsShareUrls.kt` |

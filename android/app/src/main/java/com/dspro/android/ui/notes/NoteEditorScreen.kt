@@ -241,7 +241,7 @@ internal fun NoteEditorScreen(
         withContext(Dispatchers.IO) { repository.backfillTranscriptFromCache(noteId) }
     }
     val folders by repository.folders.collectAsStateWithLifecycle(initialValue = emptyList())
-    val groupLabel = folders.firstOrNull { it.id == folderId }?.name ?: "未分组"
+    val groupLabel = folders.firstOrNull { it.id == folderId }?.name ?: "未分类"
     var showDerived by remember(noteId) { mutableStateOf(false) }
     var derivedLoading by remember(noteId) { mutableStateOf(false) }
     var distillEnabled by remember(chaos) { mutableStateOf(false) }

@@ -2,7 +2,6 @@ package com.dspro.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -34,7 +33,7 @@ internal fun MainShell(
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = Dsh.colors.sidebar,
-                drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
+                drawerShape = PaperTokens.NavigationDrawerShape,
                 modifier = Modifier.fillMaxWidth(0.86f).widthIn(max = 320.dp),
             ) { sidebar() }
         },
@@ -65,7 +64,7 @@ internal fun SelectionTopBar(
     val buttonColors = ButtonDefaults.textButtonColors(contentColor = colors.paperAccentText)
     val hasVisible = visibleNotes.isNotEmpty() || visibleChats.isNotEmpty()
     Column(Modifier.fillMaxWidth().background(colors.paperBackground)) {
-        Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp)) {
+        Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = PaperTokens.ScreenPadding)) {
             TextButton(onClick = onCancel, colors = buttonColors, modifier = Modifier.align(Alignment.CenterStart)) {
                 Text("取消")
             }
@@ -96,7 +95,7 @@ internal fun MainTopBar(
     val colors = MaterialTheme.colorScheme
     val motion = rememberPaperMotionTokens()
     BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)
-        .background(colors.paperBackground).padding(horizontal = 12.dp)) {
+        .background(colors.paperBackground).padding(horizontal = PaperTokens.ScreenPadding)) {
         val tabWidth = ((maxWidth - 176.dp) / 2).coerceIn(56.dp, 80.dp)
         AnimatedContent(
             targetState = selection.active,
@@ -157,7 +156,7 @@ internal fun WorkspaceToolTopBar(
     val colors = MaterialTheme.colorScheme
     Column(modifier) {
         Row(
-            Modifier.fillMaxWidth().height(56.dp).background(colors.paperBackground).padding(horizontal = 6.dp),
+            Modifier.fillMaxWidth().height(56.dp).background(colors.paperBackground).padding(horizontal = PaperTokens.ScreenPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             DshIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回笔记主页", onBack, size = 48.dp,

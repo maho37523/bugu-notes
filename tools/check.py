@@ -35,7 +35,9 @@ BASELINE_PATH = ROOT / 'tools' / 'check_baseline.json'
 MAIN_SOURCE = ROOT / 'android' / 'app' / 'src' / 'main'
 GRADLE_APP = ROOT / 'android' / 'app' / 'build.gradle.kts'
 NEW_FILE_LINE_HARD_CAP = 700
-LEGACY_UI_TERMS = ('案头', '混沌', '转正', '提纯', '对外版', '平台通行证')
+LEGACY_UI_TERMS = ('案头', '混沌', '转正', '提纯', '对外版', '平台通行证', '未分组')
+UI_COLOR_LITERAL = re.compile(r'Color\s*\(\s*0x[0-9A-Fa-f]')
+UI_PACKAGE = MAIN_SOURCE / 'java' / 'com' / 'dspro' / 'android' / 'ui'
 PROD_DEP_PREFIXES = (
     'androidx.',
     'org.jetbrains.kotlin',
@@ -270,6 +272,21 @@ def tracked_sensitive_paths(root: Path) -> list[str]:
     return bad
 
 
+def check_ui_hardcoded_colors(root: Path) -> None:
+    if not UI_PACKAGE.is_dir():
+        return
+    errors: list[str] = []
+    for path in sorted(UI_PACKAGE.rglob('*.kt')):
+        if path.name == 'Theme.kt':
+            continue
+        rel = rel_repo(path, root)
+        for index, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if UI_COLOR_LITERAL.search(line):
+                errors.append(f'{rel}:{index}: hardcoded Color(0x...) is forbidden outside Theme.kt')
+    if errors:
+        raise ValueError('UI hardcoded color literals:\n' + '\n'.join(errors))
+
+
 def check_database_redlines(root: Path) -> None:
     errors = []
     forbidden_api = 'fallbackToDestructiveMigration'
@@ -387,6 +404,7 @@ def check_ratchet_metrics(root: Path, metrics: dict[str, dict[str, int]], stored
 def engineering_ratchet(root: Path, ratchet: bool) -> None:
     check_production_dependencies(root)
     check_database_redlines(root)
+    check_ui_hardcoded_colors(root)
     metrics = scan_main_kotlin(root)
     stored = load_baseline(BASELINE_PATH)
     if stored is None:

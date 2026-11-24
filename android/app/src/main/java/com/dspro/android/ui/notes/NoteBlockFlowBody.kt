@@ -716,10 +716,9 @@ private fun NoteDocImageBlock(
     } else Modifier
     var imageBoxCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
-
-    val handleCore = if (isDark) Color(0xFFF2EDE4) else Color(0xFF1C1C1E)
-    val handleHalo = if (isDark) Color(0xFF2A2A2C) else Color.White
+    val scheme = MaterialTheme.colorScheme
+    val handleCore = scheme.onSurface
+    val handleHalo = scheme.surface
     val handleOnStart = block.alignment == AttachmentAlignment.RIGHT
     val handleAlign = if (handleOnStart) Alignment.CenterStart else Alignment.CenterEnd
 
