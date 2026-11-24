@@ -39,6 +39,25 @@ class MarkdownSyntaxCoreTest {
     }
 
     @Test
+    fun splitReadSegmentsAlignsTaskDividerAndOffsets() {
+        val source = "# 标题\n\n正文段\n- [ ] 待办甲\n  - [x] 缩进项\n\n---\n\n```kotlin\nval x = 1\n```\n后续"
+        val segments = MarkdownSyntaxCore.splitReadSegments(source)
+        val tasks = segments.filterIsInstance<ReadSegment.TaskItem>()
+        assertEquals(2, tasks.size)
+        assertEquals(source.indexOf("- [ ]"), tasks[0].lineStartOffset)
+        assertEquals(source.indexOf("待办"), tasks[0].contentStartOffset)
+        assertFalse(tasks[0].checked)
+        assertTrue(tasks[1].checked)
+        assertEquals(1, segments.filterIsInstance<ReadSegment.Divider>().size)
+        val dividerAt = source.indexOf("---")
+        assertEquals(dividerAt, segments.filterIsInstance<ReadSegment.Divider>().single().startOffset)
+        val toggled = requireNotNull(MarkdownSyntaxCore.toggleTaskAtOffset(source, tasks[0].lineStartOffset))
+        assertTrue(toggled.contains("- [x] 待办甲"))
+        assertTrue(toggled.contains("- [x] 缩进项"))
+        assertTrue(toggled.contains("```kotlin"))
+    }
+
+    @Test
     fun toggleTaskIsIdempotentAtOffset() {
         val source = "  - [ ] 保留正文"
         val toggled = requireNotNull(MarkdownSyntaxCore.toggleTaskAtOffset(source, 5))

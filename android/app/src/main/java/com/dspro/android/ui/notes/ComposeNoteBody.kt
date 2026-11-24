@@ -1,8 +1,6 @@
 package com.dspro.android.ui.notes
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
@@ -17,10 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -53,34 +48,22 @@ internal fun ComposeNoteBody(
             colors.primary, colors.onSurfaceVariant, colors.onSurfaceVariant.copy(alpha = 0.45f))
     }
     val inputModifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics { contentDescription = "笔记正文" }
-    val view = LocalView.current
-    fun tapRead(display: Int, mapping: androidx.compose.ui.text.input.OffsetMapping, base: Int) {
-        val absolute = base + mapping.transformedToOriginal(display)
-        MarkdownSyntaxCore.toggleTaskTap(markdown, absolute)?.let { updated ->
-            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            document.edit(TextFieldValue(updated, TextRange(absolute.coerceAtMost(updated.length))), typing = false)
-        } ?: onEditAt(absolute)
-    }
     Box(Modifier.fillMaxWidth().padding(horizontal = EditorHorizontalPaddingDp.dp)) {
         if (!isEditing) {
-            val segments = remember(markdown) { MarkdownSyntaxCore.splitReadSegments(markdown) }
             val root = inputModifier.semantics { onClick("编辑正文") { onEditAt(null); true } }
-            if (markdown.isEmpty()) Text("写下你的想法…", root, color = colors.paperSecondaryText, style = style)
-            else Column(root, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                segments.forEach { segment ->
-                    when (segment) {
-                        is ReadSegment.TextChunk -> {
-                            var layout by remember(segment.text) { mutableStateOf<TextLayoutResult?>(null) }
-                            val read = remember(segment.text, renderer) { wrapLongAsciiRuns(renderer.render(segment.text, -1), segment.text) }
-                            Text(read.text, Modifier.fillMaxWidth().pointerInput(segment, markdown) {
-                                detectTapGestures { tapRead(layout?.getOffsetForPosition(it)?.coerceAtLeast(0) ?: 0, read.offsetMapping, segment.startOffset) }
-                            }, style = style, onTextLayout = { layout = it })
+            if (markdown.isEmpty()) {
+                Text("写下你的想法…", root, color = colors.paperSecondaryText, style = style)
+            } else {
+                PaperMarkdownReadView(
+                    markdown,
+                    root,
+                    onEditAt = { onEditAt(it) },
+                    onToggleTask = { lineStart ->
+                        MarkdownSyntaxCore.toggleTaskAtOffset(markdown, lineStart)?.let { updated ->
+                            document.edit(TextFieldValue(updated, TextRange(lineStart.coerceAtMost(updated.length))), typing = false)
                         }
-                        is ReadSegment.CodeBlock -> EditorMarkdownCodeCard(
-                            segment.language.ifBlank { "纯文本" }, segment.code, onBodyClick = { onEditAt(segment.startOffset) },
-                        )
-                    }
-                }
+                    },
+                )
             }
         } else {
             val read = remember(markdown, renderer) { wrapLongAsciiRuns(renderer.render(markdown, -1), markdown) }
@@ -116,7 +99,7 @@ internal fun ComposeNoteBody(
                 val badgeStyle = MaterialTheme.typography.labelSmall
                 if (caret.right + measurer.measure(inlineAction.label, badgeStyle).size.width + 12 < textLayout.size.width) {
                     Box(Modifier.offset { IntOffset(caret.right.roundToInt() + 6.dp.roundToPx(), caret.top.roundToInt()) }) {
-                        Text(inlineAction.label, Modifier.clickable(role = Role.Button, onClick = inlineAction.click),
+                        Text(inlineAction.label, Modifier.clickable(onClick = inlineAction.click),
                             color = colors.paperAccentText, style = badgeStyle)
                     }
                 }

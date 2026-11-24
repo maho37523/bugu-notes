@@ -28,12 +28,20 @@ internal data class TaskLineMatch(val indent: String, val checked: Boolean, val 
 
 internal sealed interface ReadSegment {
     data class TextChunk(val text: String, val startOffset: Int) : ReadSegment
+    data class TaskItem(
+        val indentLevel: Int,
+        val checked: Boolean,
+        val content: String,
+        val lineStartOffset: Int,
+        val contentStartOffset: Int,
+    ) : ReadSegment
     data class CodeBlock(
         val language: String,
         val code: String,
         val startOffset: Int,
         val endOffset: Int,
     ) : ReadSegment
+    data class Divider(val startOffset: Int) : ReadSegment
 }
 
 internal data class FenceOpenState(val fenceChar: Char, val fenceLen: Int, val infoString: String)
@@ -42,6 +50,24 @@ internal object MarkdownSyntaxCore {
   private val openFence = Regex("""^\s{0,3}(`{3,}|~{3,})(.*)$""")
     private val taskLine =
         Regex("""^(\s*)[-*+]\s+\[([ xX])\](\s+|$)""")
+    fun isHorizontalDividerLine(line: String): Boolean {
+        val leading = line.takeWhile { it == ' ' || it == '\t' }.length
+        if (leading > 3) return false
+        val trimmed = line.drop(leading)
+        if (trimmed.length < 3) return false
+        val marker = trimmed.first()
+        if (marker !in "-*_") return false
+        var i = 0
+        var count = 0
+        while (i < trimmed.length) {
+            when (trimmed[i]) {
+                marker -> { count++; i++ }
+                ' ', '\t' -> i++
+                else -> return false
+            }
+        }
+        return count >= 3
+    }
 
     fun parseFenceOpen(line: String): FenceOpenState? {
         val match = openFence.find(line) ?: return null
@@ -74,7 +100,7 @@ internal object MarkdownSyntaxCore {
         val code = StringBuilder()
 
         fun flushChunk() {
-            if (chunk.isEmpty() && out.isNotEmpty()) return
+            if (chunk.isEmpty()) return
             out.add(ReadSegment.TextChunk(chunk.toString(), chunkStart))
             chunk = StringBuilder()
         }
@@ -85,10 +111,6 @@ internal object MarkdownSyntaxCore {
             when {
                 open == null && opening != null -> {
                     flushChunk()
-                    if (chunk.isNotEmpty()) {
-                        out.add(ReadSegment.TextChunk(chunk.toString(), chunkStart))
-                        chunk = StringBuilder()
-                    }
                     open = opening
                     codeStart = lineStart
                     code.clear()
@@ -112,10 +134,32 @@ internal object MarkdownSyntaxCore {
                     if (code.isNotEmpty()) code.append('\n')
                     code.append(line)
                 }
-                else -> {
-                    if (chunk.isNotEmpty()) chunk.append('\n')
-                    chunk.append(line)
-                    if (chunk.length == line.length) chunkStart = lineStart
+                else -> when {
+                    matchTaskLine(line) != null -> {
+                        flushChunk()
+                        val task = matchTaskLine(line)!!
+                        val indentLevel = task.indent.replace("\t", "    ").length / 2
+                        val contentStart = lineStart + task.prefixLength
+                        val content = line.substring(task.prefixLength.coerceAtMost(line.length))
+                        out.add(
+                            ReadSegment.TaskItem(
+                                indentLevel = indentLevel,
+                                checked = task.checked,
+                                content = content,
+                                lineStartOffset = lineStart,
+                                contentStartOffset = contentStart,
+                            ),
+                        )
+                    }
+                    isHorizontalDividerLine(line) -> {
+                        flushChunk()
+                        out.add(ReadSegment.Divider(lineStart))
+                    }
+                    else -> {
+                        if (chunk.isNotEmpty()) chunk.append('\n')
+                        chunk.append(line)
+                        if (chunk.length == line.length) chunkStart = lineStart
+                    }
                 }
             }
             offset = lineStart + line.length + 1
@@ -125,10 +169,24 @@ internal object MarkdownSyntaxCore {
             chunkStart = codeStart
             chunk.append(normalized.substring(codeStart.coerceAtMost(normalized.length)))
             flushChunk()
-        } else if (chunk.isNotEmpty() || out.isEmpty()) {
+        } else {
             flushChunk()
         }
+        if (out.isEmpty()) out += ReadSegment.TextChunk("", 0)
         return out
+    }
+
+    /** Start offset of each line in [text] (after normalizing line endings). */
+    fun extractParagraphAnchorLineOffsets(text: String): List<Int> {
+        if (text.isEmpty()) return listOf(0)
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        val offsets = mutableListOf(0)
+        var cursor = 0
+        normalized.lineSequence().forEach { line ->
+            cursor += line.length + 1
+            offsets += cursor.coerceAtMost(normalized.length)
+        }
+        return offsets
     }
 
     fun matchTaskLine(line: String): TaskLineMatch? {

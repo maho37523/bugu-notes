@@ -1,5 +1,6 @@
 package com.dspro.android.data.notes
 
+import com.dspro.android.ui.notes.MarkdownSyntaxCore
 import com.dspro.android.data.notes.AttachmentAlignment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,37 @@ class NoteBlockDocumentTest {
         val image = NoteBlockDocument.parse(raw).filterIsInstance<NoteDocBlock.ImageBlock>().single()
         assertEquals(0.5f, image.widthFraction, 0.001f)
         assertEquals(0.75f, image.horizontalBias, 0.001f)
+    }
+
+    @Test
+    fun insertImageAtCursorSplitsMidParagraphWithoutLoss() {
+        val raw = "前文内容\n\n后文尾巴"
+        val blocks = NoteBlockDocument.parse(raw)
+        val textId = blocks.filterIsInstance<NoteDocBlock.TextBlock>().single().id
+        val splitAt = raw.indexOf("后文")
+        val image = NoteDocBlock.ImageBlock("mid", "mid", "图", 1f, 0.5f)
+        val updated = NoteBlockDocument.insertImageAtCursor(blocks, textId, splitAt, image)!!
+        val serialized = NoteBlockDocument.serialize(updated)
+        assertTrue(serialized.startsWith("前文内容"))
+        assertTrue(serialized.contains("后文尾巴"))
+        assertTrue(serialized.contains("attachment:mid"))
+        assertFalse(serialized.contains("前文内容后文"))
+        assertNoAdjacentImagesOnly(updated)
+    }
+
+    @Test
+    fun toggleTaskInBlockFlowPreservesImages() {
+        val md = "列首\n- [ ] 任务\n\n${img("a1")}\n\n列尾"
+        val blocks = NoteBlockDocument.parse(md)
+        val textBefore = blocks.filterIsInstance<NoteDocBlock.TextBlock>().first()
+        val toggled = requireNotNull(MarkdownSyntaxCore.toggleTaskAtOffset(textBefore.text, textBefore.text.indexOf("- [ ]")))
+        val next = blocks.map {
+            if (it is NoteDocBlock.TextBlock && it.id == textBefore.id) it.copy(text = toggled) else it
+        }
+        val out = NoteBlockDocument.serialize(next)
+        assertTrue(out.contains("- [x] 任务"))
+        assertTrue(out.contains("attachment:a1"))
+        assertEquals(md.indexOf("列尾"), out.indexOf("列尾"))
     }
 
     @Test
