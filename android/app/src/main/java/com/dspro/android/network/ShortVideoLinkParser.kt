@@ -6,7 +6,7 @@ internal enum class ShortVideoPlatform { DOUYIN, XIAOHONGSHU, OTHER }
 
 internal object ShortVideoLinkParser {
     private val target = Regex(
-        """https?://(?:v\.douyin\.com/\S+|(?:www\.)?(?:douyin|iesdouyin|xiaohongshu)\.com/\S+|xhslink\.com/\S+)""",
+        """https?://(?:v\.douyin\.com/\S+|(?:www\.)?(?:douyin|iesdouyin|xiaohongshu)\.com/\S+|xhslink\.(?:com|cn)/\S+)""",
         RegexOption.IGNORE_CASE,
     )
     private val shareTokens = Regex(
@@ -15,13 +15,13 @@ internal object ShortVideoLinkParser {
     )
     private val hashtagBlob = Regex("""(?:#[^\s#]{1,48}\s*){4,}""")
     private val residualUrl = Regex(
-        """(?i)https?://(?:v\.douyin\.com|xhslink\.com|(?:www\.)?(?:douyin|iesdouyin|xiaohongshu)\.com)[^\s\u3000]+""",
+        """(?i)https?://(?:v\.douyin\.com|xhslink\.(?:com|cn)|(?:www\.)?(?:douyin|iesdouyin|xiaohongshu)\.com)[^\s\u3000]+""",
     )
     private val inlineShareNoise = Regex("""^[\d.\s]*(?:复制|打开|长按).*?(?:https?://\S+\s*)?""", RegexOption.IGNORE_CASE)
     private val trailingShareWords = Regex("""(?:复制|打开|长按|此链接|口令|查看)""", RegexOption.IGNORE_CASE)
 
     private val douyinHost = Regex("""(?i)(?:^|\.)?(?:v\.douyin|douyin|iesdouyin)\.com(?:/|$)""")
-    private val xhsHost = Regex("""(?i)(?:^|\.)?(?:xhslink|xiaohongshu)\.com(?:/|$)""")
+    private val xhsHost = Regex("""(?i)(?:^|\.)?(?:xhslink\.(?:com|cn)|xiaohongshu\.com)(?:/|$)""")
 
     fun extractTargetUrl(text: String): String? = target.find(text)?.value
         ?.trimEnd('.', ',', ')', '）', ']', '}', '！', '!')

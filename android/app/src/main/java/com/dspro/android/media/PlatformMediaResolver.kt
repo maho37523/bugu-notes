@@ -358,10 +358,12 @@ internal class PlatformMediaResolver(
             }
         }
 
-        private fun findXhsNote(root: JSONObject, id: String): JSONObject? =
-            findValuesByKey(root, "noteDetailMap").filterIsInstance<JSONObject>().firstNotNullOfOrNull { map ->
+        private fun findXhsNote(root: JSONObject, id: String): JSONObject? {
+            if (id.isBlank()) return null
+            return findValuesByKey(root, "noteDetailMap").filterIsInstance<JSONObject>().firstNotNullOfOrNull { map ->
                 map.optJSONObject(id)?.optJSONObject("note")
             } ?: jsonTree(root).filterIsInstance<JSONObject>().firstOrNull { it.string("noteId") == id && it.has("type") }
+        }
 
         private fun findDouyinItem(root: JSONObject, id: String): JSONObject? =
             jsonTree(root).filterIsInstance<JSONObject>().firstOrNull { node ->

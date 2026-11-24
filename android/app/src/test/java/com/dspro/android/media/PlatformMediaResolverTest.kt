@@ -91,6 +91,31 @@ class PlatformMediaResolverTest {
         assertTrue(resolver.resolve(page)?.failure?.message.orEmpty().contains("durl"))
     }
 
+    @Test fun xhslinkCnShortLinkResolvesLikeCom() = runBlocking {
+        val route = "https://www.xiaohongshu.com/explore/cnfixture"
+        val html = xhsHtml("normal", """"imageList":[{"urlDefault":"https://sns-img.xhscdn.com/1.jpg"}]""")
+            .replace("fixture", "cnfixture")
+        val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->
+            if (url.host == "xhslink.cn") Response(url, status = 302, location = route) else Response(url, html)
+        }))
+        val result = requireNotNull(resolver.resolve("http://xhslink.cn/o/cnfixture"))
+        assertEquals(ResolvedMediaType.IMAGE_POST, result.mediaType)
+        assertEquals(listOf("https://sns-img.xhscdn.com/1.jpg"), result.imageUrls)
+    }
+
+    @Test fun xhsLoginRedirectWithoutNoteIdNeedsForeground() = runBlocking {
+        val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->
+            if (url.host.endsWith("xhslink.cn")) {
+                Response(url, status = 302, location = "https://www.xiaohongshu.com/login?redirect=%2Fexplore")
+            } else {
+                Response(url, """<html><script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{"feed":{"note":{"type":"normal","title":"推荐","imageList":[]}}}}}</script></html>""")
+            }
+        }))
+        val result = requireNotNull(resolver.resolve("https://xhslink.cn/o/nologin"))
+        assertEquals(ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT, result.mediaType)
+        assertNull(result.video)
+    }
+
     @Test fun xiaohongshuPreservesShareTokenAndCleansUndefinedOutsideStringLiterals() = runBlocking {
         val route = "https://www.xiaohongshu.com/discovery/item/fixture?xsec_token=synthetic%2Btoken&xsec_source=app_share"
         val requests = mutableListOf<Response>()

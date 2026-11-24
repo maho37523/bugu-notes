@@ -1,6 +1,7 @@
 package com.dspro.android.network
 
 import com.dspro.android.media.PlatformMediaResolver
+import com.dspro.android.media.XhsPostClassifier
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -29,6 +30,8 @@ class PlatformMediaSnifferTest {
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("isVideoPost"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("h264"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("noteType"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("isDetailPage"))
+        assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("pageNoteId"))
         assertTrue(PlatformMediaSniffer.XHS_PAGE_SNAPSHOT_JS.contains("videoStreamUrls"))
         assertNull(PlatformMediaSniffer.classifyStream(
             SocialPlatform.DOUYIN, "blob:https://www.douyin.com/temporary",
@@ -56,17 +59,33 @@ class PlatformMediaSnifferTest {
             "imageUrls":["https://img.xhscdn.com/n/1.jpg"],
             "videoStreamUrl":"blob:https://www.xiaohongshu.com/temporary"
         }"""
-        val snapshot = requireNotNull(PlatformMediaSniffer.parseXhsPageSnapshot(videoMeta))
+        val snapshot = requireNotNull(XhsPostClassifier.parseXhsPageSnapshot(videoMeta))
         assertTrue(snapshot.isVideoPost)
         assertNull(snapshot.videoStreamUrl)
-        assertFalse(PlatformMediaSniffer.xhsMayCaptureImageSnapshot(snapshot))
+        assertFalse(XhsPostClassifier.xhsMayCaptureImageSnapshot(snapshot))
         val merged = videoMeta.replace("blob:https://www.xiaohongshu.com/temporary", "https://media.xhscdn.com/frame.mp4")
-        val ready = requireNotNull(PlatformMediaSniffer.parseXhsPageSnapshot(merged))
+        val ready = requireNotNull(XhsPostClassifier.parseXhsPageSnapshot(merged))
         assertEquals("https://media.xhscdn.com/frame.mp4", ready.videoStreamUrl)
-        val textPost = """{"title":"图文","description":"正文","isVideoPost":false,"imageUrls":["https://img.xhscdn.com/n/1.jpg"]}"""
-        val imageReady = requireNotNull(PlatformMediaSniffer.parseXhsPageSnapshot(textPost))
-        assertTrue(PlatformMediaSniffer.xhsMayCaptureImageSnapshot(imageReady))
+        val textPost = """{"title":"图文","description":"正文","noteType":"normal","isVideoPost":false,
+            "isDetailPage":true,"isLoginPage":false,"imageUrls":["https://img.xhscdn.com/n/1.jpg"]}"""
+        val imageReady = requireNotNull(XhsPostClassifier.parseXhsPageSnapshot(textPost))
+        assertTrue(XhsPostClassifier.xhsMayCaptureImageSnapshot(imageReady))
         assertNull(GhostSnifferParser.parse(videoMeta, SocialPlatform.XHS, page)?.videoStreamUrl)
+    }
+
+    @Test
+    fun xhsImageCaptureRequiresDetailPageAndExcludesLoginWall() {
+        val login = """{"noteType":"normal","isVideoPost":false,"isDetailPage":false,"isLoginPage":true,
+            "hitLoginWall":true,"description":"正文","imageUrls":["https://img.xhscdn.com/n/1.jpg"]}"""
+        val explore = """{"noteType":"","isVideoPost":false,"isDetailPage":false,"isLoginPage":false,
+            "hitLoginWall":false,"description":"推荐流","imageUrls":["https://img.xhscdn.com/n/1.jpg"]}"""
+        val detailNormal = """{"noteType":"normal","isVideoPost":false,"isDetailPage":true,"isLoginPage":false,
+            "hitLoginWall":false,"description":"图文正文","imageUrls":["https://img.xhscdn.com/n/1.jpg"]}"""
+        assertFalse(XhsPostClassifier.xhsMayCaptureImageSnapshot(requireNotNull(XhsPostClassifier.parseXhsPageSnapshot(login))))
+        assertFalse(XhsPostClassifier.xhsMayCaptureImageSnapshot(requireNotNull(XhsPostClassifier.parseXhsPageSnapshot(explore))))
+        assertTrue(XhsPostClassifier.xhsMayCaptureImageSnapshot(requireNotNull(XhsPostClassifier.parseXhsPageSnapshot(detailNormal))))
+        val detailVideo = detailNormal.replace("\"noteType\":\"normal\"", "\"noteType\":\"video\"")
+        assertFalse(XhsPostClassifier.xhsMayCaptureImageSnapshot(requireNotNull(XhsPostClassifier.parseXhsPageSnapshot(detailVideo))))
     }
 
     @Test

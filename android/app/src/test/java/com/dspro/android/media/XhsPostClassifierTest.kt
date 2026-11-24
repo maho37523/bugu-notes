@@ -17,6 +17,16 @@ class XhsPostClassifierTest {
         assertTrue(XhsPostClassifier.extractVideoCandidates(note).isEmpty())
     }
 
+    @Test fun emptyNoteTypeWithoutVideoSignalsNeedsForegroundOnSsr() {
+        val note = JSONObject(
+            """{"type":"","title":"封面","desc":"至少八个字以上的描述正文",
+            "imageList":[{"urlDefault":"https://sns-img.xhscdn.com/cover.jpg"}]}""",
+        )
+        val resolved = XhsPostClassifier.resolveSsr(note, "", "封面", "至少八个字以上的描述正文",
+            listOf("https://sns-img.xhscdn.com/cover.jpg")) { it }
+        assertEquals(ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT, resolved.mediaType)
+    }
+
     @Test fun normalTextPostPassesWithoutForeground() {
         val note = JSONObject("""{"type":"normal","title":"标题","desc":"纯文字笔记内容"}""")
         val resolved = XhsPostClassifier.resolveSsr(note, "", "标题", "纯文字笔记内容", emptyList()) { it }

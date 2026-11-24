@@ -14,6 +14,7 @@ class ShortVideoLinkParserTest {
         assertEquals(ShortVideoPlatform.DOUYIN, ShortVideoLinkParser.platformOfText(token))
         assertEquals(2, ShortVideoLinkParser.extractAllUrls(token).size)
         assertEquals(ShortVideoPlatform.XIAOHONGSHU, ShortVideoLinkParser.platformOf("https://xhslink.com/a/fixture"))
+        assertEquals(ShortVideoPlatform.XIAOHONGSHU, ShortVideoLinkParser.platformOf("http://xhslink.cn/o/fixture"))
         assertEquals(ShortVideoPlatform.DOUYIN, ShortVideoLinkParser.platformOf("https://www.iesdouyin.com/share/video/42"))
     }
 

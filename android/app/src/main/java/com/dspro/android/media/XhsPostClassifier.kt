@@ -9,6 +9,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
+internal data class XhsPageSnapshot(
+    val isVideoPost: Boolean,
+    val videoStreamUrl: String?,
+    val hasImageOrDescription: Boolean,
+    val isDetailPage: Boolean = false,
+    val isLoginPage: Boolean = false,
+    val hitLoginWall: Boolean = false,
+    val noteType: String = "",
+)
+
 internal sealed class DirectPayloadRoute {
     data class Media(val value: ResolvedMedia) : DirectPayloadRoute()
     data class Abort(val message: String) : DirectPayloadRoute()
@@ -24,6 +34,52 @@ internal object XhsPostClassifier {
     private val imageSuffix = setOf("jpg", "jpeg", "png", "webp", "avif", "gif", "m3u8", "mpd", "m4s")
     private val blockedImageHosts = listOf("sns-webpic", "sns-img", "sns-avatar")
     private val videoHostPrefixes = listOf("sns-video", "sns-bak", "fe-video", "sns-v")
+
+    fun parseXhsPageSnapshot(json: String): XhsPageSnapshot? = runCatching { JSONObject(json) }.getOrNull()?.let { value ->
+        val noteType = value.optString("noteType").trim().lowercase(Locale.ROOT)
+        val isVideo = when (noteType) {
+            "normal" -> false
+            "video" -> true
+            else -> value.optBoolean("isVideoPost")
+        }
+        fun keep(url: String) = PlatformMediaSniffer.isHttpMediaUrl(url) && isXhsVideoUrl(url)
+        val stream = buildList {
+            value.optJSONArray("videoStreamUrls")?.let { arr ->
+                for (i in 0 until arr.length()) arr.optString(i).takeIf(::keep)?.let(::add)
+            }
+            value.optString("videoStreamUrl").trim().takeIf(::keep)?.let(::add)
+        }.distinct().firstOrNull()
+        XhsPageSnapshot(isVideo, stream,
+            value.optString("description").isNotBlank() || value.optString("body").isNotBlank() ||
+                value.optJSONArray("imageUrls")?.let { it.length() } ?: 0 > 0,
+            value.optBoolean("isDetailPage"), value.optBoolean("isLoginPage"), value.optBoolean("hitLoginWall"), noteType)
+    }
+
+    fun xhsMayCaptureImageSnapshot(snapshot: XhsPageSnapshot) =
+        !snapshot.hitLoginWall && !snapshot.isLoginPage && snapshot.isDetailPage && !snapshot.isVideoPost &&
+            snapshot.hasImageOrDescription && (snapshot.noteType == "normal" || snapshot.noteType.isEmpty())
+
+    internal enum class XhsForegroundAction { IDLE, RELOAD, WAIT_VIDEO, CAPTURE_IMAGE, CAPTURE_VIDEO }
+
+    fun xhsForegroundStep(
+        sniffed: SniffedMediaResult?,
+        snapshot: XhsPageSnapshot?,
+        loginReload: Pair<Boolean, Boolean>,
+    ): Pair<Pair<Boolean, Boolean>, XhsForegroundAction> {
+        val onLogin = sniffed?.hitLoginWall == true || snapshot?.isLoginPage == true
+        if (onLogin) return true to loginReload.second to XhsForegroundAction.IDLE
+        if (loginReload.first && !loginReload.second && snapshot?.isDetailPage != true) {
+            return true to true to XhsForegroundAction.RELOAD
+        }
+        val video = sniffed?.videoStreamUrl?.takeIf(PlatformMediaSniffer::isHttpMediaUrl)
+        val action = when {
+            video != null -> XhsForegroundAction.CAPTURE_VIDEO
+            snapshot?.isVideoPost == true -> XhsForegroundAction.WAIT_VIDEO
+            snapshot != null && xhsMayCaptureImageSnapshot(snapshot) -> XhsForegroundAction.CAPTURE_IMAGE
+            else -> XhsForegroundAction.IDLE
+        }
+        return loginReload to action
+    }
 
     fun noteType(note: JSONObject): String = note.optString("type").trim().lowercase(Locale.ROOT)
 
@@ -103,10 +159,17 @@ internal object XhsPostClassifier {
                 fallbackVideos = candidates.drop(1).map(::MediaSource),
             )
         }
+        val type = noteType(note)
         DistillTrace.i("xhs_ssr_classify", mapOf(
-            "type" to noteType(note).ifBlank { "normal" },
+            "type" to type.ifBlank { "unknown" },
             "candidates" to 0, "images" to images.size, "bodyLen" to bodyLen,
         ))
+        if (type.isEmpty()) {
+            return ResolvedMedia(
+                ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT,
+                failure = MediaResolveFailure(MediaResolveError.SSR_MISSING, "小红书笔记类型未确认，需前台提取"),
+            )
+        }
         if (images.isNotEmpty() || hasSubstantialText(title, desc)) {
             return ResolvedMedia(
                 ResolvedMediaType.IMAGE_POST, title, desc,

@@ -11,7 +11,7 @@ internal const val PLATFORM_LOGIN_ERROR = "平台触发验证，点「已保存�
 
 internal enum class SocialPlatform(val label: String, val homeUrl: String, vararg val domains: String) {
     DOUYIN("抖音", "https://www.douyin.com/", "douyin.com", "iesdouyin.com"),
-    XHS("小红书", "https://www.xiaohongshu.com/", "xiaohongshu.com", "xhslink.com"),
+    XHS("小红书", "https://www.xiaohongshu.com/", "xiaohongshu.com", "xhslink.com", "xhslink.cn"),
     BILIBILI("B站", "https://www.bilibili.com/", "bilibili.com", "b23.tv"),
     YOUTUBE("YouTube", "https://www.youtube.com/", "youtube.com", "youtu.be");
 

@@ -53,15 +53,15 @@ internal open class PlatformWebViewClient(
 ) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = webUri(request.url.toString()) ?: return true
-        return uri.scheme != "https" ||
-            if (request.isForMainFrame) !platform.acceptsPage(uri) else !platform.acceptsResource(uri)
+        if (!uri.scheme.equals("http", true) && !uri.scheme.equals("https", true)) return true
+        return if (request.isForMainFrame) !platform.acceptsPage(uri) else !platform.acceptsResource(uri)
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val uri = webUri(request.url.toString())
         val destination = request.requestHeaders.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
         val mediaPath = uri?.path.orEmpty().substringAfterLast('/').substringAfterLast('.', "").lowercase()
-        val allowed = uri != null && uri.scheme == "https" && when {
+        val allowed = uri != null && (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && when {
             request.isForMainFrame -> platform.acceptsPage(uri)
             !allowMedia && (destination in setOf("video", "audio", "track") ||
                 mediaPath in setOf("mp4", "m4s", "m3u8", "webm", "flv", "mpd", "mp3")) -> false
@@ -70,7 +70,6 @@ internal open class PlatformWebViewClient(
         return if (allowed) null else blockedPlatformRequest()
     }
 }
-
 
 internal fun blockedPlatformRequest() = WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
     emptyMap(), ByteArrayInputStream(byteArrayOf()))

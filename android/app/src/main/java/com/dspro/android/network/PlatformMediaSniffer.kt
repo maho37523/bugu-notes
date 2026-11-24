@@ -8,10 +8,8 @@ import org.json.JSONObject
 
 internal data class CapturedMediaRequest(val url: String, val headers: Map<String, String>)
 
-internal data class XhsPageSnapshot(val isVideoPost: Boolean, val videoStreamUrl: String?, val hasImageOrDescription: Boolean)
-
 internal object PlatformMediaSniffer {
-    const val XHS_PAGE_SNAPSHOT_JS = """(function(){var wall=/登录后查看|请登录|验证码|滑动拼图|滑块|滑块验证|拖动验证|安全验证|请完成验证|captcha|verify|secsdk|baxia|passport/;var wallText=(document.body&&document.body.innerText||'').slice(0,8000);var hitLoginWall=wall.test(wallText);var videoEl=document.querySelector('video');var domVideo=videoEl?(videoEl.currentSrc||videoEl.src||''):'';var ogVideo=!!document.querySelector('meta[property="og:video"],meta[property^="og:video:"]');var title=(document.querySelector('meta[property="og:title"]')||{}).content||document.title||'';var description=(document.querySelector('meta[name="description"]')||{}).content||'';var body='';var images=[];var isVideoPost=ogVideo||!!videoEl;var noteType='';var videoStreamUrls=[];function ok(u){return u&&(u.indexOf('http://')===0||u.indexOf('https://')===0);}function pushCodec(arr,out){if(!arr) return;var i=0;for(;i<arr.length;i++){var it=arr[i]||{};if(it.masterUrl) out.push(it.masterUrl);var bk=it.backupUrls||[];for(var j=0;j<bk.length;j++) out.push(bk[j]);}}var videoStreamUrl='';try{var state=window.__INITIAL_STATE__;if(state&&state.note&&state.note.noteDetailMap){var ids=Object.keys(state.note.noteDetailMap);if(ids.length){var note=state.note.noteDetailMap[ids[0]].note||{};noteType=(''+(note.type||'')).toLowerCase();title=note.title||title;description=note.desc||description;body=note.desc||'';var domDesc=document.querySelector('#detail-desc,.note-content');if(domDesc&&domDesc.innerText) body=(body?body+'\n':'')+domDesc.innerText.trim();if(noteType==='normal'){isVideoPost=false;}else if(noteType==='video'){isVideoPost=true;}else{isVideoPost=isVideoPost||!!note.video;}var list=note.imageList||[];for(var k=0;k<list.length;k++){var url=list[k]&&(list[k].urlDefault||list[k].urlPre);if(url)images.push(url);}var stream=note.video&&note.video.media&&note.video.media.stream;var urls=[];if(isVideoPost&&note.video){pushCodec(stream&&stream.h264,urls);if(note.consumer&&note.consumer.originVideoKey){var key=(''+note.consumer.originVideoKey).replace(/^\\//,'');if(key) urls.push('https://sns-video-bd.xhscdn.com/'+key);}pushCodec(stream&&stream.h265,urls);}videoStreamUrls=urls.filter(function(u){return ok(u);});for(var u=0;u<videoStreamUrls.length;u++){videoStreamUrl=videoStreamUrls[u];break;}}}}catch(e){e;}if(!ok(videoStreamUrl)&&ok(domVideo)&&domVideo.indexOf('blob:')!==0) videoStreamUrl=domVideo;if(isVideoPost&&!ok(videoStreamUrl)&&videoEl){try{videoEl.muted=true;var p=videoEl.play();if(p&&p.then)p.then(function(){},function(ignored){ignored;});}catch(e){e;}}return JSON.stringify({title:title,description:description,body:body,imageUrls:images,videoStreamUrl:videoStreamUrl,videoStreamUrls:videoStreamUrls,noteType:noteType,isVideoPost:isVideoPost,wallText:wallText,hitLoginWall:hitLoginWall});})()"""
+    const val XHS_PAGE_SNAPSHOT_JS = """(function(){var wall=/登录后查看|请登录|验证码|滑动拼图|滑块|滑块验证|拖动验证|安全验证|请完成验证|captcha|verify|secsdk|baxia|passport/;var wallText=(document.body&&document.body.innerText||'').slice(0,8000);var hitLoginWall=wall.test(wallText);var path=location.pathname||'';var pageNoteId=(path.match(/(?:explore|discovery\/item)\/([0-9a-zA-Z]+)/)||[])[1]||'';var isLoginPage=/(?:^|\/)login(?:\/|$)/.test(path)||hitLoginWall;var isDetailPage=!!pageNoteId;var exploreHome=/^\/explore\/?$/.test(path);var videoEl=document.querySelector('video');var domVideo=videoEl?(videoEl.currentSrc||videoEl.src||''):'';var ogVideo=!!document.querySelector('meta[property="og:video"],meta[property^="og:video:"]');var title=(document.querySelector('meta[property="og:title"]')||{}).content||document.title||'';var description=(document.querySelector('meta[name="description"]')||{}).content||'';var body='';var images=[];var isVideoPost=ogVideo||!!videoEl;var noteType='';var videoStreamUrls=[];function ok(u){return u&&(u.indexOf('http://')===0||u.indexOf('https://')===0);}function pushCodec(arr,out){if(!arr) return;var i=0;for(;i<arr.length;i++){var it=arr[i]||{};if(it.masterUrl) out.push(it.masterUrl);var bk=it.backupUrls||[];for(var j=0;j<bk.length;j++) out.push(bk[j]);}}var videoStreamUrl='';try{var state=window.__INITIAL_STATE__;var map=state&&state.note&&state.note.noteDetailMap;var note=null;if(map){var ids=Object.keys(map);if(pageNoteId&&map[pageNoteId]){note=map[pageNoteId].note||{};}else if(!pageNoteId&&ids.length===1&&!isLoginPage&&!exploreHome){note=(map[ids[0]].note)||{};}if(note){noteType=(''+(note.type||'')).toLowerCase();title=note.title||title;description=note.desc||description;body=note.desc||'';var domDesc=document.querySelector('#detail-desc,.note-content');if(domDesc&&domDesc.innerText) body=(body?body+'\n':'')+domDesc.innerText.trim();if(noteType==='normal'){isVideoPost=false;}else if(noteType==='video'){isVideoPost=true;}else{isVideoPost=isVideoPost||!!note.video;}var list=note.imageList||[];for(var k=0;k<list.length;k++){var url=list[k]&&(list[k].urlDefault||list[k].urlPre);if(url)images.push(url);}var stream=note.video&&note.video.media&&note.video.media.stream;var urls=[];if(isVideoPost&&note.video){pushCodec(stream&&stream.h264,urls);if(note.consumer&&note.consumer.originVideoKey){var key=(''+note.consumer.originVideoKey).replace(/^\\//,'');if(key) urls.push('https://sns-video-bd.xhscdn.com/'+key);}pushCodec(stream&&stream.h265,urls);}videoStreamUrls=urls.filter(function(u){return ok(u);});for(var u=0;u<videoStreamUrls.length;u++){videoStreamUrl=videoStreamUrls[u];break;}}}}catch(e){e;}if(!ok(videoStreamUrl)&&ok(domVideo)&&domVideo.indexOf('blob:')!==0) videoStreamUrl=domVideo;if(isVideoPost&&!ok(videoStreamUrl)&&videoEl){try{videoEl.muted=true;var p=videoEl.play();if(p&&p.then)p.then(function(){},function(ignored){ignored;});}catch(e){e;}}return JSON.stringify({title:title,description:description,body:body,imageUrls:images,videoStreamUrl:videoStreamUrl,videoStreamUrls:videoStreamUrls,noteType:noteType,isVideoPost:isVideoPost,wallText:wallText,hitLoginWall:hitLoginWall,isDetailPage:isDetailPage,isLoginPage:isLoginPage});})()"""
 
     const val DOUYIN_PAGE_SNAPSHOT_JS = """(function(){var wall=/滑块|拖动验证|安全验证|请登录|验证码|请完成验证|captcha|verify|secsdk|baxia|passport|安全校验/;var wallText=(document.body&&document.body.innerText||'').slice(0,8000);var hitChallenge=wall.test(wallText);var video=document.querySelector('video');var src=video?(video.currentSrc||video.src||''):'';var state=window.__INITIAL_STATE__||window._ROUTER_DATA;try{var result=JSON.stringify({state:state,src:src,hitChallenge:hitChallenge,wallText:wallText});if(result.length<=2500000) return result;}catch(e){e;}return JSON.stringify({src:src,hitChallenge:hitChallenge,wallText:wallText});})()"""
 
@@ -19,28 +17,6 @@ internal object PlatformMediaSniffer {
 
     fun isHttpMediaUrl(url: String?): Boolean =
         !url.isNullOrBlank() && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
-
-    fun parseXhsPageSnapshot(json: String): XhsPageSnapshot? = runCatching { JSONObject(json) }.getOrNull()?.let { value ->
-        val noteType = value.optString("noteType").trim().lowercase()
-        val isVideo = when (noteType) {
-            "normal" -> false
-            "video" -> true
-            else -> value.optBoolean("isVideoPost")
-        }
-        fun keep(url: String) = isHttpMediaUrl(url) && XhsPostClassifier.isXhsVideoUrl(url)
-        val streams = buildList {
-            value.optJSONArray("videoStreamUrls")?.let { arr ->
-                for (i in 0 until arr.length()) arr.optString(i).takeIf(::keep)?.let(::add)
-            }
-            value.optString("videoStreamUrl").trim().takeIf(::keep)?.let(::add)
-        }.distinct()
-        val stream = streams.firstOrNull()
-        XhsPageSnapshot(isVideo, stream,
-            value.optString("description").isNotBlank() || value.optString("body").isNotBlank() ||
-                value.optJSONArray("imageUrls")?.length().orZero() > 0)
-    }
-
-    fun xhsMayCaptureImageSnapshot(snapshot: XhsPageSnapshot) = !snapshot.isVideoPost && snapshot.hasImageOrDescription
 
     fun logXhsForegroundIntercept(url: String, scheme: String, host: String): Boolean {
         if (!XhsPostClassifier.isXhsVideoUrl(url)) return false
@@ -121,5 +97,4 @@ internal object PlatformMediaSniffer {
     private fun undefinedToNull(raw: String): String =
         undefined.replace(raw) { match -> match.groups[1]?.value?.plus("null") ?: match.value }
 
-    private fun Int?.orZero() = this ?: 0
 }

@@ -1,15 +1,9 @@
 package com.dspro.android.ui.chaos
 
-import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebViewClient
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,13 +37,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dspro.android.media.DirectMediaPayload
 import com.dspro.android.media.PlatformMediaResolver
+import com.dspro.android.media.XhsPostClassifier
 import com.dspro.android.media.PodcastLinkResolver
 import com.dspro.android.network.GhostSnifferParser
 import com.dspro.android.network.PlatformMediaSniffer
 import com.dspro.android.network.PlatformWebViewClient
-import com.dspro.android.network.StreamKind
 import com.dspro.android.network.SocialPlatform
-import com.dspro.android.network.blockedPlatformRequest
 import com.dspro.android.network.configurePlatformWebView
 import com.dspro.android.network.destroyPlatformWebView
 import com.dspro.android.network.evaluatePlatformJavascript
@@ -92,6 +85,7 @@ internal fun ForegroundMediaExtractDialog(
     var gentleHint by remember(pageUrl) { mutableStateOf(false) }
     var timedOut by remember(pageUrl) { mutableStateOf(false) }
     var waitingForVideoStream by remember(pageUrl) { mutableStateOf(false) }
+    var xhsLoginReload by remember(pageUrl) { mutableStateOf(Pair(false, false)) }
     val pendingVideoMeta = remember(pageUrl) { AtomicReference<String?>(null) }
     fun release(rendererGone: Boolean = false) {
         val view = web ?: return
@@ -177,15 +171,22 @@ internal fun ForegroundMediaExtractDialog(
                 }
                 if (podcast == null && platform == SocialPlatform.XHS) {
                     val sniffed = GhostSnifferParser.parse(snapshot, platform, currentPage)
-                    val xhs = PlatformMediaSniffer.parseXhsPageSnapshot(snapshot)
-                    when {
-                        sniffed?.hitLoginWall == true -> Unit
-                        PlatformMediaSniffer.isHttpMediaUrl(sniffed?.videoStreamUrl) -> capture(sniffed?.videoStreamUrl, snapshot)
-                        xhs?.isVideoPost == true -> {
+                    val (reload, action) = XhsPostClassifier.xhsForegroundStep(
+                        sniffed, XhsPostClassifier.parseXhsPageSnapshot(snapshot), xhsLoginReload,
+                    )
+                    xhsLoginReload = reload
+                    when (action) {
+                        XhsPostClassifier.XhsForegroundAction.RELOAD -> {
+                            CookieManager.getInstance().flush()
+                            handler.post { view.loadUrl(pageUrl) }
+                        }
+                        XhsPostClassifier.XhsForegroundAction.CAPTURE_VIDEO ->
+                            capture(sniffed?.videoStreamUrl, snapshot)
+                        XhsPostClassifier.XhsForegroundAction.WAIT_VIDEO -> {
                             pendingVideoMeta.compareAndSet(null, snapshot); waitingForVideoStream = true
                         }
-                        xhs != null && PlatformMediaSniffer.xhsMayCaptureImageSnapshot(xhs) -> capture(pageExtractJson = snapshot)
-                        else -> Unit
+                        XhsPostClassifier.XhsForegroundAction.CAPTURE_IMAGE -> capture(pageExtractJson = snapshot)
+                        XhsPostClassifier.XhsForegroundAction.IDLE -> Unit
                     }
                 } else if (podcast == null && platform != null) {
                     val resolved = PlatformMediaResolver.pageVideoUrl(platform, currentPage, snapshot)
@@ -206,6 +207,8 @@ internal fun ForegroundMediaExtractDialog(
     }
 
     val statusBanner = when {
+        xhsLoginReload.first && platform == SocialPlatform.XHS ->
+            "请先登录小红书，登录后将自动提取作品"
         challenge -> "检测到平台验证或登录墙，请在下方划过验证，通过后将自动继续抓取"
         waitingForVideoStream -> "检测到视频，正在捕获视频流（如未播放请轻点画面）…"
         gentleHint || timedOut -> "尚未抓到视频流：可在下方点击播放，或一键从相册/文件导入本地视频"
@@ -246,64 +249,10 @@ internal fun ForegroundMediaExtractDialog(
                                     displayZoomControls = false
                                 }
                                 val policy = platform?.let { PlatformWebViewClient(it, allowMedia = true) }
-                                fun allowedPage(raw: String) = webUri(raw)?.scheme == "https" &&
-                                    PodcastLinkResolver.platformTitle(raw) == podcast
-                                view.webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                        if (webUri(request.url.toString()) == null) return true
-                                        if (!request.isForMainFrame) return false
-                                        return policy?.shouldOverrideUrlLoading(view, request) ?: !allowedPage(request.url.toString())
-                                    }
-
-                                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                        val url = request.url.toString()
-                                        if (!request.isForMainFrame && request.url.scheme.orEmpty().lowercase() in setOf("http", "https") && request.method == "GET") {
-                                            val destination = request.requestHeaders.entries.firstOrNull {
-                                                it.key.equals("Sec-Fetch-Dest", true)
-                                            }?.value
-                                            val contentType = request.requestHeaders.entries.firstOrNull {
-                                                it.key.equals("Content-Type", true)
-                                            }?.value
-                                            if (platform != null) {
-                                                val sniffed = PlatformMediaSniffer.classifyStream(
-                                                    platform, url, contentType, null, destination,
-                                                )
-                                                val scheme = request.url.scheme.orEmpty().lowercase()
-                                                if (sniffed == StreamKind.VIDEO || PlatformMediaSniffer.logXhsForegroundIntercept(
-                                                        url, scheme, request.url.host.orEmpty(),
-                                                    )) {
-                                                    capture(url, PlatformMediaSniffer.mergePendingVideoMeta(pendingVideoMeta.get(), url))
-                                                } else PlatformMediaResolver.networkVideoUrl(platform, url)
-                                                    ?.let { capture(it, PlatformMediaSniffer.mergePendingVideoMeta(pendingVideoMeta.get(), it)) }
-                                            } else {
-                                                val uri = webUri(url)
-                                                val accept = request.requestHeaders.entries.firstOrNull {
-                                                    it.key.equals("Accept", true)
-                                                }?.value.orEmpty()
-                                                if (uri != null && (destination == "audio" || PodcastLinkResolver.isAudio(uri, accept))) {
-                                                    audioRequest.compareAndSet(null, url)
-                                                }
-                                            }
-                                            return null
-                                        }
-                                        return if (policy != null) policy.shouldInterceptRequest(view, request)
-                                        else if (request.isForMainFrame && allowedPage(url)) null else blockedPlatformRequest()
-                                    }
-
-                                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { ready = false }
-                                    override fun onPageFinished(view: WebView, url: String) { ready = true }
-
-                                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                        if (request.isForMainFrame) close("页面加载失败，可以重试")
-                                    }
-
-                                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                                        finished.set(true)
-                                        release(rendererGone = true)
-                                        dismiss("平台页面已关闭，可以重试")
-                                        return true
-                                    }
-                                }
+                                view.webViewClient = foregroundExtractWebClient(
+                                    platform, podcast, policy, pendingVideoMeta, audioRequest,
+                                    ::capture, finished, ::close, ::release, dismiss,
+                                ) { ready = it }
                                 view.loadUrl(if (podcast == null) pageUrl else pageUrl.replaceFirst("http://", "https://"))
                             }
                         },

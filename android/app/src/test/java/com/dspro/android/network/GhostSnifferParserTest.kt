@@ -11,6 +11,12 @@ class GhostSnifferParserTest {
         assertEquals(SocialPlatform.DOUYIN, GhostSnifferParser.platform("https://v.douyin.com/item"))
         assertEquals(SocialPlatform.DOUYIN, GhostSnifferParser.platform("https://www.iesdouyin.com/share/item"))
         assertEquals(SocialPlatform.XHS, GhostSnifferParser.platform("https://xhslink.com/a/item"))
+        assertEquals(SocialPlatform.XHS, GhostSnifferParser.platform("https://xhslink.cn/o/4lUuSfENr5h"))
+        assertEquals(SocialPlatform.XHS, GhostSnifferParser.platform("http://xhslink.cn/o/4lUuSfENr5h"))
+        val shared = "长按复制此条消息，http://xhslink.cn/o/4lUuSfENr5h，赶紧去小红书看看吧！"
+        val link = requireNotNull(com.dspro.android.distill.GeneratedNoteText.firstUrl(shared))
+        assertEquals("http://xhslink.cn/o/4lUuSfENr5h", link)
+        assertEquals(SocialPlatform.XHS, GhostSnifferParser.platform(link))
         assertEquals(SocialPlatform.BILIBILI, GhostSnifferParser.platform("https://b23.tv/item"))
         assertNull(GhostSnifferParser.platform("https://example.org/news"))
         assertNull(GhostSnifferParser.platform("https://v.douyin.com.example.org/item"))
@@ -46,7 +52,7 @@ class GhostSnifferParserTest {
             "videoStreamUrls":["http://sns-video.xhscdn.com/primary.mp4","https://sns-video.xhscdn.com/backup.mp4"],
             "videoStreamUrl":"http://sns-video.xhscdn.com/primary.mp4"
         }"""
-        val snapshot = requireNotNull(PlatformMediaSniffer.parseXhsPageSnapshot(json))
+        val snapshot = requireNotNull(com.dspro.android.media.XhsPostClassifier.parseXhsPageSnapshot(json))
         assertTrue(snapshot.isVideoPost)
         assertEquals("http://sns-video.xhscdn.com/primary.mp4", snapshot.videoStreamUrl)
     }
