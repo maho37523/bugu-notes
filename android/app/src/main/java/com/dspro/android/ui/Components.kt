@@ -49,7 +49,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
@@ -398,24 +397,26 @@ fun MarkdownText(
 
 @Composable
 private fun MarkdownCodeBlock(block: MdBlock.Code) {
-    EditorMarkdownCodeCard(block.language.orEmpty().ifBlank { "纯文本" }, block.text)
+    EditorMarkdownCodeCard(block.language.orEmpty(), block.text)
 }
 
 @Composable
 internal fun EditorMarkdownCodeCard(language: String, code: String, modifier: Modifier = Modifier, onBodyClick: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
+    val labeled = language.isNotBlank()
     Surface(shape = PaperTokens.ShapeSm, color = codeBlockSurface(colors), border = hairlineStroke(subtleBorderColor(colors)),
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column {
-            Row(Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(language, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().padding(start = if (labeled) 12.dp else 0.dp, end = 4.dp, top = if (labeled) 4.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (labeled) Text(language, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) else Spacer(Modifier.weight(1f))
                 ActionIcon(Icons.Outlined.ContentCopy, "复制代码") { clipboard.setText(AnnotatedString(code)) }
             }
             val body = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)
-            Text(code, color = colors.onSurface, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
-                lineHeight = 19.sp, modifier = if (onBodyClick != null) body.clickable(onClick = onBodyClick) else body)
+            Text(code, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium,
+                modifier = if (onBodyClick != null) body.clickable(onClick = onBodyClick) else body)
         }
     }
 }
@@ -482,7 +483,7 @@ internal fun inlineMarkdown(
     hideMarkers: Boolean = false,
 ): AnnotatedString = buildAnnotatedString {
     val linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
-    val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, color = codeFg)
+    val codeStyle = SpanStyle(background = codeBg, color = codeFg)
     val chipStyle = SpanStyle(background = codeBg, color = accent)
     val staleStyle = SpanStyle(background = codeBg.copy(alpha = 0.35f), color = accent.copy(alpha = 0.5f))
 

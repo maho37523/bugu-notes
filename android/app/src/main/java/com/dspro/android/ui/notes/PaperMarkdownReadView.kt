@@ -86,7 +86,7 @@ internal fun PaperMarkdownReadView(
             inlineCodeFg(colors),
             colors.primary,
             colors.onSurfaceVariant,
-            colors.onSurfaceVariant.copy(alpha = 0.45f),
+            colors.onSurfaceVariant.copy(alpha = 0.4f),
         )
     }
     val segments = remember(markdown) { MarkdownSyntaxCore.splitReadSegments(markdown) }
@@ -188,7 +188,7 @@ internal fun PaperMarkdownReadView(
                             },
                     ) {
                         EditorMarkdownCodeCard(
-                            segment.language.ifBlank { "纯文本" },
+                            segment.language,
                             segment.code,
                             onBodyClick = { onEditAt(segment.startOffset) },
                         )

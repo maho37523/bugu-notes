@@ -55,7 +55,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
@@ -342,6 +341,19 @@ internal class AttachmentInsertion(
         document.edit(TextFieldValue(text, TextRange(caret)))
         return true
     }
+}
+
+internal fun insertFenceCodeBlock(value: TextFieldValue): TextFieldValue {
+    if (value.composition != null) return value
+    val start = value.selection.min; val end = value.selection.max
+    val before = value.text.substring(0, start); val after = value.text.substring(end)
+    val selected = value.text.substring(start, end); val wrap = selected.isNotEmpty()
+    val mid = if (!wrap && start > before.lastIndexOf('\n') + 1) "\n" else ""
+    val suf = if (!wrap && after.isNotEmpty()) "\n".repeat(2 - after.take(2).takeWhile { it == '\n' }.length) else ""
+    val pre = if (!wrap && before.isNotEmpty()) "\n".repeat(2 - before.takeLast(2).takeLastWhile { it == '\n' }.length) else ""
+    val ins = if (wrap) "```\n$selected\n```" else "```\n\n```"
+    val anchor = before.length + pre.length + mid.length
+    return TextFieldValue(before + pre + mid + ins + suf + after, TextRange(anchor + 4 + if (wrap) selected.length else 0))
 }
 
 private enum class EditorToolPanel { NONE, FORMAT, INSERT }
@@ -708,8 +720,8 @@ internal fun ContinuousNoteEditor(
                                         EditorTool("缩进 →", "增加缩进") { document.edit(indentLines(document.value, false)) }
                                         EditorTool("← 退格", "减少缩进") { document.edit(indentLines(document.value, true)) }
                                         EditorTool("❝", "引用", editorFocused && MarkdownParser.quotePrefix(line) != null) { format("> ") }
-                                        EditorTool("</>", "行内代码", activeSpans.any { it.item.fontFamily == FontFamily.Monospace }) { format("`", "`") }
-                                        EditorTool("```", "代码块") { insertMarkdownExample(document, "```\n\n```", block = true, caretOffset = 4) }
+                                        EditorTool("</>", "行内代码", activeSpans.any { it.item.background == inlineCodeBg(scheme) }) { format("`", "`") }
+                                        EditorTool("```", "代码块") { document.edit(insertFenceCodeBlock(document.value)) }
                                         IconButton(onClick = { showFind = true }, colors = toolbarColors) {
                                             Icon(Icons.Outlined.Search, "在笔记中查找和替换", Modifier.size(20.dp))
                                         }

@@ -9,13 +9,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.dspro.android.ui.MarkdownParser
@@ -412,6 +413,15 @@ internal class NoteLineRenderer(
     private val fenceFade: Color,
 ) {
     private val lines = HashMap<Pair<String, Boolean>, AnnotatedString>(256)
+    private val codeFenceIndent = ParagraphStyle(textIndent = TextIndent(firstLine = 12.sp, restLine = 12.sp))
+
+    private fun AnnotatedString.Builder.appendCodeFenceLine(line: String) {
+        val start = length
+        append(line)
+        if (line.isEmpty()) return
+        addStyle(SpanStyle(color = inlineCodeFg.copy(alpha = 0.88f)), start, length)
+        addStyle(codeFenceIndent, start, length)
+    }
 
     fun render(source: String, activeLineStart: Int): AnnotatedString = buildAnnotatedString {
         var offset = 0
@@ -423,18 +433,10 @@ internal class NoteLineRenderer(
                 is FenceLineRole.Open, FenceLineRole.Close -> {
                     val start = length
                     append(line)
-                    if (line.isNotEmpty()) addStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = fenceFade), start, length)
+                    if (line.isNotEmpty()) addStyle(SpanStyle(color = fenceFade), start, length)
                 }
-                FenceLineRole.Body -> {
-                    val start = length
-                    append(line)
-                    if (line.isNotEmpty()) addStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = fenceCodeBg), start, length)
-                }
-                FenceLineRole.Plain -> if (MarkdownParser.isIndentedCode(line)) {
-                    val start = length
-                    append(line)
-                    if (line.isNotEmpty()) addStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = fenceCodeBg), start, length)
-                } else {
+                FenceLineRole.Body -> appendCodeFenceLine(line)
+                FenceLineRole.Plain -> if (MarkdownParser.isIndentedCode(line)) appendCodeFenceLine(line) else {
                     val key = line to (offset == activeLineStart)
                     append(lines.getOrPut(key) { styledLine(line, key.second) })
                 }
@@ -678,7 +680,6 @@ internal fun wrapLongAsciiRuns(rendered: AnnotatedString, original: String): Tra
         if (breaks[index]) { text.append('\u200B'); backward.add(index + 1) }
         forward[index + 1] = text.length
     }
-    // Remap each style/annotation once rather than slicing every character through all spans.
     val display = buildAnnotatedString {
         append(text.toString())
         rendered.spanStyles.forEach { addStyle(it.item, forward[it.start], forward[it.end]) }

@@ -2,7 +2,8 @@ package com.dspro.android.ui.notes
 
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.dspro.android.ui.MarkdownParser
 import com.dspro.android.ui.MdBlock
 import com.dspro.android.ui.inlineCodeBg
@@ -38,6 +39,45 @@ class MarkdownSyntaxCoreTest {
         assertEquals("当当当", blocks[0].code)
         assertTrue(segments.filterIsInstance<ReadSegment.TextChunk>().any { "但当" in it.text })
         assertFalse(MarkdownSyntaxCore.isInsideFence(source, source.length))
+    }
+
+    @Test
+    fun splitReadSegmentsHandlesBareLanguageTagAndEofClose() {
+        val bare = MarkdownSyntaxCore.splitReadSegments("```\nplain body\n```")
+        val bareBlock = bare.filterIsInstance<ReadSegment.CodeBlock>().single()
+        assertEquals("", bareBlock.language)
+        assertEquals("plain body", bareBlock.code)
+        assertEquals(1, MarkdownSyntaxCore.splitReadSegments("```kotlin\nline\n```\nnext").filterIsInstance<ReadSegment.CodeBlock>().size)
+        val eof = MarkdownSyntaxCore.splitReadSegments("```\nlast\n```")
+        assertEquals("last", eof.filterIsInstance<ReadSegment.CodeBlock>().single().code)
+    }
+
+    @Test
+    fun insertFenceCodeBlockPlacesCaretOnBodyLine() {
+        val inserted = insertFenceCodeBlock(TextFieldValue("抬头\n", TextRange(3)))
+        assertTrue(inserted.text.substring(0, inserted.selection.start).endsWith("```\n"))
+        assertTrue(inserted.text.substring(inserted.selection.start).startsWith("\n```"))
+        val wrapped = insertFenceCodeBlock(TextFieldValue("x1y", TextRange(1, 2)))
+        assertEquals("x```\n1\n```y", wrapped.text)
+        assertEquals(6, wrapped.selection.start)
+    }
+
+    @Test
+    fun noteLineRendererNeverForcesMonospaceOnCode() {
+        val scheme = darkColorScheme()
+        val renderer = NoteLineRenderer(
+            accent = scheme.primary,
+            fenceCodeBg = scheme.surfaceContainerLow,
+            inlineCodeBg = inlineCodeBg(scheme),
+            inlineCodeFg = scheme.onSurface,
+            primary = scheme.primary,
+            onSurfaceVariant = scheme.onSurfaceVariant,
+            fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.4f),
+        )
+        val source = "`inline`\n```\nbody\n```"
+        val rendered = renderer.render(source, -1)
+        val monospace = rendered.spanStyles.any { it.item.fontFamily != null }
+        assertFalse(monospace)
     }
 
     @Test
@@ -126,12 +166,11 @@ class MarkdownSyntaxCoreTest {
         assertTrue('☑' in wrapped.text)
         val dangOffset = source.indexOf("但当")
         val displayAt = wrapped.offsetMapping.originalToTransformed(dangOffset)
-        val codeBgOnDang = wrapped.text.spanStyles.any { range ->
+        val fenceBgOnDang = wrapped.text.spanStyles.any { range ->
             val item = range.item
-            item.fontFamily == FontFamily.Monospace && item.background != Color.Unspecified &&
-                range.start <= displayAt && range.end > displayAt
+            item.background != Color.Unspecified && range.start <= displayAt && range.end > displayAt
         }
-        assertFalse(codeBgOnDang)
+        assertFalse(fenceBgOnDang)
         val mapping = wrapped.offsetMapping
         for (i in 0..source.length) mapping.originalToTransformed(i)
         for (i in 0..wrapped.text.length) mapping.transformedToOriginal(i)

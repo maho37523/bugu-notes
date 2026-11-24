@@ -740,7 +740,6 @@ internal class MarkdownInput(context: Context) : EditText(context) {
         val style = snapshot.style
         val accent = style.accent
         val code = style.codeBackground
-        val fenceBg = style.fenceBackground
         val fenceFade = style.fenceFadeArgb
         imageAccent = accent.toArgb()
         val selection = TextRange(selectionStart.coerceAtLeast(0), selectionEnd.coerceAtLeast(0))
@@ -839,17 +838,14 @@ internal class MarkdownInput(context: Context) : EditText(context) {
                 }
                 when (role) {
                     is FenceLineRole.Open, FenceLineRole.Close -> {
-                        span(TypefaceSpan("monospace"), offset, end)
                         span(ForegroundColorSpan(fenceFade), offset, end)
                         variants(offset, end) { hidden, add -> if (hidden) add(HiddenSyntax(), offset, end) }
                     }
                     FenceLineRole.Body -> {
-                        span(TypefaceSpan("monospace"), offset, end)
-                        span(BackgroundColorSpan(fenceBg.toArgb()), offset, end)
+                        span(ForegroundColorSpan(Color(style.textColor).copy(alpha = 0.88f).toArgb()), offset, end)
                     }
                     FenceLineRole.Plain -> if (MarkdownParser.isIndentedCode(line)) {
-                        span(TypefaceSpan("monospace"), offset, end)
-                        span(BackgroundColorSpan(fenceBg.toArgb()), offset, end)
+                        span(ForegroundColorSpan(Color(style.textColor).copy(alpha = 0.88f).toArgb()), offset, end)
                     } else {
                     val table = if (index + 1 < lines.size && Regex("^[ |:\t-]+$").matches(lines[index + 1]) && '|' in lines[index + 1]) MarkdownParser.blocks(lines.drop(index).takeWhile { it.isNotBlank() && '|' in it }.joinToString("\n")).firstOrNull() as? MdBlock.Table else null
                     if (table != null) {
@@ -896,7 +892,6 @@ internal class MarkdownInput(context: Context) : EditText(context) {
                             val style = range.item
                             if (style.fontWeight == FontWeight.Bold) styleOutsideCards(start, finish, add) { StyleSpan(Typeface.BOLD) }
                             if (style.fontStyle == FontStyle.Italic) styleOutsideCards(start, finish, add) { StyleSpan(Typeface.ITALIC) }
-                            if (style.fontFamily == FontFamily.Monospace) styleOutsideCards(start, finish, add) { TypefaceSpan("monospace") }
                             if (style.background != Color.Unspecified) styleOutsideCards(start, finish, add) { BackgroundColorSpan(style.background.toArgb()) }
                             if (style.color != Color.Unspecified) styleOutsideCards(start, finish, add) { ForegroundColorSpan(style.color.toArgb()) }
                             if (style.textDecoration == TextDecoration.LineThrough) styleOutsideCards(start, finish, add) { StrikethroughSpan() }
