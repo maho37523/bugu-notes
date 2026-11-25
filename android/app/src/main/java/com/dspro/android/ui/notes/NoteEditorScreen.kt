@@ -73,7 +73,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -211,8 +210,6 @@ internal fun NoteEditorScreen(
         isEditing = false
         focusTarget = null
     }
-    var attachmentMenu by remember(noteId, document) { mutableStateOf<AttachmentInsertion?>(null) }
-    var attachmentAnchor by remember { mutableStateOf(IntRect.Zero) }
     val chromeMetrics = remember { EditorChromeMetrics() }
     var imageCapsuleActive by remember { mutableStateOf(false) }
     var folderId by remember(noteId, newDraft, newDraftState) { mutableStateOf(if (newDraftState != null) newDraftState.folderId else newDraft?.folderId) }
@@ -903,9 +900,7 @@ internal fun NoteEditorScreen(
                         attachments = noteAttachments,
                         attachmentFiles = attachmentFiles,
                         attachmentBusy = attachmentRequest != null,
-                        attachmentMenuOpen = attachmentMenu != null,
-                        onAttachmentAnchor = { attachmentAnchor = it },
-                        onAttachmentMenu = { attachmentMenu = it },
+                        onPickAttachment = { insertion, mime -> launchAttachmentPicker(insertion, mime) },
                         onImageExport = { row ->
                             exportingAttachment = row
                             singleAttachmentExport.launch(row.name)
@@ -960,15 +955,6 @@ internal fun NoteEditorScreen(
                     Text("加载中…", color = c.subtle, fontSize = 12.sp)
                 }
             }
-        }
-        attachmentMenu?.let { insertion ->
-            AttachmentMenu(
-                anchor = attachmentAnchor.translate(-chromeMetrics.editorOrigin),
-                onDismiss = { attachmentMenu = null },
-                onAttach = { attachmentMenu = null; launchAttachmentPicker(insertion, "*/*") },
-                onPhoto = { attachmentMenu = null; launchAttachmentPicker(insertion, "image/*") },
-                modifier = Modifier.matchParentSize(),
-            )
         }
     }
 

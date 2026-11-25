@@ -1,13 +1,19 @@
 package com.dspro.android.ui.notes
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,9 +32,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
@@ -36,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import com.dspro.android.ui.Dsh
 import com.dspro.android.ui.EditorMarkdownCodeCard
+import com.dspro.android.ui.PaperTokens
+import com.dspro.android.ui.hairlineStroke
 import com.dspro.android.ui.subtleBorderColor
 
 @Composable
@@ -177,6 +185,7 @@ private fun HybridTextChunkPreview(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HybridTextChunkField(
     segment: ReadSegment.TextChunk,
@@ -215,30 +224,48 @@ private fun HybridTextChunkField(
             else -> return@LaunchedEffect
         }
     }
-    LaunchedEffect(overlaySettled) {
+    LaunchedEffect(overlaySettled, focusBody, global.selection, segment.startOffset) {
         if (!overlaySettled) return@LaunchedEffect
+        val range = MarkdownSyntaxCore.localSelectionRange(
+            global.selection.min,
+            global.selection.max,
+            segment.startOffset,
+            segment.text.length,
+        )
         focusRequester.requestFocus()
+        if (local.selection != range) local = local.copy(selection = range, composition = null)
         if (focusBody) {
             keyboard?.show()
             onFocusApplied()
         }
     }
+    val bringIntoView = remember(segment.startOffset) { BringIntoViewRequester() }
     val caret = local.selection.min
     val lineStart = local.text.lastIndexOf('\n', (caret - 1).coerceAtLeast(0)) + 1
     val transformed = remember(local.text, lineStart, caret) {
         wrapLongAsciiRuns(renderer.render(local.text, lineStart, caret), local.text)
     }
-    BasicTextField(
+    HybridSliceField(
         local,
         { next ->
             local = next
-            val merged = MarkdownSyntaxCore.mergeSliceEdit(global.text, segment.startOffset, sliceEnd, next.text)
-            onEdit(MarkdownSyntaxCore.globalSelectionFromLocal(segment.startOffset, next).copy(text = merged))
+            onEdit(
+                FenceHybridLogic.applyHybridSliceEdit(
+                    global.text,
+                    segment.startOffset,
+                    sliceEnd,
+                    next,
+                    segment.text,
+                ),
+            )
         },
-        textStyle = style,
-        cursorBrush = cursorBrush,
-        visualTransformation = VisualTransformation { transformed },
-        modifier = Modifier
+        style,
+        cursorBrush,
+        transformed,
+        bringIntoView,
+        overlaySettled,
+        local.selection.min,
+        Modifier
             .fillMaxWidth()
             .heightIn(min = 24.dp)
             .focusRequester(focusRequester)
@@ -246,6 +273,7 @@ private fun HybridTextChunkField(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HybridFenceEditor(
     segment: ReadSegment.CodeBlock,
@@ -286,32 +314,91 @@ private fun HybridFenceEditor(
             else -> return@LaunchedEffect
         }
     }
-    LaunchedEffect(overlaySettled) {
+    LaunchedEffect(overlaySettled, focusBody, global.selection, sliceStart) {
         if (!overlaySettled) return@LaunchedEffect
+        val range = MarkdownSyntaxCore.localSelectionRange(
+            global.selection.min,
+            global.selection.max,
+            sliceStart,
+            slice.length,
+        )
         focusRequester.requestFocus()
+        if (local.selection != range) local = local.copy(selection = range, composition = null)
         if (focusBody) {
             keyboard?.show()
             onFocusApplied()
         }
     }
+    val bringIntoView = remember(sliceStart) { BringIntoViewRequester() }
+    var focused by remember(sliceStart) { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
     val caret = local.selection.min
     val lineStart = local.text.lastIndexOf('\n', (caret - 1).coerceAtLeast(0)) + 1
     val transformed = remember(local.text, lineStart, caret) {
         wrapLongAsciiRuns(renderer.render(local.text, lineStart, caret), local.text)
     }
+    Surface(
+        shape = PaperTokens.ShapeSm,
+        color = scheme.surfaceContainerLow,
+        border = if (focused) BorderStroke(0.5.dp, scheme.primary.copy(alpha = 0.45f)) else hairlineStroke(subtleBorderColor(scheme)),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
+        HybridSliceField(
+            local,
+            { next ->
+                local = next
+                onEdit(
+                    FenceHybridLogic.applyHybridSliceEdit(
+                        global.text,
+                        sliceStart,
+                        sliceEnd,
+                        next,
+                        slice,
+                    ),
+                )
+            },
+            style.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            cursorBrush,
+            transformed,
+            bringIntoView,
+            overlaySettled,
+            local.selection.min,
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+                .focusRequester(focusRequester)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    onFocus(it.isFocused)
+                },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HybridSliceField(
+    local: TextFieldValue,
+    onEdit: (TextFieldValue) -> Unit,
+    style: TextStyle,
+    cursorBrush: SolidColor,
+    transformed: TransformedText,
+    bringIntoView: BringIntoViewRequester,
+    overlaySettled: Boolean,
+    caret: Int,
+    modifier: Modifier,
+) {
+    LaunchedEffect(caret, overlaySettled) {
+        if (!overlaySettled) return@LaunchedEffect
+        kotlinx.coroutines.delay(48)
+        bringIntoView.bringIntoView()
+    }
     BasicTextField(
         local,
-        { next ->
-            local = next
-            val merged = MarkdownSyntaxCore.mergeSliceEdit(global.text, sliceStart, sliceEnd, next.text)
-            onEdit(MarkdownSyntaxCore.globalSelectionFromLocal(sliceStart, next).copy(text = merged))
-        },
-        textStyle = style.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+        onEdit,
+        textStyle = style,
         cursorBrush = cursorBrush,
         visualTransformation = VisualTransformation { transformed },
-        modifier = Modifier
-            .fillMaxWidth()
-            .focusRequester(focusRequester)
-            .onFocusChanged { onFocus(it.isFocused) },
+        modifier = modifier.bringIntoViewRequester(bringIntoView),
     )
 }

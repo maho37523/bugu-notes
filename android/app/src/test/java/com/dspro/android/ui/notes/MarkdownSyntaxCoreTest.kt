@@ -298,6 +298,64 @@ class MarkdownSyntaxCoreTest {
     }
 
     @Test
+    fun codeBlockBodyEditOffsetChineseLanguageAndBodies() {
+        val doc = "```当当\n王当红都公和\n```\n"
+        val block = MarkdownSyntaxCore.splitReadSegments(doc).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val at = MarkdownSyntaxCore.codeBlockBodyEditOffset(doc, block)
+        assertTrue(doc.substring(0, at).endsWith("王当红都公和"))
+        assertTrue(doc.substring(at).startsWith("\n```"))
+        val plain = "```\nline1\nline2\n```"
+        val plainBlock = MarkdownSyntaxCore.splitReadSegments(plain).filterIsInstance<ReadSegment.CodeBlock>().single()
+        assertEquals(plain.indexOf("line2") + "line2".length, MarkdownSyntaxCore.codeBlockBodyEditOffset(plain, plainBlock))
+        val gapBody = "```\n\n```"
+        val gapBlock = MarkdownSyntaxCore.splitReadSegments(gapBody).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val gapStart = gapBody.indexOf('\n', gapBlock.startOffset) + 1
+        assertEquals(gapStart, MarkdownSyntaxCore.codeBlockBodyEditOffset(gapBody, gapBlock))
+        assertFalse(MarkdownSyntaxCore.codeBlockBodyEditOffset(gapBody, gapBlock) < gapBlock.startOffset)
+    }
+
+    @Test
+    fun safeBlockInsertOffsetEscapesClosedFences() {
+        val doc = "```当当\nbody\n```\nplain"
+        val block = MarkdownSyntaxCore.splitReadSegments(doc).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val openName = doc.indexOf("当当")
+        val body = doc.indexOf("body") + 2
+        val close = doc.indexOf("```", block.startOffset + 3)
+        listOf(openName, body, close).forEach { caret ->
+            val escaped = FenceHybridLogic.safeBlockInsertOffset(doc, caret)
+            assertTrue(escaped > block.endOffset)
+        }
+        val outside = doc.length - "plain".length
+        assertEquals(outside, FenceHybridLogic.safeBlockInsertOffset(doc, outside))
+    }
+
+    @Test
+    fun safeBlockInsertPreservesFenceWhenInsertingAttachment() {
+        val doc = "```当当\nbody\n```"
+        val caret = doc.indexOf("当当")
+        val safe = FenceHybridLogic.safeBlockInsertOffset(doc, caret)
+        val ref = "[file](attachment:test.mp4)"
+        val inserted = doc.substring(0, safe) + "\n" + ref + "\n" + doc.substring(safe)
+        assertTrue(inserted.contains("```当当\nbody\n```"))
+        assertTrue(inserted.indexOf(ref) > inserted.indexOf("```\nbody\n```"))
+    }
+
+    @Test
+    fun hybridSliceRoundTripPreservesMarkdownBytes() {
+        val source = "`当当`\n\n```当当\n王当红\n```\n\n还当"
+        val segments = MarkdownSyntaxCore.splitReadSegments(source)
+        val block = segments.filterIsInstance<ReadSegment.CodeBlock>().single()
+        val slice = MarkdownSyntaxCore.fenceMarkdownSlice(source, block)
+        val merged = MarkdownSyntaxCore.mergeSliceEdit(source, block.startOffset, block.startOffset + slice.length, slice)
+        assertEquals(source, merged)
+        val chunk = segments.filterIsInstance<ReadSegment.TextChunk>().last()
+        val chunkEnd = chunk.startOffset + chunk.text.length
+        val local = TextFieldValue(chunk.text, TextRange(chunk.text.length))
+        val onlySel = FenceHybridLogic.applyHybridSliceEdit(source, chunk.startOffset, chunkEnd, local, chunk.text)
+        assertEquals(source, onlySel.text)
+    }
+
+    @Test
     fun activeTextChunkIncludesCaretAtChunkEnd() {
         val source = "还当"
         val segments = MarkdownSyntaxCore.splitReadSegments(source)

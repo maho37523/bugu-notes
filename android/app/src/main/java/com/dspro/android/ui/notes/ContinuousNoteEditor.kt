@@ -314,8 +314,9 @@ internal class AttachmentInsertion(
         val source = document.readMarkdown()
         if (NoteAttachmentMarkdown.inlineReferences(reference).any { it.image }) {
             val blocks = NoteBlockDocument.parse(source)
+            val anchorOffset = FenceHybridLogic.safeBlockInsertOffset(source, selection.min)
             val anchor = document.blockFlowCaret
-                ?: NoteBlockDocument.textAnchorForOffset(blocks, selection.min)
+                ?: NoteBlockDocument.textAnchorForOffset(blocks, anchorOffset)
                 ?: NoteBlockDocument.defaultTextAnchor(blocks)
             if (anchor != null && (NoteBlockDocument.hasImageBlocks(source) || document.blockFlowCaret != null)) {
                 val updated = NoteBlockDocument.insertImageReference(source, anchor.first, anchor.second, reference)
@@ -327,17 +328,18 @@ internal class AttachmentInsertion(
                 return true
             }
         }
-        val before = if (selection.min == 0 || source[selection.min - 1] == '\n') "" else "\n"
+        val safeOffset = FenceHybridLogic.safeBlockInsertOffset(source, selection.min)
+        val insertAt = safeOffset
+        val before = if (insertAt == 0 || source[insertAt - 1] == '\n') "" else "\n"
         val followingBreak = when {
-            source.startsWith("\r\n", selection.max) -> 2
-            source.getOrNull(selection.max) == '\n' -> 1
+            source.startsWith("\r\n", insertAt) -> 2
+            source.getOrNull(insertAt) == '\n' -> 1
             else -> 0
         }
         val after = if (followingBreak == 0) "\n" else ""
-        val text = source.replaceRange(selection.min, selection.max, before + reference + after)
-        val caret = selection.min + before.length + reference.length + maxOf(1, followingBreak)
-        // Record the captured selection in the undo entry even if focus moved in the picker.
-        document.edit(document.value.copy(selection = selection))
+        val text = source.replaceRange(insertAt, insertAt, before + reference + after)
+        val caret = insertAt + before.length + reference.length + maxOf(1, followingBreak)
+        document.edit(document.value.copy(selection = TextRange(insertAt)))
         document.edit(TextFieldValue(text, TextRange(caret)))
         return true
     }
@@ -345,9 +347,10 @@ internal class AttachmentInsertion(
 
 internal fun insertFenceCodeBlock(value: TextFieldValue): TextFieldValue {
     if (value.composition != null) return value
-    val start = value.selection.min; val end = value.selection.max
-    val before = value.text.substring(0, start); val after = value.text.substring(end)
-    val selected = value.text.substring(start, end); val wrap = selected.isNotEmpty()
+    val field = FenceHybridLogic.applySafeInsertField(value)
+    val start = field.selection.min; val end = field.selection.max
+    val before = field.text.substring(0, start); val after = field.text.substring(end)
+    val selected = field.text.substring(start, end); val wrap = selected.isNotEmpty()
     val mid = if (!wrap && start > before.lastIndexOf('\n') + 1) "\n" else ""
     val suf = if (!wrap && after.isNotEmpty()) "\n".repeat(2 - after.take(2).takeWhile { it == '\n' }.length) else ""
     val pre = if (!wrap && before.isNotEmpty()) "\n".repeat(2 - before.takeLast(2).takeLastWhile { it == '\n' }.length) else ""
@@ -374,9 +377,7 @@ internal fun ContinuousNoteEditor(
     attachments: List<com.dspro.android.data.notes.AttachmentEntity> = emptyList(),
     attachmentFiles: com.dspro.android.data.notes.NoteAttachmentFiles? = null,
     attachmentBusy: Boolean = false,
-    attachmentMenuOpen: Boolean = false,
-    onAttachmentAnchor: (IntRect) -> Unit = {},
-    onAttachmentMenu: (AttachmentInsertion) -> Unit = {},
+    onPickAttachment: (AttachmentInsertion, String) -> Unit = { _, _ -> },
     onCollaborate: (TextFieldValue) -> Unit,
     onMarkdownGuide: () -> Unit = {},
     onDerived: () -> Unit = {},
@@ -418,6 +419,9 @@ internal fun ContinuousNoteEditor(
     LaunchedEffect(document, scroll) {
         snapshotFlow { scroll.value }.collect { document.scrollY = it }
     }
+    LaunchedEffect(isEditing) {
+        if (!isEditing) activeToolPanel = EditorToolPanel.NONE
+    }
     val scrolling by remember(scroll) { derivedStateOf { scroll.isScrollInProgress } }
     val latestScrolling by rememberUpdatedState(scrolling)
     val hasMarkdownTable = remember(markdown) { MarkdownSyntaxCore.containsMarkdownTable(markdown) }
@@ -440,14 +444,26 @@ internal fun ContinuousNoteEditor(
     SideEffect { if (isEditing && rendersRichContent) editingRichContent = true }
 
     fun format(prefix: String, suffix: String? = null) {
-        val value = document.value
+        val value = FenceHybridLogic.applySafeInsertField(document.value)
         if (value.composition != null) return
         document.edit(if (suffix == null) formatLine(value, prefix) else formatInline(value, prefix, suffix))
+        activeToolPanel = EditorToolPanel.NONE
     }
 
     fun formatLinePrefix(prefix: String, existingLength: Int?) {
-        val value = document.value
+        val value = FenceHybridLogic.applySafeInsertField(document.value)
         if (value.composition == null) document.edit(formatLine(value, prefix, existingLength))
+    }
+
+    fun insertExample(source: String, block: Boolean) {
+        insertMarkdownExample(document, source, block)
+        activeToolPanel = EditorToolPanel.NONE
+    }
+
+    fun pickAttachment(mime: String) {
+        (hostView.findFocus() as? MarkdownInput)?.finishComposition()
+        onPickAttachment(document.captureAttachment(), mime)
+        activeToolPanel = EditorToolPanel.NONE
     }
 
     val field = document.value
@@ -726,27 +742,11 @@ internal fun ContinuousNoteEditor(
                                             Icon(Icons.Outlined.Search, "在笔记中查找和替换", Modifier.size(20.dp))
                                         }
                                     } else {
-                                        IconButton(
-                                            onClick = {
-                                                (hostView.findFocus() as? MarkdownInput)?.finishComposition()
-                                                onAttachmentMenu(document.captureAttachment())
-                                            },
-                                            enabled = !attachmentBusy,
-                                            colors = if (attachmentMenuOpen) IconButtonDefaults.iconButtonColors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                                contentColor = c.onSurfaceVariant,
-                                            ) else toolbarColors,
-                                            modifier = Modifier.size(48.dp).onGloballyPositioned {
-                                                val position = it.positionInRoot()
-                                                onAttachmentAnchor(IntRect(IntOffset(position.x.roundToInt(), position.y.roundToInt()), it.size))
-                                            },
-                                        ) { Icon(Icons.Outlined.Add, "添加附件", Modifier.size(20.dp)) }
-                                        EditorTool("—", "分隔线") { insertMarkdownExample(document, "---", block = true) }
+                                        EditorTool("照片", "插入照片", onClick = { if (!attachmentBusy) pickAttachment("image/*") })
+                                        EditorTool("文件", "插入文件", onClick = { if (!attachmentBusy) pickAttachment("*/*") })
+                                        EditorTool("—", "插入分隔线") { insertExample("---", block = true) }
                                         EditorTool("[[ ]]", "插入笔记双链") { format("[[", "]]") }
                                         EditorTool("链接", "插入链接") { format("[", "](url)") }
-                                        if (wikiLinks.isNotEmpty()) {
-                                            EditorTool("打开双链", "打开笔记双链", showWikiLinks) { showWikiLinks = true }
-                                        }
                                     }
                                 }
                                 if (panel == EditorToolPanel.FORMAT) TextButton(onClick = onMarkdownGuide) {

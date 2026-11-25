@@ -80,7 +80,7 @@ internal fun MarkdownGuideSheet(onDismiss: () -> Unit, onInsert: (MarkdownExampl
 }
 
 internal fun insertMarkdownExample(document: NoteDocument, source: String, block: Boolean, caretOffset: Int = source.length) {
-    val field = document.value
+    val field = FenceHybridLogic.applySafeInsertField(document.value)
     if (field.composition != null) return
     val offset = field.selection.max
     val before = field.text.substring(0, offset)

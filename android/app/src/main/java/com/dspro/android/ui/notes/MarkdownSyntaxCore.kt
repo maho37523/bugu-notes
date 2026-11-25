@@ -378,7 +378,7 @@ internal object MarkdownSyntaxCore {
     fun codeBlockBodyEditOffset(markdown: String, block: ReadSegment.CodeBlock): Int {
         val afterOpen = markdown.indexOf('\n', block.startOffset)
         val bodyStart = if (afterOpen in block.startOffset until block.endOffset) afterOpen + 1 else block.startOffset
-        return (bodyStart + block.code.length).coerceAtMost(markdown.length)
+        return (bodyStart + block.code.length).coerceIn(bodyStart, block.endOffset)
     }
 
     fun activeTextChunkContainingCaret(segments: List<ReadSegment>, caret: Int): ReadSegment.TextChunk? =
@@ -463,9 +463,10 @@ internal object MarkdownSyntaxCore {
 }
 
 internal fun formatInline(value: TextFieldValue, prefix: String, suffix: String): TextFieldValue {
-    val source = value.text
-    var start = value.selection.min
-    var end = value.selection.max
+    val field = FenceHybridLogic.applySafeInsertField(value)
+    val source = field.text
+    var start = field.selection.min
+    var end = field.selection.max
     val emphasis = prefix == "*" || prefix == "**"
     if (emphasis) {
         while (start < end && source[start].isWhitespace()) start++
@@ -513,14 +514,15 @@ private fun matchingEmphasis(left: Int, right: Int, length: Int): Boolean =
     left == right && left in 1..3 && (left and length) != 0
 
 internal fun formatLine(value: TextFieldValue, prefix: String, existingLength: Int? = null): TextFieldValue {
-    val start = value.selection.min
-    val lineStart = value.text.lastIndexOf('\n', start - 1) + 1
-    val removing = existingLength == null && value.text.startsWith(prefix, lineStart)
+    val field = FenceHybridLogic.applySafeInsertField(value)
+    val start = field.selection.min
+    val lineStart = field.text.lastIndexOf('\n', start - 1) + 1
+    val removing = existingLength == null && field.text.startsWith(prefix, lineStart)
     val replaced = existingLength ?: if (removing) prefix.length else 0
     val inserted = if (removing) "" else prefix
-    val newText = value.text.replaceRange(lineStart, lineStart + replaced, inserted)
+    val newText = field.text.replaceRange(lineStart, lineStart + replaced, inserted)
     val shift = inserted.length - replaced
-    val selection = value.selection
+    val selection = field.selection
     return TextFieldValue(newText, TextRange(
         (selection.start + shift).coerceAtLeast(lineStart),
         (selection.end + shift).coerceAtLeast(lineStart),

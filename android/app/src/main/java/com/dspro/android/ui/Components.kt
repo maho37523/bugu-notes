@@ -486,7 +486,7 @@ internal fun inlineMarkdown(
     hideMarkers: Boolean = false,
 ): AnnotatedString = buildAnnotatedString {
     val linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
-    val codeStyle = SpanStyle(background = codeBg, color = codeFg)
+    val codeStyle = SpanStyle(background = codeBg, color = codeFg, textDecoration = TextDecoration.None)
     val chipStyle = SpanStyle(background = codeBg, color = accent)
     val staleStyle = SpanStyle(background = codeBg.copy(alpha = 0.35f), color = accent.copy(alpha = 0.5f))
 
