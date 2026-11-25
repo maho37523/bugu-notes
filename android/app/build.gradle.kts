@@ -14,8 +14,8 @@ android {
         applicationId = "com.dspro.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.9.5"
+        versionCode = 39
+        versionName = "1.0.0"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "com.dspro.android.testing.ChatGptInstrumentation"
     }

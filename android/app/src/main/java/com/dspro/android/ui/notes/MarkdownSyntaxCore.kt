@@ -203,9 +203,15 @@ internal object MarkdownSyntaxCore {
                         out.add(ReadSegment.Divider(lineStart))
                     }
                     else -> {
-                        if (chunk.isNotEmpty()) chunk.append('\n')
-                        chunk.append(line)
-                        if (chunk.length == line.length) chunkStart = lineStart
+                        if (chunk.isEmpty()) chunkStart = lineStart
+                        when {
+                            line.isNotEmpty() -> {
+                                if (chunk.isNotEmpty()) chunk.append('\n')
+                                chunk.append(line)
+                            }
+                            chunk.isEmpty() -> chunk.append('\n')
+                            else -> chunk.append('\n')
+                        }
                     }
                 }
             }
@@ -383,8 +389,7 @@ internal object MarkdownSyntaxCore {
 
     fun activeTextChunkContainingCaret(segments: List<ReadSegment>, caret: Int): ReadSegment.TextChunk? =
         segments.filterIsInstance<ReadSegment.TextChunk>().firstOrNull { chunk ->
-            chunk.text.isNotEmpty() &&
-                caret in chunk.startOffset..(chunk.startOffset + chunk.text.length)
+            caret in chunk.startOffset..(chunk.startOffset + chunk.text.length)
         }
 
     fun localSelectionRange(globalMin: Int, globalMax: Int, sliceStart: Int, localLength: Int): TextRange {
@@ -417,21 +422,12 @@ internal object MarkdownSyntaxCore {
 
     fun fenceOpenLineStartContainingCaret(text: String, caret: Int): Int? {
         if (caret < 0) return null
-        var offset = 0
-        var open: FenceOpenState? = null
-        var openStart = -1
-        text.lineSequence().forEach { line ->
-            val lineStart = offset
-            when {
-                open == null -> parseFenceOpen(line)?.let { open = it; openStart = lineStart }
-                isFenceClose(line, open!!) -> {
-                    if (caret in openStart..(lineStart + line.length)) return openStart
-                    open = null
-                }
+        for (segment in splitReadSegments(text)) {
+            if (segment is ReadSegment.CodeBlock && caret in segment.startOffset..segment.endOffset) {
+                return segment.startOffset
             }
-            offset += line.length + 1
         }
-        return if (open != null && caret >= openStart) openStart else null
+        return null
     }
 
     /** Editor fence line roles for styling without leaking code styles past the closing fence. */

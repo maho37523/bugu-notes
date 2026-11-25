@@ -38,7 +38,13 @@ internal class NoteLineRenderer(
     private fun AnnotatedString.Builder.appendRawFenceLine(line: String) {
         val start = length
         append(line)
-        if (line.isNotEmpty()) addStyle(SpanStyle(color = fenceFade), start, length)
+        if (line.isNotEmpty()) {
+            addStyle(
+                SpanStyle(color = onSurfaceVariant.copy(alpha = 0.42f), fontSize = 12.sp, fontFamily = null),
+                start,
+                length,
+            )
+        }
     }
 
     private fun AnnotatedString.Builder.appendHiddenFenceLine(line: String) {

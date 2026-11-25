@@ -370,4 +370,69 @@ class MarkdownSyntaxCoreTest {
         assertEquals(2, caret.start)
         assertEquals(2, caret.end)
     }
+
+    @Test
+    fun enterInTextBelowFenceNeverReactivatesCodeBlock() {
+        val doc = "`当当`\n\n```\n当当\n王当红\n```\n\n还当"
+        val block = MarkdownSyntaxCore.splitReadSegments(doc).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val gapAfterClose = block.endOffset + 1
+        assertNull(MarkdownSyntaxCore.fenceOpenLineStartContainingCaret(doc, gapAfterClose))
+        val trailingChunk = MarkdownSyntaxCore.activeTextChunkContainingCaret(MarkdownSyntaxCore.splitReadSegments(doc), gapAfterClose)
+        assertNotNull(trailingChunk)
+        assertTrue("还当" in trailingChunk!!.text)
+        var text = doc
+        var caret = text.length
+        repeat(3) {
+            text = text.substring(0, caret) + "\n" + text.substring(caret)
+            caret++
+            val segments = MarkdownSyntaxCore.splitReadSegments(text)
+            assertNull("enter #$it fell back into fence", MarkdownSyntaxCore.fenceOpenLineStartContainingCaret(text, caret))
+            val chunk = MarkdownSyntaxCore.activeTextChunkContainingCaret(segments, caret)
+            assertNotNull("enter #$it lost text chunk", chunk)
+            assertNull(MarkdownSyntaxCore.fenceOpenLineStartContainingCaret(text, caret - 1))
+        }
+        val topCaret = doc.indexOf("`") + 1
+        val withBreak = doc.substring(0, topCaret) + "\n" + doc.substring(topCaret)
+        val topAfter = topCaret + 1
+        assertNull(MarkdownSyntaxCore.fenceOpenLineStartContainingCaret(withBreak, topAfter))
+        assertNotNull(MarkdownSyntaxCore.activeTextChunkContainingCaret(MarkdownSyntaxCore.splitReadSegments(withBreak), topAfter))
+    }
+
+    @Test
+    fun enterAtCodeBodyEndStaysInsideFence() {
+        val doc = "```kotlin\nline\n```\n尾段"
+        val block = MarkdownSyntaxCore.splitReadSegments(doc).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val atBodyEnd = MarkdownSyntaxCore.codeBlockBodyEditOffset(doc, block)
+        val next = doc.substring(0, atBodyEnd) + "\n" + doc.substring(atBodyEnd)
+        val caret = atBodyEnd + 1
+        assertEquals(block.startOffset, MarkdownSyntaxCore.fenceOpenLineStartContainingCaret(next, caret))
+        assertNull(MarkdownSyntaxCore.activeTextChunkContainingCaret(MarkdownSyntaxCore.splitReadSegments(next), caret))
+    }
+
+    @Test
+    fun activeEditingFenceSliceSpanStyleContract() {
+        val scheme = darkColorScheme()
+        val renderer = NoteLineRenderer(
+            accent = scheme.primary,
+            fenceCodeBg = scheme.surfaceContainerLow,
+            inlineCodeBg = inlineCodeBg(scheme),
+            inlineCodeFg = scheme.onSurface,
+            primary = scheme.primary,
+            onSurfaceVariant = scheme.onSurfaceVariant,
+            fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.48f),
+        )
+        val doc = "```\nbody\n```"
+        val block = MarkdownSyntaxCore.splitReadSegments(doc).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val slice = MarkdownSyntaxCore.fenceMarkdownSlice(doc, block)
+        val caret = slice.indexOf("body") + "body".length
+        val lineStart = slice.lastIndexOf('\n', caret - 1) + 1
+        val rendered = wrapLongAsciiRuns(renderer.render(slice, lineStart, caret), slice)
+        assertTrue(rendered.text.paragraphStyles.isEmpty())
+        assertTrue(rendered.text.spanStyles.all { it.item.fontFamily == null })
+        val fenceLine = rendered.text.spanStyles.firstOrNull { range ->
+            rendered.text.text.substring(range.start, range.end.coerceAtMost(rendered.text.length)).contains("```")
+        }
+        assertNotNull(fenceLine)
+        assertEquals(12f, fenceLine!!.item.fontSize.value, 0.01f)
+    }
 }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -87,8 +86,10 @@ internal fun FenceHybridNoteBody(
             }
             if (index > 0) Spacer(Modifier.height(gap))
             when (segment) {
-                is ReadSegment.TextChunk -> if (segment.text.isNotEmpty()) {
-                    if (activeTextChunk?.startOffset == segment.startOffset) {
+                is ReadSegment.TextChunk -> {
+                    val activeText = activeTextChunk?.startOffset == segment.startOffset
+                    if (segment.text.isNotEmpty() || activeText) {
+                    if (activeText) {
                         HybridTextChunkField(
                             segment,
                             value,
@@ -103,10 +104,11 @@ internal fun FenceHybridNoteBody(
                             onFocusApplied,
                             keyboard,
                         )
-                    } else {
+                    } else if (segment.text.isNotEmpty()) {
                         HybridTextChunkPreview(segment, renderer, style) { offset ->
                             onValueChange(value.copy(selection = TextRange(offset)))
                         }
+                    }
                     }
                 }
                 is ReadSegment.TaskItem -> TaskReadRow(
@@ -224,22 +226,15 @@ private fun HybridTextChunkField(
             else -> return@LaunchedEffect
         }
     }
-    LaunchedEffect(overlaySettled, focusBody, global.selection, segment.startOffset) {
+    val bringIntoView = remember(segment.startOffset) { BringIntoViewRequester() }
+    LaunchedEffect(overlaySettled, segment.startOffset) {
         if (!overlaySettled) return@LaunchedEffect
-        val range = MarkdownSyntaxCore.localSelectionRange(
-            global.selection.min,
-            global.selection.max,
-            segment.startOffset,
-            segment.text.length,
-        )
         focusRequester.requestFocus()
-        if (local.selection != range) local = local.copy(selection = range, composition = null)
         if (focusBody) {
             keyboard?.show()
             onFocusApplied()
         }
     }
-    val bringIntoView = remember(segment.startOffset) { BringIntoViewRequester() }
     val caret = local.selection.min
     val lineStart = local.text.lastIndexOf('\n', (caret - 1).coerceAtLeast(0)) + 1
     val transformed = remember(local.text, lineStart, caret) {
@@ -267,7 +262,6 @@ private fun HybridTextChunkField(
         local.selection.min,
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 24.dp)
             .focusRequester(focusRequester)
             .onFocusChanged { onFocus(it.isFocused) },
     )
@@ -314,22 +308,15 @@ private fun HybridFenceEditor(
             else -> return@LaunchedEffect
         }
     }
-    LaunchedEffect(overlaySettled, focusBody, global.selection, sliceStart) {
+    val bringIntoView = remember(sliceStart) { BringIntoViewRequester() }
+    LaunchedEffect(overlaySettled, sliceStart) {
         if (!overlaySettled) return@LaunchedEffect
-        val range = MarkdownSyntaxCore.localSelectionRange(
-            global.selection.min,
-            global.selection.max,
-            sliceStart,
-            slice.length,
-        )
         focusRequester.requestFocus()
-        if (local.selection != range) local = local.copy(selection = range, composition = null)
         if (focusBody) {
             keyboard?.show()
             onFocusApplied()
         }
     }
-    val bringIntoView = remember(sliceStart) { BringIntoViewRequester() }
     var focused by remember(sliceStart) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     val caret = local.selection.min
@@ -365,7 +352,7 @@ private fun HybridFenceEditor(
             local.selection.min,
             Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
                 .focusRequester(focusRequester)
                 .onFocusChanged {
                     focused = it.isFocused
