@@ -139,16 +139,17 @@ internal object MarkdownSyntaxCore {
         val lines = normalized.split('\n')
         val out = ArrayList<ReadSegment>()
         var offset = 0
-        var chunk = StringBuilder()
-        var chunkStart = 0
+        var chunkStart = -1
+        var chunkEnd = -1
         var open: FenceOpenState? = null
         var codeStart = 0
         val code = StringBuilder()
 
         fun flushChunk() {
-            if (chunk.isEmpty()) return
-            out.add(ReadSegment.TextChunk(chunk.toString(), chunkStart))
-            chunk = StringBuilder()
+            if (chunkStart < 0) return
+            out.add(ReadSegment.TextChunk(normalized.substring(chunkStart, chunkEnd), chunkStart))
+            chunkStart = -1
+            chunkEnd = -1
         }
 
         lines.forEachIndexed { index, line ->
@@ -173,8 +174,8 @@ internal object MarkdownSyntaxCore {
                         ),
                     )
                     open = null
-                    chunkStart = closeEnd + if (index < lines.lastIndex) 1 else 0
-                    chunk = StringBuilder()
+                    chunkStart = -1
+                    chunkEnd = -1
                 }
                 open != null -> {
                     if (code.isNotEmpty()) code.append('\n')
@@ -203,24 +204,16 @@ internal object MarkdownSyntaxCore {
                         out.add(ReadSegment.Divider(lineStart))
                     }
                     else -> {
-                        if (chunk.isEmpty()) chunkStart = lineStart
-                        when {
-                            line.isNotEmpty() -> {
-                                if (chunk.isNotEmpty()) chunk.append('\n')
-                                chunk.append(line)
-                            }
-                            chunk.isEmpty() -> chunk.append('\n')
-                            else -> chunk.append('\n')
-                        }
+                        if (chunkStart < 0) chunkStart = lineStart
+                        chunkEnd = lineStart + line.length
                     }
                 }
             }
-            offset = lineStart + line.length + 1
+            offset = lineStart + line.length + if (index < lines.lastIndex) 1 else 0
         }
         if (open != null) {
-            chunk.clear()
             chunkStart = codeStart
-            chunk.append(normalized.substring(codeStart.coerceAtMost(normalized.length)))
+            chunkEnd = normalized.length
             flushChunk()
         } else {
             flushChunk()
@@ -376,9 +369,9 @@ internal object MarkdownSyntaxCore {
         splitReadSegments(markdown).any { it is ReadSegment.CodeBlock }
 
     fun fenceMarkdownSlice(markdown: String, block: ReadSegment.CodeBlock): String {
-        var end = block.endOffset + 1
-        if (end < markdown.length && markdown[end] == '\n') end++
-        return markdown.substring(block.startOffset, end.coerceAtMost(markdown.length))
+        val start = block.startOffset.coerceIn(0, markdown.length)
+        val end = block.endOffset.coerceIn(start, markdown.length)
+        return markdown.substring(start, end)
     }
 
     fun codeBlockBodyEditOffset(markdown: String, block: ReadSegment.CodeBlock): Int {

@@ -27,17 +27,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import com.dspro.android.ui.Dsh
 import com.dspro.android.ui.EditorMarkdownCodeCard
@@ -63,35 +58,38 @@ internal fun FenceHybridNoteBody(
     val markdown = value.text
     val colors = MaterialTheme.colorScheme
     val c = Dsh.colors
-    val haptic = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val segments = remember(markdown) { MarkdownSyntaxCore.splitReadSegments(markdown) }
+    val hybridSegments = remember(markdown) { FenceHybridLogic.splitHybridSegments(markdown) }
     val caret = value.selection.min
-    val activeFence = remember(markdown, caret) { MarkdownSyntaxCore.fenceOpenLineStartContainingCaret(markdown, caret) }
-    val activeTextChunk = remember(markdown, caret, activeFence, segments) {
-        if (activeFence != null) null
-        else MarkdownSyntaxCore.activeTextChunkContainingCaret(segments, caret)
+    val activeIdx = remember(markdown, caret, hybridSegments) {
+        FenceHybridLogic.findActiveHybridSegment(hybridSegments, caret)
     }
-    val activeSegmentKey = activeFence ?: activeTextChunk?.startOffset
-    val segmentFocus = remember(activeSegmentKey) { FocusRequester() }
-    val boundFocus = if (activeSegmentKey != null) segmentFocus else focusRequester
+    val activeKey = remember(activeIdx, hybridSegments) {
+        if (activeIdx < 0) null else when (val s = hybridSegments[activeIdx]) {
+            is HybridSegment.Prose -> "prose-${s.startOffset}"
+            is HybridSegment.CodeBlock -> "code-${s.block.startOffset}"
+        }
+    }
+    val segmentFocus = remember(activeKey) { FocusRequester() }
+    val boundFocus = if (activeKey != null) segmentFocus else focusRequester
+    val lastSeg = hybridSegments.lastOrNull()
+    val needsTailPad = lastSeg is HybridSegment.CodeBlock &&
+        (markdown.length == lastSeg.block.endOffset || markdown.getOrNull(lastSeg.block.endOffset) != '\n')
 
     Column(modifier) {
-        segments.forEachIndexed { index, segment ->
-            val prev = segments.getOrNull(index - 1)
-            val gap = when {
-                segment is ReadSegment.TaskItem && prev is ReadSegment.TaskItem -> 2.dp
-                segment is ReadSegment.TaskItem || prev is ReadSegment.TaskItem -> 6.dp
-                else -> 4.dp
-            }
+        hybridSegments.forEachIndexed { index, segment ->
+            val gap = if (index > 0) 4.dp else 0.dp
             if (index > 0) Spacer(Modifier.height(gap))
             when (segment) {
-                is ReadSegment.TextChunk -> {
-                    val activeText = activeTextChunk?.startOffset == segment.startOffset
-                    if (segment.text.isNotEmpty() || activeText) {
-                    if (activeText) {
-                        HybridTextChunkField(
-                            segment,
+                is HybridSegment.Prose -> {
+                    val slice = segment.sliceText(markdown)
+                    val active = activeIdx == index
+                    if (active) {
+                        val mergeEnd = segment.startOffset + slice.length
+                        HybridProseField(
+                            segment.startOffset,
+                            mergeEnd,
+                            slice,
                             value,
                             onEdit,
                             renderer,
@@ -104,173 +102,74 @@ internal fun FenceHybridNoteBody(
                             onFocusApplied,
                             keyboard,
                         )
-                    } else if (segment.text.isNotEmpty()) {
-                        HybridTextChunkPreview(segment, renderer, style) { offset ->
-                            onValueChange(value.copy(selection = TextRange(offset)))
-                        }
-                    }
+                    } else if (slice.isNotEmpty()) {
+                        PaperMarkdownReadView(
+                            slice,
+                            Modifier.fillMaxWidth(),
+                            onEditAt = { local -> onValueChange(value.copy(selection = TextRange(segment.startOffset + local))) },
+                            onToggleTask = { lineStart -> onToggleTask?.invoke(segment.startOffset + lineStart) },
+                        )
                     }
                 }
-                is ReadSegment.TaskItem -> TaskReadRow(
-                    segment,
-                    style,
-                    colors,
-                    renderer,
-                    haptic,
-                    onToggleTask ?: {},
-                    { offset -> onValueChange(value.copy(selection = TextRange(offset))) },
-                    { _, _ -> },
-                    { _, _ -> },
-                )
-                is ReadSegment.CodeBlock -> if (activeFence == segment.startOffset) {
-                    HybridFenceEditor(
-                        segment,
-                        value,
-                        onEdit,
-                        renderer,
-                        style,
-                        SolidColor(c.primary),
-                        boundFocus ?: segmentFocus,
-                        onFocus,
-                        overlaySettled,
-                        focusBody,
-                        onFocusApplied,
-                        keyboard,
-                    )
-                } else {
-                    EditorMarkdownCodeCard(
-                        segment.language,
-                        segment.code,
-                        onBodyClick = {
-                            val at = MarkdownSyntaxCore.codeBlockBodyEditOffset(markdown, segment)
-                            onValueChange(value.copy(selection = TextRange(at, at)))
-                        },
-                    )
-                }
-                is ReadSegment.Divider -> Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .clickable { onValueChange(value.copy(selection = TextRange(segment.startOffset))) },
-                ) {
-                    HorizontalDivider(thickness = 0.5.dp, color = subtleBorderColor(colors))
+                is HybridSegment.CodeBlock -> {
+                    val block = segment.block
+                    val active = activeIdx == index
+                    if (active) {
+                        HybridFenceEditor(
+                            block,
+                            value,
+                            onEdit,
+                            renderer,
+                            style,
+                            SolidColor(c.primary),
+                            boundFocus ?: segmentFocus,
+                            onFocus,
+                            overlaySettled,
+                            focusBody,
+                            onFocusApplied,
+                            keyboard,
+                        )
+                    } else {
+                        EditorMarkdownCodeCard(
+                            block.language,
+                            block.code,
+                            onBodyClick = {
+                                val at = MarkdownSyntaxCore.codeBlockBodyEditOffset(markdown, block)
+                                onValueChange(value.copy(selection = TextRange(at, at)))
+                            },
+                        )
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun HybridTextChunkPreview(
-    segment: ReadSegment.TextChunk,
-    renderer: NoteLineRenderer,
-    style: TextStyle,
-    onSelect: (Int) -> Unit,
-) {
-    var layout by remember(segment.text) { mutableStateOf<TextLayoutResult?>(null) }
-    val styleKey = remember(style) { listOf(style.color, style.fontSize, style.fontFamily, style.lineHeight, style.fontWeight) }
-    val read = remember(segment.text, renderer, styleKey) {
-        wrapLongAsciiRuns(renderer.render(segment.text, -1), segment.text)
-    }
-    Text(
-        read.text,
-        Modifier
-            .fillMaxWidth()
-            .pointerInput(segment) {
-                detectTapGestures {
-                    val display = layout?.getOffsetForPosition(it)?.coerceAtLeast(0) ?: 0
-                    onSelect(segment.startOffset + read.offsetMapping.transformedToOriginal(display))
-                }
-            },
-        style = style,
-        onTextLayout = { layout = it },
-    )
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun HybridTextChunkField(
-    segment: ReadSegment.TextChunk,
-    global: TextFieldValue,
-    onEdit: (TextFieldValue) -> Unit,
-    renderer: NoteLineRenderer,
-    style: TextStyle,
-    cursorBrush: SolidColor,
-    focusRequester: FocusRequester,
-    onFocus: (Boolean) -> Unit,
-    overlaySettled: Boolean,
-    focusBody: Boolean,
-    onFocusApplied: () -> Unit,
-    keyboard: SoftwareKeyboardController?,
-) {
-    val sliceEnd = segment.startOffset + segment.text.length
-    var local by remember(segment.startOffset) {
-        val range = MarkdownSyntaxCore.localSelectionRange(
-            global.selection.min,
-            global.selection.max,
-            segment.startOffset,
-            segment.text.length,
-        )
-        mutableStateOf(TextFieldValue(segment.text, range))
-    }
-    LaunchedEffect(global.text, global.selection, segment.text) {
-        val range = MarkdownSyntaxCore.localSelectionRange(
-            global.selection.min,
-            global.selection.max,
-            segment.startOffset,
-            segment.text.length,
-        )
-        local = when {
-            local.text != segment.text -> TextFieldValue(segment.text, range)
-            local.selection != range -> local.copy(selection = range, composition = null)
-            else -> return@LaunchedEffect
-        }
-    }
-    val bringIntoView = remember(segment.startOffset) { BringIntoViewRequester() }
-    LaunchedEffect(overlaySettled, segment.startOffset) {
-        if (!overlaySettled) return@LaunchedEffect
-        focusRequester.requestFocus()
-        if (focusBody) {
-            keyboard?.show()
-            onFocusApplied()
-        }
-    }
-    val caret = local.selection.min
-    val lineStart = local.text.lastIndexOf('\n', (caret - 1).coerceAtLeast(0)) + 1
-    val transformed = remember(local.text, lineStart, caret) {
-        wrapLongAsciiRuns(renderer.render(local.text, lineStart, caret), local.text)
-    }
-    HybridSliceField(
-        local,
-        { next ->
-            local = next
-            onEdit(
-                FenceHybridLogic.applyHybridSliceEdit(
-                    global.text,
-                    segment.startOffset,
-                    sliceEnd,
-                    next,
-                    segment.text,
-                ),
+        if (needsTailPad) {
+            Spacer(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .pointerInput(markdown) {
+                        detectTapGestures {
+                            val block = (lastSeg as HybridSegment.CodeBlock).block
+                            val patched = if (markdown.length <= block.endOffset) {
+                                markdown + "\n"
+                            } else {
+                                markdown.substring(0, block.endOffset + 1) + "\n" + markdown.substring(block.endOffset + 1)
+                            }
+                            val pos = (block.endOffset + 1).coerceAtMost(patched.length)
+                            onValueChange(value.copy(text = patched, selection = TextRange(pos)))
+                        }
+                    },
             )
-        },
-        style,
-        cursorBrush,
-        transformed,
-        bringIntoView,
-        overlaySettled,
-        local.selection.min,
-        Modifier
-            .fillMaxWidth()
-            .focusRequester(focusRequester)
-            .onFocusChanged { onFocus(it.isFocused) },
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HybridFenceEditor(
-    segment: ReadSegment.CodeBlock,
+private fun HybridProseField(
+    sliceStart: Int,
+    sliceEnd: Int,
+    slice: String,
     global: TextFieldValue,
     onEdit: (TextFieldValue) -> Unit,
     renderer: NoteLineRenderer,
@@ -283,9 +182,6 @@ private fun HybridFenceEditor(
     onFocusApplied: () -> Unit,
     keyboard: SoftwareKeyboardController?,
 ) {
-    val slice = remember(global.text, segment) { MarkdownSyntaxCore.fenceMarkdownSlice(global.text, segment) }
-    val sliceStart = segment.startOffset
-    val sliceEnd = sliceStart + slice.length
     var local by remember(sliceStart) {
         val range = MarkdownSyntaxCore.localSelectionRange(
             global.selection.min,
@@ -304,11 +200,90 @@ private fun HybridFenceEditor(
         )
         local = when {
             local.text != slice -> TextFieldValue(slice, range)
-            local.selection != range -> local.copy(selection = range, composition = null)
+            local.composition == null && local.selection != range -> local.copy(selection = range)
             else -> return@LaunchedEffect
         }
     }
+    LaunchedEffect(overlaySettled, sliceStart) {
+        if (!overlaySettled) return@LaunchedEffect
+        focusRequester.requestFocus()
+        if (focusBody) {
+            keyboard?.show()
+            onFocusApplied()
+        }
+    }
+    val caret = local.selection.min
+    val lineStart = if (caret <= 0) 0 else local.text.lastIndexOf('\n', (caret - 1).coerceAtMost(local.text.length - 1)) + 1
+    val transformed = remember(local.text, lineStart, caret) {
+        wrapLongAsciiRuns(renderer.render(local.text, lineStart, caret), local.text)
+    }
     val bringIntoView = remember(sliceStart) { BringIntoViewRequester() }
+    HybridSliceField(
+        local,
+        { next ->
+            local = next
+            onEdit(
+                FenceHybridLogic.applyHybridSliceEdit(
+                    global.text,
+                    sliceStart,
+                    sliceEnd,
+                    next,
+                    slice,
+                ),
+            )
+        },
+        style,
+        cursorBrush,
+        transformed,
+        bringIntoView,
+        Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .onFocusChanged { onFocus(it.isFocused) },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HybridFenceEditor(
+    block: ReadSegment.CodeBlock,
+    global: TextFieldValue,
+    onEdit: (TextFieldValue) -> Unit,
+    renderer: NoteLineRenderer,
+    style: TextStyle,
+    cursorBrush: SolidColor,
+    focusRequester: FocusRequester,
+    onFocus: (Boolean) -> Unit,
+    overlaySettled: Boolean,
+    focusBody: Boolean,
+    onFocusApplied: () -> Unit,
+    keyboard: SoftwareKeyboardController?,
+) {
+    val slice = remember(global.text, block) { MarkdownSyntaxCore.fenceMarkdownSlice(global.text, block) }
+    val sliceStart = block.startOffset
+    val sliceEnd = block.endOffset
+    var local by remember(sliceStart) {
+        val range = MarkdownSyntaxCore.localSelectionRange(
+            global.selection.min,
+            global.selection.max,
+            sliceStart,
+            slice.length,
+        )
+        mutableStateOf(TextFieldValue(slice, range))
+    }
+    LaunchedEffect(global.text, global.selection, slice) {
+        val range = MarkdownSyntaxCore.localSelectionRange(
+            global.selection.min,
+            global.selection.max,
+            sliceStart,
+            slice.length,
+        )
+        local = when {
+            local.text != slice -> TextFieldValue(slice, range)
+            local.composition == null && local.selection != range -> local.copy(selection = range)
+            else -> return@LaunchedEffect
+        }
+    }
     LaunchedEffect(overlaySettled, sliceStart) {
         if (!overlaySettled) return@LaunchedEffect
         focusRequester.requestFocus()
@@ -320,10 +295,11 @@ private fun HybridFenceEditor(
     var focused by remember(sliceStart) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     val caret = local.selection.min
-    val lineStart = local.text.lastIndexOf('\n', (caret - 1).coerceAtLeast(0)) + 1
+    val lineStart = if (caret <= 0) 0 else local.text.lastIndexOf('\n', (caret - 1).coerceAtMost(local.text.length - 1)) + 1
     val transformed = remember(local.text, lineStart, caret) {
         wrapLongAsciiRuns(renderer.render(local.text, lineStart, caret), local.text)
     }
+    val bringIntoView = remember(sliceStart) { BringIntoViewRequester() }
     Surface(
         shape = PaperTokens.ShapeSm,
         color = scheme.surfaceContainerLow,
@@ -348,8 +324,6 @@ private fun HybridFenceEditor(
             cursorBrush,
             transformed,
             bringIntoView,
-            overlaySettled,
-            local.selection.min,
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -371,15 +345,8 @@ private fun HybridSliceField(
     cursorBrush: SolidColor,
     transformed: TransformedText,
     bringIntoView: BringIntoViewRequester,
-    overlaySettled: Boolean,
-    caret: Int,
     modifier: Modifier,
 ) {
-    LaunchedEffect(caret, overlaySettled) {
-        if (!overlaySettled) return@LaunchedEffect
-        kotlinx.coroutines.delay(48)
-        bringIntoView.bringIntoView()
-    }
     BasicTextField(
         local,
         onEdit,

@@ -323,7 +323,8 @@ class MarkdownSyntaxCoreTest {
         val close = doc.indexOf("```", block.startOffset + 3)
         listOf(openName, body, close).forEach { caret ->
             val escaped = FenceHybridLogic.safeBlockInsertOffset(doc, caret)
-            assertTrue(escaped > block.endOffset)
+            assertTrue(escaped >= block.endOffset)
+            assertTrue(escaped <= doc.length)
         }
         val outside = doc.length - "plain".length
         assertEquals(outside, FenceHybridLogic.safeBlockInsertOffset(doc, outside))
@@ -434,5 +435,187 @@ class MarkdownSyntaxCoreTest {
         }
         assertNotNull(fenceLine)
         assertEquals(12f, fenceLine!!.item.fontSize.value, 0.01f)
+    }
+
+    @Test
+    fun splitReadSegmentsTextChunkMatchesSliceBytes() {
+        val samples = listOf(
+            "leading\n\nprose\n\n```\nblock\n```\n\ntail\n",
+            "- [ ] 买菜\n\n```a\n1\n```\n\nfoo",
+            "---\n\n\nafter divider",
+            "only prose\n\nwith gaps",
+            "trailing nl\n",
+        )
+        for (raw in samples) {
+            val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+            for (chunk in MarkdownSyntaxCore.splitReadSegments(normalized).filterIsInstance<ReadSegment.TextChunk>()) {
+                val slice = normalized.substring(chunk.startOffset, chunk.startOffset + chunk.text.length)
+                assertEquals("chunk @" + chunk.startOffset, chunk.text, slice)
+            }
+        }
+    }
+
+    @Test
+    fun splitHybridSegmentsExactPartitionInvariants() {
+        val samples = listOf(
+            "`当当`\n\n```当当\n王当红\n```\n\n还当",
+            "```a\nb\n```\n还当",
+            "```a\n1\n```\n\n```b\n2\n```",
+            "front\n```k\nx\n```back",
+            "top\n\n```\nc\n```",
+        )
+        for (markdown in samples) {
+            val segments = FenceHybridLogic.splitHybridSegments(markdown)
+            assertTrue(segments.isNotEmpty())
+            var covered = 0
+            for (i in segments.indices) {
+                val seg = segments[i]
+                when (seg) {
+                    is HybridSegment.Prose -> {
+                        val text = seg.sliceText(markdown)
+                        assertEquals(markdown.substring(seg.startOffset, seg.endOffset), text)
+                        if (text.isNotEmpty()) covered += text.length
+                    }
+                    is HybridSegment.CodeBlock -> {
+                        val block = seg.block
+                        val text = MarkdownSyntaxCore.fenceMarkdownSlice(markdown, block)
+                        assertEquals(markdown.substring(block.startOffset, block.endOffset), text)
+                        covered += text.length
+                    }
+                }
+                if (i > 0) {
+                    val prev = segments[i - 1]
+                    val prevEnd = when (prev) {
+                        is HybridSegment.Prose -> prev.endOffset
+                        is HybridSegment.CodeBlock -> prev.block.endOffset
+                    }
+                    val nextStart = when (seg) {
+                        is HybridSegment.Prose -> seg.startOffset
+                        is HybridSegment.CodeBlock -> seg.block.startOffset
+                    }
+                    assertEquals(prevEnd + 1, nextStart)
+                    assertEquals('\n', markdown[prevEnd])
+                }
+            }
+        }
+        val doc = "`当当`\n\n```当当\n王当红\n```\n\n还当"
+        val spec = FenceHybridLogic.splitHybridSegments(doc)
+        assertEquals(3, spec.size)
+        val p0 = spec[0] as HybridSegment.Prose
+        val c1 = spec[1] as HybridSegment.CodeBlock
+        val p2 = spec[2] as HybridSegment.Prose
+        assertEquals("`当当`\n", p0.sliceText(doc))
+        assertEquals(6, c1.block.startOffset)
+        assertEquals(19, c1.block.endOffset)
+        assertEquals("\n还当", p2.sliceText(doc))
+    }
+
+    @Test
+    fun applyHybridSliceEditMapsCaretToGlobalProseTail() {
+        val text = "`当当`\n\n```当当\n王当红\n```\n\n还当"
+        val prose = FenceHybridLogic.splitHybridSegments(text)[2] as HybridSegment.Prose
+        val slice = prose.sliceText(text)
+        val localNext = TextFieldValue(slice + "\n", TextRange(slice.length + 1))
+        val merged = FenceHybridLogic.applyHybridSliceEdit(
+            text,
+            prose.startOffset,
+            prose.startOffset + slice.length,
+            localNext,
+            slice,
+        )
+        assertEquals(prose.startOffset + localNext.selection.start, merged.selection.min)
+        assertEquals(text.length + 1, merged.text.length)
+    }
+
+    @Test
+    fun proseBelowFenceFiveEntersNeverJumpBackToCodeBlock() {
+        var text = "`当当`\n\n```当当\n王当红\n```\n\n还当"
+        var caret = text.length
+        repeat(5) {
+            val hybrid = FenceHybridLogic.splitHybridSegments(text)
+            val active = FenceHybridLogic.findActiveHybridSegment(hybrid, caret)
+            require(active >= 0)
+            val prose = hybrid[active] as HybridSegment.Prose
+            val slice = prose.sliceText(text)
+            val mergeEnd = prose.startOffset + slice.length
+            assertEquals(slice, text.substring(prose.startOffset, mergeEnd))
+            val localCaret = MarkdownSyntaxCore.localSelectionRange(caret, caret, prose.startOffset, slice.length)
+            val local = TextFieldValue(slice, localCaret)
+            val localNext = TextFieldValue(
+                slice.substring(0, local.selection.start) + '\n' + slice.substring(local.selection.end),
+                TextRange(local.selection.start + 1),
+            )
+            val merged = FenceHybridLogic.applyHybridSliceEdit(
+                text,
+                prose.startOffset,
+                mergeEnd,
+                localNext,
+                slice,
+            )
+            val nextLen = text.length + 1
+            assertEquals(nextLen, merged.text.length)
+            text = merged.text
+            caret = merged.selection.min
+            val hybridNext = FenceHybridLogic.splitHybridSegments(text)
+            val activeNext = FenceHybridLogic.findActiveHybridSegment(hybridNext, caret)
+            assertTrue(hybridNext[activeNext] is HybridSegment.Prose)
+            val proseNext = hybridNext[activeNext] as HybridSegment.Prose
+            val sliceNext = proseNext.sliceText(text)
+            assertEquals(sliceNext, localNext.text)
+            val range = MarkdownSyntaxCore.localSelectionRange(caret, caret, proseNext.startOffset, sliceNext.length)
+            assertEquals(TextRange(sliceNext.length), range)
+        }
+    }
+
+    @Test
+    fun enterInsideCodeBlockAndAfterCloseFence() {
+        val bodyDoc = "```kotlin\nline\n```\n尾"
+        val block = MarkdownSyntaxCore.splitReadSegments(bodyDoc).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val slice = MarkdownSyntaxCore.fenceMarkdownSlice(bodyDoc, block)
+        val bodyEnd = slice.indexOf("line") + "line".length
+        val localBody = TextFieldValue(slice, TextRange(bodyEnd))
+        val localNext = TextFieldValue(
+            slice.substring(0, bodyEnd) + '\n' + slice.substring(bodyEnd),
+            TextRange(bodyEnd + 1),
+        )
+        val mergedBody = FenceHybridLogic.applyHybridSliceEdit(
+            bodyDoc,
+            block.startOffset,
+            block.endOffset,
+            localNext,
+            slice,
+        )
+        val blockNext = MarkdownSyntaxCore.splitReadSegments(mergedBody.text).filterIsInstance<ReadSegment.CodeBlock>().single()
+        assertEquals(block.startOffset, blockNext.startOffset)
+        assertTrue(MarkdownSyntaxCore.fenceMarkdownSlice(mergedBody.text, blockNext).contains("line\n"))
+        assertFalse(MarkdownSyntaxCore.fenceMarkdownSlice(mergedBody.text, blockNext).endsWith("\n\n"))
+
+        val closeDoc = "```\na\n```\n后"
+        val closeBlock = MarkdownSyntaxCore.splitReadSegments(closeDoc).filterIsInstance<ReadSegment.CodeBlock>().single()
+        val closeSlice = MarkdownSyntaxCore.fenceMarkdownSlice(closeDoc, closeBlock)
+        val atClose = closeSlice.length
+        val localClose = TextFieldValue(closeSlice, TextRange(atClose))
+        val localCloseNext = TextFieldValue(closeSlice + "\n", TextRange(atClose + 1))
+        val afterClose = FenceHybridLogic.applyHybridSliceEdit(
+            closeDoc,
+            closeBlock.startOffset,
+            closeBlock.endOffset,
+            localCloseNext,
+            closeSlice,
+        )
+        val hybrid = FenceHybridLogic.splitHybridSegments(afterClose.text)
+        val proseIdx = FenceHybridLogic.findActiveHybridSegment(hybrid, afterClose.selection.min)
+        assertTrue(hybrid[proseIdx] is HybridSegment.Prose)
+    }
+
+    @Test
+    fun todoProseBesideCodeBlockIsEditable() {
+        val doc = "```a\nb\n```\n\n- [ ] 买菜"
+        val caret = doc.indexOf("买菜") + "买菜".length
+        val hybrid = FenceHybridLogic.splitHybridSegments(doc)
+        val idx = FenceHybridLogic.findActiveHybridSegment(hybrid, caret)
+        assertTrue(idx >= 0)
+        assertTrue(hybrid[idx] is HybridSegment.Prose)
+        assertTrue((hybrid[idx] as HybridSegment.Prose).sliceText(doc).contains("买菜"))
     }
 }
