@@ -199,14 +199,11 @@ internal fun DshApp(
     var screen by remember { mutableStateOf(Screen.Library) }
     var chaosMode by rememberSaveable { mutableStateOf(false) }
     var batchSelection by remember { mutableStateOf(BatchSelection()) }
-    var visibleBatchIds by remember { mutableStateOf(emptySet<String>()) }
-    var visibleBatchChatIds by remember { mutableStateOf(emptySet<Long>()) }
+    val visibleRegistry = remember { BatchVisibleRegistry() }
     var batchMove by remember { mutableStateOf<Pair<Boolean, BatchSelection>?>(null) }
     val trashSnackbar = remember { SnackbarHostState() }
     LaunchedEffect(screen, chaosMode, activeProjectId) {
         batchSelection = batchSelection.exit()
-        visibleBatchIds = emptySet()
-        visibleBatchChatIds = emptySet()
     }
     val librarySection = when (screen) {
         Screen.Archive -> LibrarySection.Archive
@@ -846,8 +843,6 @@ internal fun DshApp(
 
     fun returnToMainWorkspace() = workspaceChange {
         batchSelection = batchSelection.exit()
-        visibleBatchIds = emptySet()
-        visibleBatchChatIds = emptySet()
         archiveFolderId = null
         screen = Screen.Library
         scope.launch { drawerState.close() }
@@ -1874,6 +1869,8 @@ internal fun DshApp(
     val libraryStateHolder = rememberSaveableStateHolder()
     val mainContent: @Composable (() -> Unit) -> Unit = { openDrawer ->
         val showChaos = screen == Screen.Library && chaosMode
+        val activeBatchPane = workspacePaneFor(chaosMode, screen)
+        val activeVisible = visibleRegistry.itemsFor(activeBatchPane)
         val openSearch = {
             workspaceChange { searchType = null; searchTag = null; screen = Screen.Search }
             Unit
@@ -1884,27 +1881,25 @@ internal fun DshApp(
                     chaosMode,
                     {
                         chaosMode = it
-                        visibleBatchIds = emptySet()
-                        visibleBatchChatIds = emptySet()
                         batchSelection = batchSelection.exit()
                     },
                     openDrawer,
                     openSearch,
                     batchSelection,
-                    visibleBatchIds,
-                    visibleBatchChatIds,
+                    activeVisible.notes,
+                    activeVisible.chats,
                     { batchSelection = batchSelection.exit() },
-                    { batchSelection = batchSelection.toggleAll(visibleBatchIds, visibleBatchChatIds) },
+                    { batchSelection = batchSelection.toggleAll(activeVisible.notes, activeVisible.chats) },
                     { keyboard?.hide(); batchSelection = batchSelection.enter() },
                 )
             } else if (chatLoaded && screen == Screen.Archive) {
                 if (batchSelection.active) {
                     SelectionTopBar(
                         batchSelection,
-                        visibleBatchIds,
-                        visibleBatchChatIds,
+                        activeVisible.notes,
+                        activeVisible.chats,
                         { batchSelection = batchSelection.exit() },
-                        { batchSelection = batchSelection.toggleAll(visibleBatchIds, visibleBatchChatIds) },
+                        { batchSelection = batchSelection.toggleAll(activeVisible.notes, activeVisible.chats) },
                     )
                 } else {
                     WorkspaceToolTopBar("归档 · $projectLabel", onBack = ::returnToMainWorkspace) {
@@ -1970,8 +1965,7 @@ internal fun DshApp(
                                     onEnterSelection = { batchSelection = batchSelection.enter(noteId = it) },
                                     onToggleSelected = { batchSelection = batchSelection.toggleNote(it) },
                                     onVisibleNotes = {
-                                        visibleBatchIds = it
-                                        batchSelection = batchSelection.retainVisible(it)
+                                        batchSelection = visibleRegistry.reportAndRetain("chaos", activeBatchPane, it, selection = batchSelection)
                                     },
                                     onPromote = { batchMove = true to BatchSelection(noteIds = setOf(it)) },
                                     onTrash = { trashNotes(setOf(it)) },
@@ -2086,9 +2080,11 @@ internal fun DshApp(
                             onToggleSelected = { batchSelection = batchSelection.toggleNote(it) },
                             onToggleChat = { batchSelection = batchSelection.toggleChat(it) },
                             onVisibleItems = { notes, chats ->
-                                visibleBatchIds = notes
-                                visibleBatchChatIds = chats
-                                batchSelection = batchSelection.retainVisible(notes, chats)
+                                when (librarySection) {
+                                    LibrarySection.Library -> batchSelection = visibleRegistry.reportAndRetain("library", activeBatchPane, notes, chats, batchSelection)
+                                    LibrarySection.Archive -> batchSelection = visibleRegistry.reportAndRetain("archive", activeBatchPane, notes, chats, batchSelection)
+                                    LibrarySection.Trash -> Unit
+                                }
                             },
                             batchBar = {
                                 if (librarySection == LibrarySection.Archive) {
