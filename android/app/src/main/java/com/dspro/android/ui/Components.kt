@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -405,8 +407,11 @@ internal fun EditorMarkdownCodeCard(language: String, code: String, modifier: Mo
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val labeled = language.isNotBlank()
-    Surface(shape = PaperTokens.ShapeSm, color = codeBlockSurface(colors), border = hairlineStroke(subtleBorderColor(colors)),
-        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val body = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)
+    val surface = modifier.fillMaxWidth().padding(vertical = 4.dp).then(
+        if (onBodyClick != null) Modifier.pointerInput(onBodyClick) { detectTapGestures { onBodyClick() } } else Modifier,
+    )
+    Surface(shape = PaperTokens.ShapeSm, color = codeBlockSurface(colors), border = hairlineStroke(subtleBorderColor(colors)), modifier = surface) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start = if (labeled) 12.dp else 0.dp, end = 4.dp, top = if (labeled) 4.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -414,9 +419,7 @@ internal fun EditorMarkdownCodeCard(language: String, code: String, modifier: Mo
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) else Spacer(Modifier.weight(1f))
                 ActionIcon(Icons.Outlined.ContentCopy, "复制代码") { clipboard.setText(AnnotatedString(code)) }
             }
-            val body = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)
-            Text(code, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium,
-                modifier = if (onBodyClick != null) body.clickable(onClick = onBodyClick) else body)
+            Text(code, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = body)
         }
     }
 }

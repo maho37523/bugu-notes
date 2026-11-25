@@ -65,16 +65,39 @@ internal fun ComposeNoteBody(
                     },
                 )
             }
+        } else if (MarkdownSyntaxCore.hasFencedCodeBlocks(markdown)) {
+            val field = document.value
+            FenceHybridNoteBody(
+                field,
+                onValueChange = { next -> document.edit(next, typing = false) },
+                onEdit = { next ->
+                    val current = document.value
+                    val edited = if (current.text == next.text) next else automaticEdit(current, next)
+                    document.edit(edited, typing = edited == next)
+                },
+                renderer,
+                style,
+                inputModifier,
+                focusBody,
+                onFocusApplied,
+                onFocus,
+                onToggleTask = { lineStart ->
+                    MarkdownSyntaxCore.toggleTaskAtOffset(markdown, lineStart)?.let { updated ->
+                        document.edit(TextFieldValue(updated, TextRange(lineStart.coerceAtMost(updated.length))), typing = false)
+                    }
+                },
+                overlaySettled,
+            )
         } else {
-            val read = remember(markdown, renderer) { wrapLongAsciiRuns(renderer.render(markdown, -1), markdown) }
             var layout by remember(markdown, isEditing) { mutableStateOf<TextLayoutResult?>(null) }
             val focus = remember { FocusRequester() }
             val keyboard = LocalSoftwareKeyboardController.current
             val field = document.value
             var focused by remember { mutableStateOf(false) }
+            val caret = if (focused) field.selection.min else -1
             val lineStart = if (focused) markdown.lastIndexOf('\n', field.selection.min - 1) + 1 else -1
-            val transformed = remember(markdown, renderer, lineStart, read) {
-                if (lineStart == -1) read else wrapLongAsciiRuns(renderer.render(markdown, lineStart), markdown)
+            val transformed = remember(markdown, renderer, lineStart, caret) {
+                wrapLongAsciiRuns(renderer.render(markdown, lineStart, caret), markdown)
             }
             val transformation = remember(transformed) { VisualTransformation { transformed } }
             val measurer = rememberTextMeasurer()

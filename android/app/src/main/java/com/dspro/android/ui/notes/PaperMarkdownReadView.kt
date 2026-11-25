@@ -178,6 +178,9 @@ internal fun PaperMarkdownReadView(
                 )
                 is ReadSegment.CodeBlock -> {
                     val bottomPad = with(density) { 4.dp.toPx() }
+                    val editOffset = remember(segment, markdown) {
+                        MarkdownSyntaxCore.codeBlockBodyEditOffset(markdown, segment)
+                    }
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -190,7 +193,7 @@ internal fun PaperMarkdownReadView(
                         EditorMarkdownCodeCard(
                             segment.language,
                             segment.code,
-                            onBodyClick = { onEditAt(segment.startOffset) },
+                            onBodyClick = { onEditAt(editOffset) },
                         )
                     }
                 }

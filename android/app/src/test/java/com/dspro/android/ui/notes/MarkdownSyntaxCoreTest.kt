@@ -147,6 +147,28 @@ class MarkdownSyntaxCoreTest {
     }
 
     @Test
+    fun noteLineRendererFoldsFencesUntilCaretEntersBlock() {
+        val scheme = darkColorScheme()
+        val renderer = NoteLineRenderer(
+            accent = scheme.primary,
+            fenceCodeBg = scheme.surfaceContainerLow,
+            inlineCodeBg = inlineCodeBg(scheme),
+            inlineCodeFg = scheme.onSurface,
+            primary = scheme.primary,
+            onSurfaceVariant = scheme.onSurfaceVariant,
+            fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.48f),
+        )
+        val source = "前文\n```kotlin\n当当\n```\n后文"
+        val caretOutside = source.indexOf("后文")
+        val folded = renderer.render(source, -1, caretOutside)
+        assertFalse("```" in folded.text)
+        assertTrue("当当" in folded.text)
+        val caretInside = source.indexOf("当当") + 1
+        val raw = renderer.render(source, -1, caretInside)
+        assertTrue("```kotlin" in raw.text)
+    }
+
+    @Test
     fun noteLineRendererEditingFenceUsesSpanStyleOnlyWithoutParagraphIndent() {
         val scheme = darkColorScheme()
         val renderer = NoteLineRenderer(
@@ -159,7 +181,8 @@ class MarkdownSyntaxCoreTest {
             fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.48f),
         )
         val source = "`inline`\n```\n当当\n王当红当当\n```"
-        val wrapped = wrapLongAsciiRuns(renderer.render(source, -1), source)
+        val caretInside = source.indexOf("王当红当当") + "王当红当当".length
+        val wrapped = wrapLongAsciiRuns(renderer.render(source, -1, caretInside), source)
         assertTrue(wrapped.text.paragraphStyles.isEmpty())
         assertTrue(wrapped.text.spanStyles.all { it.item.fontFamily == null })
         val fenceCount = "```".toRegex().findAll(wrapped.text.text).count()
@@ -200,5 +223,93 @@ class MarkdownSyntaxCoreTest {
         val mapping = wrapped.offsetMapping
         for (i in 0..source.length) mapping.originalToTransformed(i)
         for (i in 0..wrapped.text.length) mapping.transformedToOriginal(i)
+    }
+
+    @Test
+    fun hybridFenceEditingOffsetsStayInBoundsForRecordingDoc() {
+        val scheme = darkColorScheme()
+        val renderer = NoteLineRenderer(
+            accent = scheme.primary,
+            fenceCodeBg = scheme.surfaceContainerLow,
+            inlineCodeBg = inlineCodeBg(scheme),
+            inlineCodeFg = scheme.onSurface,
+            primary = scheme.primary,
+            onSurfaceVariant = scheme.onSurfaceVariant,
+            fenceFade = scheme.onSurfaceVariant.copy(alpha = 0.45f),
+        )
+        val source = "`当当`\n\n```\n当当\n王当红当当王当红都公和\n```\n\n还当"
+        val segments = MarkdownSyntaxCore.splitReadSegments(source)
+        for (caret in 0..source.length) {
+            val fenceActive = MarkdownSyntaxCore.fenceOpenLineStartContainingCaret(source, caret)
+            val textChunk = if (fenceActive == null) MarkdownSyntaxCore.activeTextChunkContainingCaret(segments, caret) else null
+            when {
+                fenceActive != null -> {
+                    val block = segments.filterIsInstance<ReadSegment.CodeBlock>().first { it.startOffset == fenceActive }
+                    val slice = MarkdownSyntaxCore.fenceMarkdownSlice(source, block)
+                    val local = MarkdownSyntaxCore.localSelectionRange(caret, caret, fenceActive, slice.length)
+                    assertTrue(local.start in 0..slice.length)
+                    assertTrue(local.end in 0..slice.length)
+                    val lineStart = slice.lastIndexOf('\n', (local.start - 1).coerceAtLeast(0)) + 1
+                    val wrapped = wrapLongAsciiRuns(renderer.render(slice, lineStart, local.start), slice)
+                    for (i in 0..slice.length) wrapped.offsetMapping.originalToTransformed(i)
+                    for (i in 0..wrapped.text.length) wrapped.offsetMapping.transformedToOriginal(i)
+                }
+                textChunk != null -> {
+                    val local = MarkdownSyntaxCore.localSelectionRange(caret, caret, textChunk.startOffset, textChunk.text.length)
+                    assertTrue(local.start in 0..textChunk.text.length)
+                    val lineStart = textChunk.text.lastIndexOf('\n', (local.start - 1).coerceAtLeast(0)) + 1
+                    val wrapped = wrapLongAsciiRuns(renderer.render(textChunk.text, lineStart, local.start), textChunk.text)
+                    for (i in 0..textChunk.text.length) wrapped.offsetMapping.originalToTransformed(i)
+                    for (i in 0..wrapped.text.length) wrapped.offsetMapping.transformedToOriginal(i)
+                    assertNull(fenceActive)
+                }
+                else -> assertNull(fenceActive)
+            }
+        }
+    }
+
+    @Test
+    fun hybridLocalEditMergePreservesGlobalCaret() {
+        val source = "`当当`\n\n```\n当当\n王当红\n```\n\n还当"
+        val segments = MarkdownSyntaxCore.splitReadSegments(source)
+        val block = segments.filterIsInstance<ReadSegment.CodeBlock>().single()
+        val slice = MarkdownSyntaxCore.fenceMarkdownSlice(source, block)
+        val appended = MarkdownSyntaxCore.mergeSliceEdit(source, block.startOffset, block.startOffset + slice.length, slice + "新")
+        val editAt = MarkdownSyntaxCore.codeBlockBodyEditOffset(appended, block.copy(code = block.code + "新"))
+        assertTrue(editAt in 0..appended.length)
+        val emptied = MarkdownSyntaxCore.mergeSliceEdit(
+            source,
+            block.startOffset,
+            block.startOffset + slice.length,
+            "```\n\n```",
+        )
+        assertTrue(MarkdownSyntaxCore.splitReadSegments(emptied).any { it is ReadSegment.TextChunk })
+    }
+
+    @Test
+    fun codeBlockBodyEditOffsetMatchesCaretContract() {
+        val withBody = MarkdownSyntaxCore.splitReadSegments("```kotlin\nline\n```").filterIsInstance<ReadSegment.CodeBlock>().single()
+        val doc = "```kotlin\nline\n```"
+        assertEquals(doc.indexOf("line") + "line".length, MarkdownSyntaxCore.codeBlockBodyEditOffset(doc, withBody))
+        val emptyBody = MarkdownSyntaxCore.splitReadSegments("```\n```").filterIsInstance<ReadSegment.CodeBlock>().single()
+        val emptyDoc = "```\n```"
+        val bodyStart = emptyDoc.indexOf('\n', emptyBody.startOffset) + 1
+        assertEquals(bodyStart, MarkdownSyntaxCore.codeBlockBodyEditOffset(emptyDoc, emptyBody))
+    }
+
+    @Test
+    fun activeTextChunkIncludesCaretAtChunkEnd() {
+        val source = "还当"
+        val segments = MarkdownSyntaxCore.splitReadSegments(source)
+        val chunk = segments.filterIsInstance<ReadSegment.TextChunk>().single()
+        assertNotNull(MarkdownSyntaxCore.activeTextChunkContainingCaret(segments, chunk.startOffset + chunk.text.length))
+    }
+
+    @Test
+    fun mergeSliceEditClampsSliceBounds() {
+        assertEquals("x", MarkdownSyntaxCore.mergeSliceEdit("ab", 0, 99, "x"))
+        val caret = MarkdownSyntaxCore.localSelectionRange(7, 7, 5, 3)
+        assertEquals(2, caret.start)
+        assertEquals(2, caret.end)
     }
 }

@@ -404,12 +404,14 @@ internal fun NoteBlockFlowBody(
                                 }
                                 val focusRequester = remember(block.id) { FocusRequester() }
                                 var fieldFocused by remember(block.id) { mutableStateOf(false) }
+                                val caret = if (fieldFocused) field.selection.min else -1
                                 val lineStart = if (fieldFocused) {
                                     block.text.lastIndexOf('\n', field.selection.min - 1) + 1
                                 } else -1
-                                val rendered = remember(block.text, lineStart) {
+                                val useFenceHybrid = MarkdownSyntaxCore.hasFencedCodeBlocks(block.text)
+                                val rendered = remember(block.text, lineStart, caret) {
                                     wrapLongAsciiRuns(
-                                        bodyRenderer.render(block.text, lineStart),
+                                        bodyRenderer.render(block.text, lineStart, caret),
                                         block.text,
                                     )
                                 }
@@ -430,17 +432,65 @@ internal fun NoteBlockFlowBody(
                                     if (pending.first != block.id) return@LaunchedEffect
                                     val safe = pending.second.coerceIn(0, field.text.length)
                                     field = field.copy(selection = TextRange(safe, safe))
-                                    focusRequester.requestFocus()
+                                    if (!useFenceHybrid) focusRequester.requestFocus()
                                     document.blockFlowCaret = block.id to safe
                                     pendingFocus = null
                                 }
-                                LaunchedEffect(overlaySettled, focusBody, block.id) {
-                                    if (overlaySettled && focusBody && isLastBlock) {
+                                LaunchedEffect(overlaySettled, focusBody, block.id, useFenceHybrid) {
+                                    if (overlaySettled && focusBody && isLastBlock && !useFenceHybrid) {
                                         focusRequester.requestFocus()
                                         onFocusApplied()
                                     }
                                 }
-                                BasicTextField(
+                                if (useFenceHybrid) {
+                                    FenceHybridNoteBody(
+                                        value = field,
+                                        onValueChange = { next ->
+                                            syncDocumentSelection(block.id, next.selection.start)
+                                            field = field.copy(selection = next.selection, composition = next.composition)
+                                            document.blockFlowCaret = block.id to next.selection.start
+                                        },
+                                        onEdit = { next ->
+                                            val edited = if (field.text == next.text) {
+                                                syncDocumentSelection(block.id, next.selection.start)
+                                                next
+                                            } else automaticEdit(field, next)
+                                            field = edited
+                                            document.blockFlowCaret = block.id to edited.selection.start
+                                            val index = blocks.indexOfFirst { it.id == block.id }
+                                            if (index < 0) return@FenceHybridNoteBody
+                                            val nextBlocks = blocks.toMutableList()
+                                            nextBlocks[index] = block.copy(text = edited.text)
+                                            commit(nextBlocks, block.id, edited.selection)
+                                        },
+                                        renderer = bodyRenderer,
+                                        style = textStyle,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = editMin),
+                                        focusBody = focusBody && isLastBlock,
+                                        onFocusApplied = onFocusApplied,
+                                        onFocus = { state ->
+                                            fieldFocused = state
+                                            if (state) {
+                                                onImageSelection(null)
+                                                document.blockFlowCaret = block.id to field.selection.start
+                                                syncDocumentSelection(block.id, field.selection.start)
+                                                onFocus(true)
+                                            } else onFocus(false)
+                                        },
+                                        onToggleTask = { lineStart ->
+                                            onImageSelection(null)
+                                            MarkdownSyntaxCore.toggleTaskAtOffset(block.text, lineStart)?.let { updated ->
+                                                val index = blocks.indexOfFirst { it.id == block.id }
+                                                if (index < 0) return@let
+                                                val nextBlocks = blocks.toMutableList()
+                                                nextBlocks[index] = block.copy(text = updated)
+                                                commit(nextBlocks)
+                                            }
+                                        },
+                                        overlaySettled = overlaySettled,
+                                        focusRequester = focusRequester,
+                                    )
+                                } else BasicTextField(
                                     value = field,
                                     onValueChange = { next ->
                                         val edited = if (field.text == next.text) {

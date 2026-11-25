@@ -366,6 +366,74 @@ internal object MarkdownSyntaxCore {
         return open != null
     }
 
+    fun hasFencedCodeBlocks(markdown: String): Boolean =
+        splitReadSegments(markdown).any { it is ReadSegment.CodeBlock }
+
+    fun fenceMarkdownSlice(markdown: String, block: ReadSegment.CodeBlock): String {
+        var end = block.endOffset + 1
+        if (end < markdown.length && markdown[end] == '\n') end++
+        return markdown.substring(block.startOffset, end.coerceAtMost(markdown.length))
+    }
+
+    fun codeBlockBodyEditOffset(markdown: String, block: ReadSegment.CodeBlock): Int {
+        val afterOpen = markdown.indexOf('\n', block.startOffset)
+        val bodyStart = if (afterOpen in block.startOffset until block.endOffset) afterOpen + 1 else block.startOffset
+        return (bodyStart + block.code.length).coerceAtMost(markdown.length)
+    }
+
+    fun activeTextChunkContainingCaret(segments: List<ReadSegment>, caret: Int): ReadSegment.TextChunk? =
+        segments.filterIsInstance<ReadSegment.TextChunk>().firstOrNull { chunk ->
+            chunk.text.isNotEmpty() &&
+                caret in chunk.startOffset..(chunk.startOffset + chunk.text.length)
+        }
+
+    fun localSelectionRange(globalMin: Int, globalMax: Int, sliceStart: Int, localLength: Int): TextRange {
+        val start = (globalMin - sliceStart).coerceIn(0, localLength)
+        val end = (globalMax - sliceStart).coerceIn(0, localLength)
+        return TextRange(start, end)
+    }
+
+    fun globalSelectionFromLocal(sliceStart: Int, local: TextFieldValue): TextFieldValue {
+        val composition = local.composition
+        return if (composition == null) {
+            TextFieldValue(
+                local.text,
+                TextRange(sliceStart + local.selection.start, sliceStart + local.selection.end),
+            )
+        } else {
+            TextFieldValue(
+                local.text,
+                TextRange(sliceStart + local.selection.start, sliceStart + local.selection.end),
+                TextRange(sliceStart + composition.start, sliceStart + composition.end),
+            )
+        }
+    }
+
+    fun mergeSliceEdit(fullText: String, sliceStart: Int, sliceEnd: Int, replacement: String): String {
+        val start = sliceStart.coerceIn(0, fullText.length)
+        val end = sliceEnd.coerceIn(start, fullText.length)
+        return fullText.replaceRange(start, end, replacement)
+    }
+
+    fun fenceOpenLineStartContainingCaret(text: String, caret: Int): Int? {
+        if (caret < 0) return null
+        var offset = 0
+        var open: FenceOpenState? = null
+        var openStart = -1
+        text.lineSequence().forEach { line ->
+            val lineStart = offset
+            when {
+                open == null -> parseFenceOpen(line)?.let { open = it; openStart = lineStart }
+                isFenceClose(line, open!!) -> {
+                    if (caret in openStart..(lineStart + line.length)) return openStart
+                    open = null
+                }
+            }
+            offset += line.length + 1
+        }
+        return if (open != null && caret >= openStart) openStart else null
+    }
+
     /** Editor fence line roles for styling without leaking code styles past the closing fence. */
     fun fenceLineRole(line: String, open: FenceOpenState?): FenceLineRole {
         val opening = parseFenceOpen(line)
@@ -391,111 +459,6 @@ internal object MarkdownSyntaxCore {
             FenceLineRole.Close -> null
             FenceLineRole.Body, FenceLineRole.Plain -> open
         }
-    }
-}
-
-internal sealed interface FenceLineRole {
-    data class Open(val state: FenceOpenState) : FenceLineRole
-    data object Close : FenceLineRole
-    data object Body : FenceLineRole
-    data object Plain : FenceLineRole
-}
-
-internal class NoteLineRenderer(
-    private val accent: Color,
-    private val fenceCodeBg: Color,
-    private val inlineCodeBg: Color,
-    private val inlineCodeFg: Color,
-    private val primary: Color,
-    private val onSurfaceVariant: Color,
-    private val fenceFade: Color,
-) {
-    private val lines = HashMap<Pair<String, Boolean>, AnnotatedString>(256)
-
-    private fun AnnotatedString.Builder.appendCodeFenceLine(line: String) {
-        val start = length
-        append(line)
-        if (line.isEmpty()) return
-        addStyle(SpanStyle(color = inlineCodeFg.copy(alpha = 0.86f), background = Color.Unspecified, fontFamily = null), start, length)
-    }
-
-    fun render(source: String, activeLineStart: Int): AnnotatedString = buildAnnotatedString {
-        var offset = 0
-        var open: FenceOpenState? = null
-        source.splitToSequence('\n').forEachIndexed { index, line ->
-            if (index > 0) append('\n')
-            val role = MarkdownSyntaxCore.fenceLineRole(line, open)
-            when (role) {
-                is FenceLineRole.Open, FenceLineRole.Close -> {
-                    val start = length
-                    append(line)
-                    if (line.isNotEmpty()) addStyle(SpanStyle(color = fenceFade), start, length)
-                }
-                FenceLineRole.Body -> appendCodeFenceLine(line)
-                FenceLineRole.Plain -> if (MarkdownParser.isIndentedCode(line)) appendCodeFenceLine(line) else {
-                    val key = line to (offset == activeLineStart)
-                    append(lines.getOrPut(key) { styledLine(line, key.second) })
-                }
-            }
-            open = MarkdownSyntaxCore.advanceFenceState(open, line)
-            offset += line.length + 1
-        }
-    }
-
-    private fun styledLine(line: String, active: Boolean): AnnotatedString = buildAnnotatedString {
-        val task = MarkdownSyntaxCore.matchTaskLine(line)
-        val heading = MarkdownParser.headingLevel(line)
-        val indent = line.takeWhile { it == ' ' || it == '\t' }.length
-        val orderedEnd = MarkdownParser.orderedPrefix(line)
-        val unordered = task == null && MarkdownParser.unorderedPrefix(line) != null
-        val listPrefix = when {
-            task != null -> task.prefixLength
-            unordered -> indent + 2
-            orderedEnd != null -> orderedEnd
-            else -> 0
-        }
-        val prefix = when {
-            heading != null -> line.indexOfFirst { it == '#' } + heading + 1
-            MarkdownParser.quotePrefix(line) != null -> MarkdownParser.quotePrefix(line)!!
-            listPrefix > 0 -> listPrefix
-            else -> 0
-        }
-        val bodyStart = prefix
-        when {
-            task != null -> {
-                if (active) append(line.take(prefix)) else {
-                    append(line.take(indent))
-                    append(if (task.checked) "☑" else "☐")
-                    append(' ')
-                    append("\u200B".repeat(prefix - indent - 2))
-                }
-                val bodyAt = length
-                append(inlineMarkdown(line.drop(bodyStart), accent, inlineCodeBg, inlineCodeFg, showSyntax = true, hideMarkers = !active))
-                if (task.checked) addStyle(SpanStyle(color = onSurfaceVariant, textDecoration = TextDecoration.LineThrough), bodyAt, length)
-            }
-            unordered -> {
-                append(line.take(indent))
-                append('•')
-                append(line.substring(indent + 1, prefix))
-                append(inlineMarkdown(line.drop(prefix), accent, inlineCodeBg, inlineCodeFg, showSyntax = true, hideMarkers = !active))
-            }
-            orderedEnd != null -> {
-                append(line.take(prefix))
-                append(inlineMarkdown(line.drop(prefix), accent, inlineCodeBg, inlineCodeFg, showSyntax = true, hideMarkers = !active))
-            }
-            else -> {
-                if (heading != null || MarkdownParser.quotePrefix(line) != null) {
-                    append(if (active) line.take(prefix) else "\u200B".repeat(prefix))
-                } else append(line.take(prefix))
-                append(inlineMarkdown(line.drop(prefix), accent, inlineCodeBg, inlineCodeFg, showSyntax = true, hideMarkers = !active))
-            }
-        }
-        if (heading != null) {
-            val size = when (heading) { 1 -> 22.sp; 2 -> 19.sp; else -> 17.sp }
-            addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = size), prefix, length)
-        }
-        if (MarkdownParser.quotePrefix(line) != null && length > prefix) addStyle(SpanStyle(color = accent), prefix, length)
-        if (task != null && task.checked && length > indent) addStyle(SpanStyle(color = primary), indent, (indent + 1).coerceAtMost(length))
     }
 }
 
