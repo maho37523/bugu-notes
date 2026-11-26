@@ -39,6 +39,7 @@ class ChatGptInstrumentation : Instrumentation() {
     private var backgroundFeatures = false
     private var editorCollaboration = false
     private var runtimeBehavior = false
+    private var runtimeBehaviorPhase = ""
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         syntheticAvd = arguments?.getString("synthetic_avd").orEmpty()
@@ -53,6 +54,7 @@ class ChatGptInstrumentation : Instrumentation() {
         backgroundFeatures = arguments?.getString("background_features") == "true"
         editorCollaboration = arguments?.getString("editor_collaboration") == "true"
         runtimeBehavior = arguments?.getString("runtime_behavior") == "true"
+        runtimeBehaviorPhase = arguments?.getString("runtime_behavior_phase").orEmpty()
         start()
     }
     override fun onStart() {
@@ -60,7 +62,7 @@ class ChatGptInstrumentation : Instrumentation() {
         try {
             check(Build.HARDWARE in setOf("ranchu", "goldfish") && syntheticAvd.startsWith("BuguSmoke"))
             if (runtimeBehavior) {
-                val details = RuntimeBehaviorChecks.run(this)
+                val details = RuntimeBehaviorChecks.run(this, runtimeBehaviorPhase)
                 result.putString("stream", "PASS: Android runtime behavior; $details")
                 finish(Activity.RESULT_OK, result)
                 return
@@ -145,8 +147,13 @@ class ChatGptInstrumentation : Instrumentation() {
             secureStore()
             result.putString("stream", "PASS: Android loopback callback, RS256 validation and actual encrypted-store isolation")
             finish(Activity.RESULT_OK, result)
-        } catch (_: Throwable) {
-            result.putString("stream", "FAIL: Android ChatGPT isolated instrumentation; no credentials logged")
+        } catch (error: Throwable) {
+            val label = when {
+                runtimeBehavior -> "Android runtime behavior"
+                else -> "Android ChatGPT isolated instrumentation; no credentials logged"
+            }
+            val detail = if (runtimeBehavior) error.stackTraceToString() else label
+            result.putString("stream", "FAIL: $label; $detail")
             finish(Activity.RESULT_CANCELED, result)
         }
     }

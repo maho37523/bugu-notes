@@ -30,7 +30,8 @@ EMULATOR_SERIAL_PATTERN = re.compile(r'^emulator-\d+$')
 
 FIXTURE_BLANK = ''
 FIXTURE_LIBRARY = """
-INSERT OR REPLACE INTO folders(id,name,archivedAt,projectId) VALUES('RT-LIB','Runtime library folder',NULL,NULL);
+INSERT OR REPLACE INTO folders(id,name,sort,archivedAt,projectId,parentId)
+  VALUES('RT-LIB','Runtime library folder',0,NULL,NULL,NULL);
 INSERT OR REPLACE INTO notes(id,title,content,pinned,createdAt,updatedAt)
   VALUES('RT-NOTE-1','Runtime plain note','Plain synthetic body',0,1,1);
 INSERT OR REPLACE INTO notes(id,title,content,pinned,createdAt,updatedAt)
@@ -112,7 +113,7 @@ class Session:
 
     def verify_smoke_identity(self) -> DeviceInfo:
         assert EMULATOR_SERIAL_PATTERN.fullmatch(self.serial), f'Refuse non-emulator serial: {self.serial}'
-        avd_name = self.shell('emu', 'avd', 'name').splitlines()[0].strip()
+        avd_name = read_emulator_avd_name(self.adb, self.serial, self.adb_port)
         if avd_name != self.avd:
             raise AndroidRuntimeError(f'AVD mismatch: expected {self.avd}, got {avd_name}')
         if not SMOKE_PATTERN.fullmatch(avd_name):
@@ -134,7 +135,6 @@ class Session:
         while time.time() < deadline:
             try:
                 if self.shell('getprop', 'sys.boot_completed', check=False) == '1':
-                    self.adb_cmd('wait-for-device', check=False)
                     self.shell('pm', 'list', 'packages', check=False)
                     return
             except (AndroidRuntimeError, subprocess.TimeoutExpired):
@@ -192,12 +192,15 @@ class Session:
                 labels.append(desc)
         return labels
 
-    def find_node(self, label: str, tree: ET.Element | None = None) -> ET.Element:
+    def find_node(self, label: str, tree: ET.Element | None = None, *, exact: bool = False) -> ET.Element:
         root = tree or self.ui_dump()
         for node in root.iter('node'):
             text = node.get('text') or ''
             desc = node.get('content-desc') or ''
-            if label in (text, desc) or label in text or label in desc:
+            if exact:
+                if text == label or desc == label:
+                    return node
+            elif label in (text, desc) or label in text or label in desc:
                 return node
         raise AndroidRuntimeError(f'UI node not found: {label}')
 
@@ -207,8 +210,8 @@ class Session:
         left, top, right, bottom = parts
         return (left + right) // 2, (top + bottom) // 2
 
-    def tap_label(self, label: str) -> None:
-        node = self.find_node(label)
+    def tap_label(self, label: str, *, exact: bool = False) -> None:
+        node = self.find_node(label, exact=exact)
         x, y = self.bounds_center(node)
         self.shell('input', 'tap', str(x), str(y))
         time.sleep(0.45)
@@ -286,6 +289,23 @@ class Session:
         return payload
 
 
+def read_emulator_avd_name(adb: Path, serial: str, port: int = 5037) -> str:
+    prop = subprocess.run(
+        [str(adb), '-P', str(port), '-s', serial, 'shell', 'getprop', 'ro.boot.qemu.avd_name'],
+        capture_output=True, text=True, timeout=15, check=False,
+    ).stdout.strip()
+    if prop:
+        return prop
+    legacy = subprocess.run(
+        [str(adb), '-P', str(port), '-s', serial, 'shell', 'emu', 'avd', 'name'],
+        capture_output=True, text=True, timeout=15, check=False,
+    ).stdout.strip()
+    lines = [line.strip() for line in legacy.splitlines() if line.strip()]
+    if lines:
+        return lines[0]
+    raise AndroidRuntimeError(f'Unable to resolve AVD name for {serial}')
+
+
 def list_avds(sdk: Path) -> list[str]:
     emulator = sdk / 'emulator/emulator'
     if not emulator.is_file():
@@ -335,18 +355,45 @@ def emulator_port_from_serial(serial: str) -> int:
     return int(match.group(1))
 
 
+def emulator_headless() -> bool:
+    """Headless unless the operator explicitly requests an emulator window."""
+    if os.environ.get('SUJIAN_EMULATOR_WINDOW', '').strip() in ('1', 'true', 'yes'):
+        return False
+    return True
+
+
 def start_emulator(sdk: Path, avd: str, port: int) -> subprocess.Popen:
     emulator = sdk / 'emulator/emulator'
     if not emulator.is_file():
         raise AndroidRuntimeError(f'emulator binary missing: {emulator}')
     serial = f'emulator-{port}'
     args = [
-        str(emulator), '-avd', avd, '-port', str(port), '-no-snapshot-save', '-no-boot-anim',
-        '-gpu', 'swiftshader_indirect', '-no-audio', '-no-netsim', '-no-netsim-modem',
+        str(emulator),
+        '-avd', avd,
+        '-port', str(port),
+        '-no-snapshot-save',
+        '-no-boot-anim',
+        '-gpu', 'swiftshader_indirect',
+        '-no-audio',
+        '-skip-adb-auth',
     ]
+    if emulator_headless():
+        args.append('-no-window')
+    log_dir = ROOT / '.engineering'
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / 'emulator-runtime.log'
+    log_file = log_path.open('a', encoding='utf-8')
     env = os.environ.copy()
     env['JAVA_HOME'] = str(resolve_java_home())
-    return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env), serial
+    env['ANDROID_SDK_ROOT'] = str(sdk)
+    env['ANDROID_HOME'] = str(sdk)
+    return subprocess.Popen(
+        args,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        env=env,
+        start_new_session=True,
+    ), serial
 
 
 def adb_devices(adb: Path, port: int = 5037) -> dict[str, str]:
@@ -370,10 +417,10 @@ def pick_smoke_serial(adb: Path, avd: str, port: int = 5037) -> str | None:
         )
         if probe.stdout.strip() != '1':
             continue
-        name = subprocess.run(
-            [str(adb), '-P', str(port), '-s', serial, 'shell', 'emu', 'avd', 'name'],
-            capture_output=True, text=True, timeout=15, check=False,
-        ).stdout.strip().splitlines()[0].strip()
+        try:
+            name = read_emulator_avd_name(adb, serial, port)
+        except AndroidRuntimeError:
+            continue
         if name == avd:
             return serial
     return None
@@ -404,7 +451,7 @@ def run_startup(session: Session) -> dict:
     return {'name': 'android_startup', 'status': 'passed' if result.returncode == 0 else 'failed', 'exit_code': result.returncode}
 
 
-def run_behavior_instrumentation(session: Session) -> dict:
+def run_behavior_instrumentation(session: Session, *, phase: str, artifact_name: str) -> dict:
     if not TEST_APK.is_file():
         raise AndroidRuntimeError(f'Missing test APK: {TEST_APK}')
     session.install_apk(TEST_APK)
@@ -412,6 +459,7 @@ def run_behavior_instrumentation(session: Session) -> dict:
         'shell', 'am', 'instrument', '-w', '-r',
         '-e', 'synthetic_avd', session.avd,
         '-e', 'runtime_behavior', 'true',
+        '-e', 'runtime_behavior_phase', phase,
         INSTRUMENT,
         check=False,
         timeout=300,
@@ -421,8 +469,31 @@ def run_behavior_instrumentation(session: Session) -> dict:
         'PASS: Android runtime behavior' in output or 'INSTRUMENTATION_RESULT: shortMsg=OK' in output
     )
     if session.report:
-        (session.report / 'behavior-instrumentation.txt').write_text(output + '\n')
-    return {'name': 'runtime_behavior', 'status': 'passed' if passed else 'failed', 'output_tail': output.splitlines()[-8:]}
+        (session.report / artifact_name).write_text(output + '\n')
+    return {
+        'name': f'runtime_behavior_{phase}',
+        'status': 'passed' if passed else 'failed',
+        'phase': phase,
+        'output_tail': output.splitlines()[-8:],
+    }
+
+
+def tap_create_note(session: Session) -> list[str]:
+    """Tap 新建 and any creation confirmation dialog; return labels touched."""
+    touched = []
+    session.tap_label('新建', exact=True)
+    touched.append('新建')
+    time.sleep(0.6)
+    for label in ('确认新建', '确认在根目录新建', '保留草稿并新建'):
+        try:
+            session.find_node(label)
+        except AndroidRuntimeError:
+            continue
+        session.tap_label(label)
+        touched.append(label)
+        time.sleep(0.8)
+        break
+    return touched
 
 
 def cmd_env_status(args: argparse.Namespace) -> int:
@@ -453,9 +524,6 @@ def cmd_env_start(args: argparse.Namespace) -> int:
     session = connect_session(sdk, args.avd, serial, args.adb_port)
     try:
         session.wait_boot(args.boot_timeout)
-        subprocess.run([str(session.adb), 'kill-server'], check=False)
-        subprocess.run([str(session.adb), 'start-server'], check=False)
-        time.sleep(2)
         info = session.verify_smoke_identity()
         print(json.dumps({'status': 'booted', 'serial': serial, 'device': info.__dict__}, ensure_ascii=False), flush=True)
         return 0
@@ -485,7 +553,14 @@ def cmd_verify_core(args: argparse.Namespace) -> int:
         steps.append({'name': 'launch', 'status': 'passed', 'detail': launch.splitlines()[:3]})
         session.screenshot(session.report / 'launch.png')
         steps.append(run_startup(session))
-        steps.append(run_behavior_instrumentation(session))
+        session.launch_app()
+        time.sleep(3)
+        steps.append(run_behavior_instrumentation(session, phase='lifecycle_create', artifact_name='behavior-create.txt'))
+        session.stop_app()
+        time.sleep(1.5)
+        session.launch_app()
+        time.sleep(3)
+        steps.append(run_behavior_instrumentation(session, phase='lifecycle_restart', artifact_name='behavior-restart.txt'))
         status = 'passed' if all(step.get('status') == 'passed' for step in steps) else 'failed'
         session.write_summary(status, steps)
         return 0 if status == 'passed' else 1
@@ -507,31 +582,59 @@ def cmd_explore(args: argparse.Namespace) -> int:
     session.report.mkdir(parents=True, exist_ok=True)
     session.verify_smoke_identity()
     findings: list[dict] = []
-    steps = ['搜索当前工作区', '新建', '新建笔记', '返回目录', '对话', '笔记']
+    scripted = [
+        ('home', None),
+        ('create_note', '笔记正文'),
+        ('back_library', '返回目录'),
+        ('filter_chat', '对话'),
+        ('filter_notes', '笔记'),
+    ]
     try:
         session.launch_app()
         time.sleep(3)
         session.screenshot(session.report / '00-home.png')
         labels = set(session.ui_labels())
         findings.append({'stage': 'home', 'labels_sample': sorted(label for label in labels if label)[:40]})
-        for index, label in enumerate(steps, start=1):
-            try:
-                before = session.ui_labels()
-                session.tap_label(label)
-                time.sleep(0.8)
-                after = session.ui_labels()
-                shot = session.report / f'{index:02d}-{label}.png'
-                session.screenshot(shot)
-                findings.append({'step': label, 'status': 'ok', 'screenshot': str(shot), 'delta': sorted(set(after) - set(before))[:20]})
-            except Exception as error:
-                session.screenshot(session.report / f'{index:02d}-{label}-failure.png')
-                findings.append({'step': label, 'status': 'failed', 'error': str(error)})
         session.record_start(session.report / 'explore.mp4')
+        for index, (step_id, required_label) in enumerate(scripted, start=1):
+            try:
+                before = set(session.ui_labels())
+                if step_id == 'home':
+                    detail = 'already on home'
+                elif step_id == 'create_note':
+                    detail = '+'.join(tap_create_note(session))
+                    for _ in range(25):
+                        if required_label and required_label in session.ui_labels():
+                            break
+                        time.sleep(0.35)
+                    if required_label and required_label not in session.ui_labels():
+                        raise AndroidRuntimeError(f'Editor did not show {required_label}')
+                else:
+                    session.tap_label(required_label or step_id)
+                    time.sleep(0.8)
+                    detail = required_label or step_id
+                after = set(session.ui_labels())
+                shot = session.report / f'{index:02d}-{step_id}.png'
+                session.screenshot(shot)
+                findings.append({
+                    'step': step_id,
+                    'status': 'ok',
+                    'action': detail,
+                    'screenshot': str(shot),
+                    'delta': sorted(after - before)[:20],
+                })
+            except Exception as error:
+                session.screenshot(session.report / f'{index:02d}-{step_id}-failure.png')
+                findings.append({'step': step_id, 'status': 'failed', 'error': str(error)})
         session.swipe(540, 1600, 540, 600)
         time.sleep(2)
         recording = session.record_stop()
         findings.append({'recording': str(recording)})
-        payload = {'status': 'completed', 'findings': findings, 'git_head': git_head()}
+        outcome = 'completed'
+        success = sum(1 for item in findings if item.get('status') == 'ok')
+        failed = sum(1 for item in findings if item.get('status') == 'failed')
+        findings.append({'summary': {'steps_ok': success, 'steps_failed': failed, 'patrol_finished': True}})
+        payload = {'status': outcome, 'findings': findings, 'git_head': git_head()}
         (session.report / 'explore.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
@@ -577,7 +680,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_start = status_sub.add_parser('start', help='Start disposable BuguSmoke AVD if absent')
     add_common(p_start)
-    p_start.add_argument('--port', type=int, default=5558)
+    p_start.add_argument('--port', type=int, default=5554)
     p_start.add_argument('--boot-timeout', type=int, default=240)
     p_start.set_defaults(func=cmd_env_start)
 

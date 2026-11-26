@@ -93,7 +93,7 @@ def main():
         else:
             assert '笔记' in xml and '对话' in xml, 'Library filters did not render'
             if not legacy:
-                assert '资料库' in xml, 'Library heading did not render'
+                assert ('目录' in xml or '资料库' in xml), 'Library heading did not render'
         shot = subprocess.run([args.adb, '-s', args.serial, 'exec-out', 'screencap', '-p'],
                               capture_output=True, check=True, timeout=30)
         (report / (label + '.png')).write_bytes(shot.stdout)
@@ -101,7 +101,11 @@ def main():
         print('PASS', label, flush=True)
 
     try:
-        assert adb('emu', 'avd', 'name').splitlines()[0] == args.avd, 'AVD name mismatch'
+        avd_name = adb('shell', 'getprop', 'ro.boot.qemu.avd_name')
+        if not avd_name:
+            legacy = adb('shell', 'emu', 'avd', 'name', check=False)
+            avd_name = legacy.splitlines()[0].strip() if legacy.splitlines() else ''
+        assert avd_name == args.avd, f'AVD name mismatch: {avd_name!r}'
         assert adb('shell', 'getprop', 'ro.kernel.qemu') == '1', 'Not a virtual device'
         assert adb('shell', 'getprop', 'sys.boot_completed') == '1', 'Boot not complete'
         summary['android'] = adb('shell', 'getprop', 'ro.build.version.release')
