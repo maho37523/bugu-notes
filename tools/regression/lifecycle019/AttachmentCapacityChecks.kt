@@ -19,7 +19,7 @@ internal suspend fun verifyAttachmentCapacity(schema: String) {
     val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
     val sql = JdbcDatabase(connection)
     File(schema).readText().split(';').map(String::trim).filter(String::isNotEmpty).forEach(sql::execSQL)
-    val database = NotesDatabase(Helper(sql))
+    val database = JdbcNotesHarness(Helper(sql))
     val chats = ChatRepository(database)
     val notes = NotesRepository(database)
     val backups = BackupService(Context(root), database)

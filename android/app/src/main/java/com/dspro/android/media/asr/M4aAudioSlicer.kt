@@ -79,7 +79,7 @@ internal object M4aAudioSlicer {
                 muxer = next
             }
 
-            val bufferSize = format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 256 * 1024).coerceAtLeast(64 * 1024)
+            val bufferSize = (if (android.os.Build.VERSION.SDK_INT >= 29) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144) else 262144).coerceAtLeast(65536)
             val buffer = ByteBuffer.allocate(bufferSize)
             val info = android.media.MediaCodec.BufferInfo()
             var sawSample = false
@@ -99,7 +99,7 @@ internal object M4aAudioSlicer {
                 if (muxer == null) openChunk()
                 info.offset = 0
                 info.size = sampleSize
-                info.flags = extractor.sampleFlags
+                info.flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_SYNC_FRAME else 0
                 info.presentationTimeUs = (sampleTimeUs - chunkStartMs * 1_000L).coerceAtLeast(0L)
                 buffer.position(0)
                 buffer.limit(sampleSize)

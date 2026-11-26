@@ -32,8 +32,8 @@
 ## 4. 交付与构建门禁
 
 - 开工阅读 [current-state](docs/current-state.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[product](docs/product.md)、[exec-plans](docs/exec-plans/README.md)、[quality](docs/quality.md)。
-- 开工核对 Git 差异并运行 `python3 tools/check.py quick`（含棘轮门禁）。
-- **唯一交付验证命令**：`bash tools/dev_verify.sh check`（离线缓存可用时加 `--offline`）。首次全量或工具链变更可再跑 `python3 tools/check.py baseline`。
+- 开工核对 Git 差异并运行 `python3 tools/check.py quick` 或 `bash tools/dev_verify.sh quick`（含棘轮门禁；不代表完整交付）。
+- **唯一正式交付（本机同源）**：`bash tools/dev_verify.sh check`（离线缓存可用时加 `--offline`），含 JVM 测试、Lint、六项核心回归与导航/UI 契约。隔离副本发布基线：`python3 tools/check.py baseline`。
 - `tools/check_baseline.json` 仅能通过 `python3 tools/check.py quick --ratchet` 向下收紧，禁止自动放宽。
 - 未经授权禁止 reset/clean 全量暂存/提交/推送/改全局 Git 配置。
 - 真机安装与 logcat：`bash tools/dev_verify.sh install` / `logcat dump`（需明确授权）。

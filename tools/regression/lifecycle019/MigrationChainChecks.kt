@@ -7,8 +7,12 @@ import java.sql.DriverManager
 /** Synthetic starting points, derived from current DDL and the complete production migration chain. */
 internal fun verifyEveryMigrationStart(schema: String) {
     val createStatements = File(schema).readText().split(';').map(String::trim).filter(String::isNotEmpty)
-    val currentTables = listOf("notes", "folders", "tags", "note_tags", "note_links", "note_revisions", "projects",
-        "chat_sessions", "chat_messages", "chat_drafts", "temporary_chat_drafts", "memories", "attachments", "note_reminders")
+    val schemaVersion = REGRESSION_SCHEMA_VERSION
+    val currentTables = listOf(
+        "notes", "folders", "tags", "note_tags", "note_links", "note_revisions", "projects",
+        "chat_sessions", "chat_messages", "chat_drafts", "temporary_chat_drafts", "memories", "attachments",
+        "note_reminders", "note_transcripts",
+    )
     fun structure(database: JdbcDatabase): Map<String, List<List<String>>> = currentTables.associateWith { table ->
         database.query("PRAGMA table_info(`$table`)").use { rows ->
             buildList { while (rows.moveToNext()) add((1..5).map(rows::getString)) }.sortedBy { it.first() }
@@ -19,7 +23,7 @@ internal fun verifyEveryMigrationStart(schema: String) {
         createStatements.forEach(db::execSQL)
         structure(db)
     }
-    for (start in 1 until NotesDatabase.SCHEMA_VERSION) DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
+    for (start in 1 until schemaVersion) DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
         val db = JdbcDatabase(connection)
         createStatements.forEach(db::execSQL)
         currentTables.drop(6).forEach { db.execSQL("DROP TABLE `$it`") }
@@ -38,7 +42,7 @@ internal fun verifyEveryMigrationStart(schema: String) {
         }
         if (start >= 6) db.execSQL("INSERT INTO chat_drafts(sessionId,text,updatedAt) VALUES(11,'chain draft',3)")
         if (start == 11) seedLegacyCollaborations(db)
-        migrateForRegression(db, start, NotesDatabase.SCHEMA_VERSION)
+        migrateForRegression(db, start, schemaVersion)
         val actual = structure(db)
         check(actual == expected) { "Schema $start mismatch: ${currentTables.filter { expected[it] != actual[it] }.associateWith { listOf(expected[it], actual[it]) }}" }
         fun value(query: String) = db.query(query).use { rows -> check(rows.moveToNext()); rows.getString(0) }
@@ -57,7 +61,10 @@ internal fun verifyEveryMigrationStart(schema: String) {
         }
         check(value("PRAGMA integrity_check") == "ok")
     }
-    println("PASS: all fourteen synthetic starting versions use production migrations through schema 15 and retain seeded records, including recovered editor threads")
+    println(
+        "PASS: all synthetic starting versions use production migrations through schema $schemaVersion " +
+            "and retain seeded records, including recovered editor threads",
+    )
 }
 
 private fun seedLegacyCollaborations(db: JdbcDatabase) {

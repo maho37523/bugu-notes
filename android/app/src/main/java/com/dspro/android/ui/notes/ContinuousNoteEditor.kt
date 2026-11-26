@@ -328,16 +328,16 @@ internal class AttachmentInsertion(
                 return true
             }
         }
-        val safeOffset = FenceHybridLogic.safeBlockInsertOffset(source, selection.min)
-        val insertAt = safeOffset
+        val insertAt = FenceHybridLogic.safeBlockInsertOffset(source, selection.min)
+        val removeUntil = FenceHybridLogic.safeBlockInsertOffset(source, selection.max).coerceAtLeast(insertAt)
         val before = if (insertAt == 0 || source[insertAt - 1] == '\n') "" else "\n"
         val followingBreak = when {
-            source.startsWith("\r\n", insertAt) -> 2
-            source.getOrNull(insertAt) == '\n' -> 1
+            source.startsWith("\r\n", removeUntil) -> 2
+            source.getOrNull(removeUntil) == '\n' -> 1
             else -> 0
         }
         val after = if (followingBreak == 0) "\n" else ""
-        val text = source.replaceRange(insertAt, insertAt, before + reference + after)
+        val text = source.replaceRange(insertAt, removeUntil, before + reference + after)
         val caret = insertAt + before.length + reference.length + maxOf(1, followingBreak)
         document.edit(document.value.copy(selection = TextRange(insertAt)))
         document.edit(TextFieldValue(text, TextRange(caret)))

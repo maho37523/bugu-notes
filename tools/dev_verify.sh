@@ -25,7 +25,7 @@ pick_device() {
   local wireless=""
   local wired=""
   while IFS= read -r line; do
-  [[ -z "$line" ]] && continue
+    [[ -z "$line" ]] && continue
     serial="${line%%[[:space:]]*}"
     state="${line##*[[:space:]]}"
     [[ "$state" != "device" ]] && continue
@@ -42,17 +42,15 @@ pick_device() {
   fi
 }
 
-cmd_check() {
-  local offline=()
-  if [[ "${1:-}" == "--offline" ]]; then
-    offline=(--offline)
-  fi
+cmd_quick() {
   (cd "$ROOT" && python3 tools/check.py quick)
-  export_java
-  if ((${#offline[@]} > 0)); then
-    (cd "$ANDROID_DIR" && ./gradlew testDebugUnitTest assembleDebug "${offline[@]}")
+}
+
+cmd_check() {
+  if [[ "${1:-}" == "--offline" ]]; then
+    (cd "$ROOT" && python3 tools/delivery.py --offline)
   else
-    (cd "$ANDROID_DIR" && ./gradlew testDebugUnitTest assembleDebug)
+    (cd "$ROOT" && python3 tools/delivery.py)
   fi
 }
 
@@ -112,10 +110,14 @@ cmd_screencap() {
 usage() {
   cat <<'EOF'
 Usage:
-  bash tools/dev_verify.sh check [--offline]
-  bash tools/dev_verify.sh install
+  bash tools/dev_verify.sh quick
+  bash tools/dev_verify.sh check [--offline]   # full in-repo delivery (regressions + Lint + JVM tests)
+  bash tools/dev_verify.sh install             # requires ADB device; APK from check
   bash tools/dev_verify.sh logcat clear|dump
   bash tools/dev_verify.sh screencap [output_path]
+
+Isolated copy baseline (release-style): python3 tools/check.py baseline
+Runtime emulator/UI suites are never implied by check; run android/tools/regression scripts separately when AVD is available.
 EOF
 }
 
@@ -123,6 +125,7 @@ main() {
   local cmd="${1:-}"
   shift || true
   case "$cmd" in
+    quick) cmd_quick "$@" ;;
     check) cmd_check "$@" ;;
     install) cmd_install ;;
     logcat) cmd_logcat "$@" ;;

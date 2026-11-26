@@ -18,7 +18,7 @@ internal suspend fun verifyWorkspaceHarness(schema: String) {
     DriverManager.getConnection("jdbc:sqlite::memory:").use { sql ->
         val jdbc = JdbcDatabase(sql)
         File(schema).readText().split(';').filter { it.isNotBlank() }.forEach(jdbc::execSQL)
-        val database = NotesDatabase(Helper(jdbc))
+        val database = JdbcNotesHarness(Helper(jdbc))
         val notes = NotesRepository(database)
         val projects = ProjectsRepository(database)
         val chats = ChatRepository(database)

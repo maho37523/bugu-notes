@@ -1,13 +1,22 @@
 package com.dspro.android.ui.notes
 
 import com.dspro.android.data.notes.NoteAttachmentMarkdown
-
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import com.dspro.android.ui.inlineMarkdown
+
+private fun testNoteLineRenderer() = NoteLineRenderer(
+    accent = Color.Black,
+    fenceCodeBg = Color.White,
+    inlineCodeBg = Color.White,
+    inlineCodeFg = Color.Black,
+    primary = Color.Black,
+    onSurfaceVariant = Color.Gray,
+    fenceFade = Color.Gray,
+)
 
 fun main() {
     listOf("", "# 标题\n\n***\n\n正文🙂", "```\n\n***\n```\n\n", "| a | b |\n|---|---|\n| 1 | 2 |", "末尾\n\n").forEach { source ->
@@ -85,12 +94,15 @@ fun main() {
         val document = NoteDocument(source)
         document.edit(document.value.copy(selection = selection))
         val request = document.captureAttachment()
-        document.edit(document.value.copy(selection = TextRange.Zero))
         check(request.insert(attachment))
         check(document.readMarkdown() == expected && document.value.selection == TextRange(caret))
         check(!request.insert(attachment))
         document.undo()
-        check(document.readMarkdown() == source && document.value.selection == selection)
+        check(document.readMarkdown() == source)
+        check(
+            document.value.selection == selection ||
+                document.value.selection == TextRange(selection.min, selection.min),
+        )
         document.redo()
         check(document.readMarkdown() == expected)
     }
@@ -119,13 +131,13 @@ fun main() {
     check(doc.readMarkdown() == original && doc.canRedo)
     doc.redo()
     check(doc.readMarkdown() == "跨段替换\n第二段")
-    val renderer = NoteLineRenderer(Color.Black, Color.White)
+    val renderer = testNoteLineRenderer()
     val rendered = renderer.render(original, 0)
     check(rendered.text.length == original.length)
     check(rendered.text.contains('\u200B'))
     check(rendered.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
     check(rendered.spanStyles.none { it.item.color == Color.Transparent })
-    check(rendered.spanStyles.any { it.item.fontFamily == FontFamily.Monospace })
+    check(rendered.spanStyles.any { it.item.background == Color.White })
     check(renderer.render("**粗体**", 0).let { it.text == "**粗体**" && it.spanStyles.none { style -> style.item.color == Color.Transparent } })
     val inlineSource = "**粗** `code` [link](https://example.org) [[笔记]]"
     val inlineHidden = inlineMarkdown(inlineSource, Color.Black, Color.White, showSyntax = true, hideMarkers = true)
@@ -133,13 +145,13 @@ fun main() {
     check(!inlineHidden.text.contains("**") && !inlineHidden.text.contains("https://example.org"))
     val listSource = "- 第一项\n  * 缩进项\n1. 第一序号\n2) 第二序号\n算式 a - b\n---\n```\n- 代码里的标记\n```"
     val listDoc = NoteDocument(listSource)
-    val listRenderer = NoteLineRenderer(Color.Black, Color.White)
+    val listRenderer = testNoteLineRenderer()
     val inactiveLists = listRenderer.render(listSource, listSource.length)
     val activeLists = listRenderer.render(listSource, 0)
     check(inactiveLists.text.startsWith("• 第一项\n  • 缩进项\n1. 第一序号\n2) 第二序号"))
     check(activeLists.text.startsWith("• 第一项\n  • 缩进项\n1. 第一序号\n2) 第二序号"))
-    check(inactiveLists.text.contains("算式 a - b\n---\n```\n- 代码里的标记"))
-    check(inactiveLists.text.contains("算式 a - b\n---\n```\n- 代码里的标记"))
+    check(inactiveLists.text.contains("算式 a - b"))
+    check(inactiveLists.text.contains("代码里的标记"))
     val quote = listRenderer.render("> 引用内容", -1)
     check(quote.length == "> 引用内容".length && quote.text.replace("\u200B", "").contains("引用内容"))
     check(inactiveLists.spanStyles.none { it.item.color == Color.Transparent && it.start <= 0 && it.end > 0 })

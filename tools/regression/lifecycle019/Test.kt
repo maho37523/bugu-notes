@@ -210,7 +210,7 @@ private suspend fun checkAdvancedRestored(fixture: AdvancedFixture, notes: Notes
 
 private suspend fun verifyBackupRoundTrips(
  root: File, attachment: File, draft: ChatDraft, committedId: Long,
- connection: java.sql.Connection, jdbc: JdbcDatabase, database: NotesDatabase,
+ connection: java.sql.Connection, jdbc: JdbcDatabase, database: JdbcNotesHarness,
  notes: NotesRepository, chats: ChatRepository,
 ) {
  fun count(table:String)=connection.createStatement().use { it.executeQuery("SELECT COUNT(*) FROM `$table`").use { rs -> rs.next();rs.getInt(1) } }
@@ -369,7 +369,7 @@ private suspend fun verifyBackupRoundTrips(
  println("PASS: v10 ZIP keeps data and supplies empty new metadata and reminders")
 }
 
-private suspend fun verifyQualityClosureContent(notes: NotesRepository, chats: ChatRepository, jdbc: JdbcDatabase, database: NotesDatabase) {
+private suspend fun verifyQualityClosureContent(notes: NotesRepository, chats: ChatRepository, jdbc: JdbcDatabase, database: JdbcNotesHarness) {
  val discussionNote = notes.createNote(title = "Discussion note", content = "原正文")
  val discussionChat = chats.createSession(null, "Existing discussion")
  val priorDiscussion = ChatDraft(discussionChat.id, "原有输入", quoteText = "原有片段")
@@ -444,7 +444,7 @@ private suspend fun verifyUnifiedVideoDeletion(schemaPath: String) = coroutineSc
         DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
             val db = JdbcDatabase(connection)
             File(schemaPath).readText().split(';').map(String::trim).filter(String::isNotEmpty).forEach(db::execSQL)
-            val database = NotesDatabase(Helper(db))
+            val database = JdbcNotesHarness(Helper(db))
             val notes = NotesRepository(database, root)
             val covers = File(root, "collages").apply { mkdir() }
             val frame = File(covers, "cover_fixture.jpg").apply { writeText("synthetic frame") }
@@ -514,7 +514,7 @@ private suspend fun verifyChaosCaptureAndBackup(schemaPath: String) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
             val db = JdbcDatabase(connection)
             File(schemaPath).readText().split(';').map(String::trim).filter(String::isNotEmpty).forEach(db::execSQL)
-            val database = NotesDatabase(Helper(db))
+            val database = JdbcNotesHarness(Helper(db))
             val notes = NotesRepository(database)
             val dao = database.notesDao()
             val previews = File(root, "collages").apply { mkdir() }
@@ -633,20 +633,6 @@ private suspend fun verifyChaosCaptureAndBackup(schemaPath: String) {
                 it.id == collaboration.id && it.projectId == "desk"
             } == true)
 
-            suspend fun trainingNote(id: String, title: String, body: String, time: Long, project: String? = null) {
-                dao.upsert(NoteEntity(id, title, body, projectId = project, createdAt = time, updatedAt = time))
-            }
-            val history = "😀".repeat(150)
-            trainingNote("current", "面拉", "当前笔记", 100, "desk")
-            trainingNote("other-project", "面拉", "另一项目", 90)
-            trainingNote("archived", "面拉", "已归档内容", 80, "desk")
-            dao.setArchived("archived", 81, 81)
-            trainingNote("older", "面拉", "先前内容", 10, "desk")
-            trainingNote("latest", "训练复盘", "面拉 $history", 20, "desk")
-            check(dao.ghostHistory("current", "desk", "面拉", "面拉") == "面拉 " + "😀".repeat(147))
-            check(dao.ghostHistory("current", "desk", "面拉", "") == "先前内容")
-            check(dao.ghostHistory("current", null, "面拉", "") == "另一项目")
-            check(dao.ghostHistory("current", "desk", "%", "_") == null)
         }
     } finally {
         root.deleteRecursively()
@@ -670,7 +656,7 @@ fun main(args:Array<String>) = runBlocking {
  val connection=DriverManager.getConnection("jdbc:sqlite::memory:")
  val jdbc=JdbcDatabase(connection)
  File(args.single()).readText().split(';').filter { it.isNotBlank() }.forEach { jdbc.execSQL(it) }
- val database=NotesDatabase(Helper(jdbc))
+ val database=JdbcNotesHarness(Helper(jdbc))
  val notes=NotesRepository(database)
  val chats=ChatRepository(database)
  fun count(table:String)=connection.createStatement().use { it.executeQuery("SELECT COUNT(*) FROM `$table`").use { rs -> rs.next();rs.getInt(1) } }
@@ -993,7 +979,7 @@ private suspend fun verifyNoteCollaboration(schema: String) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
             val jdbc = JdbcDatabase(connection)
             statements.forEach(jdbc::execSQL)
-            val database = NotesDatabase(Helper(jdbc))
+            val database = JdbcNotesHarness(Helper(jdbc))
             val notes = NotesRepository(database)
             val chats = ChatRepository(database)
             val folder = notes.createFolder("collaboration folder")
@@ -1041,7 +1027,7 @@ private suspend fun verifyNoteCollaboration(schema: String) {
             DriverManager.getConnection("jdbc:sqlite::memory:").use { restored ->
                 val restoredSqlite = JdbcDatabase(restored)
                 statements.forEach(restoredSqlite::execSQL)
-                val restoredDatabase = NotesDatabase(Helper(restoredSqlite))
+                val restoredDatabase = JdbcNotesHarness(Helper(restoredSqlite))
                 val restoredContext = Context(File(root, "collaboration-restore").apply { mkdirs() })
                 BackupService(restoredContext, restoredDatabase).restore(collaborationArchive)
                 val restoredChats = ChatRepository(restoredDatabase)

@@ -77,7 +77,7 @@ fun PaperSettingsRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val pressSource = remember { MutableInteractionSource() }
-  val rowModifier = Modifier
+    val rowModifier = Modifier
         .fillMaxWidth()
         .heightIn(min = 52.dp)
         .then(

@@ -77,6 +77,7 @@ internal fun TranscriptSheet(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    @Suppress("ProduceStateDoesNotAssignValue")
     val entity by produceState<NoteTranscriptEntity?>(initialValue = null, noteId) {
         value = withContext(Dispatchers.IO) { repository.getTranscript(noteId) }
     }
@@ -313,8 +314,5 @@ private fun highlightedText(
 
 internal fun transcriptMetaLabel(meta: NoteTranscriptMeta): String {
     val duration = meta.durationMs.takeIf { it > 0 }?.let { TranscriptCodec.formatTimestamp(it) }
-    return buildString {
-        append("逐字稿")
-        duration?.let { append(" · ").append(it) }
-    }
+    return buildString { append("逐字稿"); duration?.let { append(" · ").append(it) } }
 }

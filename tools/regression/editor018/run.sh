@@ -1,8 +1,11 @@
 set -eu
-java_dir="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}/bin"
-cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches"
 project_dir=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$project_dir"
+# shellcheck source=tools/regression/ensure_java21.sh
+source "$project_dir/tools/regression/ensure_java21.sh"
+ensure_java21
+java_dir="$JAVA_HOME/bin"
+cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches"
 fixtures="$project_dir/tools/regression/editor018"
 root=$(mktemp -d "${TMPDIR:-/tmp}/dspro-editor-check.XXXXXX")
 trap 'rm -rf "$root"' EXIT

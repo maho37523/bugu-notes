@@ -253,6 +253,7 @@ internal fun NoteDocImageBlock(
                     }
                     Column(Modifier.fillMaxSize()) {
                         tiles.forEach { plan ->
+                            @Suppress("ProduceStateDoesNotAssignValue")
                             val bitmap by produceState<android.graphics.Bitmap?>(null, path, plan) {
                                 value = withContext(Dispatchers.IO) {
                                     LocalImageDecode.decodeTile(path, plan, probe.rawWidth)
@@ -275,6 +276,7 @@ internal fun NoteDocImageBlock(
                     }
                 }
                 else -> {
+                    @Suppress("ProduceStateDoesNotAssignValue")
                     val bitmap by produceState<android.graphics.Bitmap?>(null, path) {
                         value = withContext(Dispatchers.IO) {
                             row?.let { r -> files?.let { f -> AttachmentImage.decodeBitmap(f, r, 1400).first } }

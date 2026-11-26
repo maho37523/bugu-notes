@@ -1,7 +1,10 @@
 set -eu
 project_dir=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$project_dir"
-java_dir="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}/bin"
+# shellcheck source=tools/regression/ensure_java21.sh
+source "$project_dir/tools/regression/ensure_java21.sh"
+ensure_java21
+java_dir="$JAVA_HOME/bin"
 cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 lookup() { find "$cache" -name "$1" | head -1; }
 app_classes="$project_dir/android/app/build/tmp/kotlin-classes/debug"

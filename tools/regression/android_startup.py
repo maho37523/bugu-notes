@@ -39,7 +39,7 @@ def main():
     parser.add_argument('--creation-home', action='store_true')
     parser.add_argument('--refinement-home', action='store_true')
     parser.add_argument('--expected-api', choices=['35', '37'])
-    parser.add_argument('--expected-schema', default='9', choices=['9', '10'])
+    parser.add_argument('--expected-schema', default='16', choices=['9', '10', '11', '12', '13', '14', '15', '16'])
     parser.add_argument('--previous', type=Path, help='Schema 8 APK for upgrade test')
     parser.add_argument('--dangling-draft-folder', action='store_true',
                         help='Reproduce legacy temporary drafts pointing to deleted folders')

@@ -29,6 +29,8 @@ SUITES = [
     ('network', ['bash', 'tools/regression/network021/run.sh']),
     ('zip', ['python3', 'android/tools/regression/test_backup_zip_codec.py']),
     ('legacy_migration', ['python3', 'android/tools/regression/test_room_migration_v6.py']),
+    ('navigation_contract', ['python3', 'tools/regression/navigation_contract.py']),
+    ('mobile_ui_contract', ['python3', 'tools/regression/mobile_ui_contract.py']),
 ]
 
 BASELINE_PATH = ROOT / 'tools' / 'check_baseline.json'

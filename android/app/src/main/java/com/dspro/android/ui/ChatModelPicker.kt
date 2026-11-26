@@ -60,7 +60,7 @@ fun ChatModelPicker(
     val levels = selected?.supportedEfforts ?: supportedThinkingEfforts(provider, model)
     val validModel = validModelId(model) && (provider !in setOf("chatgpt", "moonshot-cn") || selected != null)
     val validManual = validModelId(manualModel)
-  val expired = active?.connection?.status == AiConnectionStatus.AuthExpired
+    val expired = active?.connection?.status == AiConnectionStatus.AuthExpired
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

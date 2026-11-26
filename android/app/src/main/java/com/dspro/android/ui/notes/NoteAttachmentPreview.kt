@@ -60,7 +60,6 @@ private fun LongImageBadge(modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
     )
 }
-
 @Composable
 private fun rememberAttachmentImage(
     files: NoteAttachmentFiles,
@@ -244,6 +243,7 @@ private fun NoteImageTiledBody(path: String, probe: com.dspro.android.ui.LongIma
     val cache = remember(path) { android.util.LruCache<Int, android.graphics.Bitmap>(12 * 1024 * 1024) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         itemsIndexed(tiles, key = { index, _ -> index }) { _, plan ->
+            @Suppress("ProduceStateDoesNotAssignValue")
             val bitmap by produceState<android.graphics.Bitmap?>(null, path, plan) {
                 value = withContext(Dispatchers.IO) {
                     cache.get(plan.sourceTop) ?: LocalImageDecode.decodeTile(path, plan, probe.rawWidth)?.also {

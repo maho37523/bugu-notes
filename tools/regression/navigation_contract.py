@@ -2,15 +2,22 @@
 from pathlib import Path
 import re
 import sys
-s = Path(sys.argv[1] if len(sys.argv) > 1 else 'android/app/src/main/java/com/dspro/android/ui/DshApp.kt').read_text()
+
+root = Path(__file__).resolve().parents[2]
+app = root / 'android/app/src/main/java/com/dspro/android/ui'
+dsh = (app / 'DshApp.kt').read_text()
+nav_state = (app / 'DshNavState.kt').read_text()
+
 checks = {
- 'tag management remains reachable': 'WorkspaceSidebarItem.Chats, WorkspaceSidebarItem.Categories)' not in s,
- 'creation restores previous mode': 'if (creationWasChat) openCreationChat() else openCreationEditor()' in s and 'creationWasChat = editingNoteId == null' in s,
- 'system back uses connection origin': 'Screen.Api -> connectionBack' in s,
- 'toolbar back uses connection origin': 'onBack = { screen = connectionBack }' in s,
- 'save uses connection origin': 'screen = connectionBack\n                                    toast("连接设置已保存")' in s,
- 'settings entry records origin': 'onApi = { connectionBack = Screen.Settings; screen = Screen.Api }' in s,
- 'composer entry records origin': bool(re.search(r'onConfigure = \{ (?:workspaceChange \{ )?modelPickerConnections = null; connectionBack = Screen.Chat; screen = Screen.Api \}', s)),
+    'tag management remains reachable': 'WorkspaceSidebarItem.Chats, WorkspaceSidebarItem.Categories)' not in dsh,
+    'creation restores previous mode': 'fun returnFromContent()' in dsh and 'restoreLocation(previous)' in dsh and 'sourceFrames' in dsh,
+    'system back uses connection origin': 'Screen.Api -> connectionBack' in dsh and 'restoreSettingsDestination' in dsh,
+    'toolbar back uses connection origin': 'restoreSettingsDestination(connectionBack)' in dsh,
+    'save keeps connection return target': 'onSaved = {' in dsh and 'toast("连接设置已更新")' in dsh,
+    'settings entry records origin': 'connectionBack = Screen.Settings; screen = Screen.Api' in dsh,
+    'composer entry records origin': 'connectionBack = Screen.StandaloneChat; screen = Screen.Api' in dsh,
+    'sidebar settings remembers prior screen': 'settingsBack = from' in nav_state and 'openSettings(from: Screen = screen)' in nav_state,
 }
-for name, ok in checks.items(): print(('PASS ' if ok else 'FAIL ') + name)
+for name, ok in checks.items():
+    print(('PASS ' if ok else 'FAIL ') + name)
 raise SystemExit(0 if all(checks.values()) else 1)

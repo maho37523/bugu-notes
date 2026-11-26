@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import check
+import delivery
 
 
 class Guardrails(unittest.TestCase):
@@ -151,6 +152,33 @@ class Guardrails(unittest.TestCase):
         self.assertTrue(all(s['status'] == 'not_run' for s in summary['steps'][2:]))
         # This synthetic isolated directory contains only a.md; clean the fixture.
         shutil.rmtree(summary['isolated_directory'])
+
+    def test_delivery_blocks_when_gradle_fails(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command and command[0].endswith('gradlew'):
+                return subprocess.CompletedProcess(command, 1)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(delivery, 'resolve_java_home', return_value=Path('/tmp/synthetic-jdk21')):
+            with patch('delivery.subprocess.run', side_effect=fake_run):
+                self.assertEqual(delivery.deliver(offline=True, quick_only=False), 1)
+        joined = [' '.join(c) for c in calls]
+        self.assertFalse(any('migration019' in cmd for cmd in joined))
+
+    def test_quick_only_does_not_run_regressions(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch('delivery.subprocess.run', side_effect=fake_run):
+            delivery.deliver(offline=False, quick_only=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('quick', calls[0])
 
 
 if __name__ == '__main__':

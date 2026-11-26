@@ -570,7 +570,7 @@ internal fun inlineMarkdown(
                 }
                 marker != null -> {
                     val size = marker.value.length
-                    val content = (token.groups[8] ?: token.groups[10])!!.value
+                    val content = (token.groups[10] ?: token.groups[12])?.value ?: return@forEach
                     withStyle(SpanStyle(
                         fontWeight = if (size >= 2) FontWeight.Bold else null,
                         fontStyle = if (size % 2 != 0) FontStyle.Italic else null,

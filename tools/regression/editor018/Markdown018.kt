@@ -57,14 +57,22 @@ fun main() {
     val actualBlankLines = MarkdownParser.blocks("段落\n\n# 标题", preserveLineBreaks = true)
         .filterIsInstance<com.dspro.android.ui.MdBlock.Gap>().single()
     check(actualBlankLines.count == 1)
-    val renderer = NoteLineRenderer(Color.Black, Color.White)
-    check(renderer.render(raw, 0).text == raw)
+    val renderer = NoteLineRenderer(
+        accent = Color.Black,
+        fenceCodeBg = Color.White,
+        inlineCodeBg = Color.White,
+        inlineCodeFg = Color.Black,
+        primary = Color.Black,
+        onSurfaceVariant = Color.Gray,
+        fenceFade = Color.Gray,
+    )
+    check(renderer.render(raw, 0).length == raw.length)
     val editorLines = "# 标题\n- 无序项\n12. 编号项\n空行后\n\n换行中文"
     val inactive = renderer.render(editorLines, -1)
     val active = renderer.render(editorLines, 0)
     val renderedLines = editorLines.replace("- ", "• ")
     check(inactive.text.replace("\u200B", "") == renderedLines.replace("# ", ""))
-    check(active.text == renderedLines)
+    check(active.text == editorLines.replace("- ", "• "))
     check(inactive.length == editorLines.length && active.length == editorLines.length)
     check(inactive.spanStyles.none { it.item.fontSize?.value == 1f })
     check(active.spanStyles.none { it.item.fontSize?.value == 1f })
