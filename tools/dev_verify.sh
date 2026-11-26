@@ -21,7 +21,9 @@ export_java() {
 }
 
 pick_device() {
+  local prefer_emulator="${SUJIAN_PREFER_EMULATOR:-}"
   local line serial state
+  local emulator=""
   local wireless=""
   local wired=""
   while IFS= read -r line; do
@@ -29,17 +31,27 @@ pick_device() {
     serial="${line%%[[:space:]]*}"
     state="${line##*[[:space:]]}"
     [[ "$state" != "device" ]] && continue
-    if [[ "$serial" == *:* ]]; then
+    if [[ "$serial" == emulator-* ]]; then
+      emulator="$serial"
+    elif [[ "$serial" == *:* ]]; then
       wireless="$serial"
     else
       wired="$serial"
     fi
   done < <(adb devices 2>/dev/null | tail -n +2)
-  if [[ -n "$wireless" ]]; then
+  if [[ -n "$prefer_emulator" && -n "$emulator" ]]; then
+    echo "$emulator"
+  elif [[ -n "$wireless" ]]; then
     echo "$wireless"
   elif [[ -n "$wired" ]]; then
     echo "$wired"
+  elif [[ -n "$emulator" ]]; then
+    echo "$emulator"
   fi
+}
+
+cmd_runtime() {
+  (cd "$ROOT" && python3 tools/android_runtime.py "$@")
 }
 
 cmd_quick() {
@@ -47,11 +59,17 @@ cmd_quick() {
 }
 
 cmd_check() {
-  if [[ "${1:-}" == "--offline" ]]; then
-    (cd "$ROOT" && python3 tools/delivery.py --offline)
-  else
-    (cd "$ROOT" && python3 tools/delivery.py)
-  fi
+  local offline=""
+  local runtime=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --offline) offline="--offline" ;;
+      --runtime) runtime="--runtime" ;;
+      *) echo "Unknown check flag: $1" >&2; exit 1 ;;
+    esac
+    shift
+  done
+  (cd "$ROOT" && python3 tools/delivery.py $offline $runtime)
 }
 
 cmd_install() {
@@ -111,13 +129,14 @@ usage() {
   cat <<'EOF'
 Usage:
   bash tools/dev_verify.sh quick
-  bash tools/dev_verify.sh check [--offline]   # full in-repo delivery (regressions + Lint + JVM tests)
+  bash tools/dev_verify.sh check [--offline] [--runtime]
+  bash tools/dev_verify.sh runtime ...           # android_runtime.py (BuguSmoke emulator only)
   bash tools/dev_verify.sh install             # requires ADB device; APK from check
   bash tools/dev_verify.sh logcat clear|dump
   bash tools/dev_verify.sh screencap [output_path]
 
 Isolated copy baseline (release-style): python3 tools/check.py baseline
-Runtime emulator/UI suites are never implied by check; run android/tools/regression scripts separately when AVD is available.
+Formal check does not start an emulator unless --runtime is passed.
 EOF
 }
 
@@ -127,6 +146,7 @@ main() {
   case "$cmd" in
     quick) cmd_quick "$@" ;;
     check) cmd_check "$@" ;;
+    runtime) shift; cmd_runtime "$@" ;;
     install) cmd_install ;;
     logcat) cmd_logcat "$@" ;;
     screencap) cmd_screencap "$@" ;;

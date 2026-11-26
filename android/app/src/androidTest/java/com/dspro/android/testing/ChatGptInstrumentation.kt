@@ -38,6 +38,7 @@ class ChatGptInstrumentation : Instrumentation() {
     private var seedUi = false
     private var backgroundFeatures = false
     private var editorCollaboration = false
+    private var runtimeBehavior = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         syntheticAvd = arguments?.getString("synthetic_avd").orEmpty()
@@ -51,12 +52,19 @@ class ChatGptInstrumentation : Instrumentation() {
         seedUi = arguments?.getString("seed_ui") == "true"
         backgroundFeatures = arguments?.getString("background_features") == "true"
         editorCollaboration = arguments?.getString("editor_collaboration") == "true"
+        runtimeBehavior = arguments?.getString("runtime_behavior") == "true"
         start()
     }
     override fun onStart() {
         val result = Bundle()
         try {
             check(Build.HARDWARE in setOf("ranchu", "goldfish") && syntheticAvd.startsWith("BuguSmoke"))
+            if (runtimeBehavior) {
+                val details = RuntimeBehaviorChecks.run(this)
+                result.putString("stream", "PASS: Android runtime behavior; $details")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             if (asrAudioDecode) {
                 try {
                     result.putString("stream", "PASS: Android ASR decode; ${AsrAudioDecodeChecks.run(this)}")

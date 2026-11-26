@@ -57,7 +57,7 @@ def run(name: str, command: list[str], *, cwd: Path, env: dict[str, str]) -> Ste
     return StepResult(name, status, result.returncode, command)
 
 
-def deliver(*, offline: bool, quick_only: bool) -> int:
+def deliver(*, offline: bool, quick_only: bool, runtime: bool) -> int:
     if quick_only:
         result = subprocess.run([sys.executable, 'tools/check.py', 'quick'], cwd=ROOT)
         print('RESULT: QUICK ONLY — not a full delivery pass.', flush=True)
@@ -80,6 +80,8 @@ def deliver(*, offline: bool, quick_only: bool) -> int:
         ':app:assembleDebug',
         ':app:lintDebug',
     ]
+    if runtime:
+        build_cmd.append(':app:assembleDebugAndroidTest')
     steps.append(run('android_build', build_cmd, cwd=android, env=env))
 
     for name, command in SUITES:
@@ -88,22 +90,44 @@ def deliver(*, offline: bool, quick_only: bool) -> int:
             continue
         steps.append(run(name, command, cwd=ROOT, env=env))
 
-    return summarize(steps)
+    runtime_status = 'NOT_RUN'
+    if runtime:
+        if any(step.status == 'FAIL' for step in steps):
+            steps.append(StepResult('runtime_verify', 'NOT_RUN', -1, [sys.executable, 'tools/android_runtime.py', 'verify', 'core']))
+            runtime_status = 'BLOCKED'
+        else:
+            runtime_cmd = [sys.executable, 'tools/android_runtime.py', 'verify', 'core']
+            runtime_step = run('runtime_verify', runtime_cmd, cwd=ROOT, env=env)
+            steps.append(runtime_step)
+            runtime_status = runtime_step.status
+
+    return summarize(steps, runtime_status=runtime_status)
 
 
-def summarize(steps: list[StepResult]) -> int:
+def summarize(steps: list[StepResult], *, runtime_status: str = 'NOT_RUN') -> int:
     failed = [step for step in steps if step.status == 'FAIL']
     not_run = [step for step in steps if step.status == 'NOT_RUN']
     print('--- delivery summary ---', flush=True)
     for step in steps:
         print(f'{step.status:8} {step.name}', flush=True)
     if failed:
-        print('DELIVERY: FAIL', flush=True)
+        print('DELIVERY: FAIL (deterministic)', flush=True)
+        print(f'RUNTIME: {runtime_status}', flush=True)
         return 1
     if not_run:
         print('DELIVERY: BLOCKED (prerequisite failed; see NOT_RUN steps)', flush=True)
+        print(f'RUNTIME: {runtime_status}', flush=True)
         return 1
-    print('DELIVERY: PASS (in-repo; runtime ADB/UI checks not included)', flush=True)
+    if runtime_status == 'PASS':
+        print('DELIVERY: PASS (deterministic + runtime)', flush=True)
+        print('RUNTIME: PASS', flush=True)
+        return 0
+    if runtime_status == 'FAIL':
+        print('DELIVERY: PASS (deterministic only)', flush=True)
+        print('RUNTIME: FAIL', flush=True)
+        return 1
+    print('DELIVERY: PASS (in-repo deterministic; runtime not executed)', flush=True)
+    print(f'RUNTIME: {runtime_status}', flush=True)
     return 0
 
 
@@ -111,9 +135,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--offline', action='store_true', help='Pass --offline to Gradle')
     parser.add_argument('--quick-only', action='store_true', help='Run tools/check.py quick only')
+    parser.add_argument('--runtime', action='store_true', help='After deterministic checks, run android_runtime verify core')
     args = parser.parse_args()
     try:
-        return deliver(offline=args.offline, quick_only=args.quick_only)
+        return deliver(offline=args.offline, quick_only=args.quick_only, runtime=args.runtime)
     except RuntimeError as error:
         print(f'BLOCKED: {error}', file=sys.stderr)
         return 1

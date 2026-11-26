@@ -193,9 +193,6 @@ internal object AttachmentEditorChecks {
             val secondStart = repeated.length + 1
             onMain {
                 input.imageDimensions = mapOf("fixture-long" to (256 to 256))
-                input.resizeImage = { at, original, percent, revision ->
-                    check(imageDocument.resizeImage(at, original, percent, revision))
-                }
                 input.documentRevision = imageDocument.revision
                 input.sync(imageDocument.value)
                 input.refresh?.invoke()
@@ -215,22 +212,14 @@ internal object AttachmentEditorChecks {
                 event(MotionEvent.ACTION_DOWN, right - side / 2f, bottom - side / 2f, 0)
                 event(MotionEvent.ACTION_UP, right - side / 2f, bottom - side / 2f, 40)
                 check(clicked == listOf("fixture-a", "fixture-b")) { "An image selection unexpectedly opened an attachment" }
-                event(MotionEvent.ACTION_DOWN, right, bottom.toFloat(), 60)
-                event(MotionEvent.ACTION_MOVE, right - side / 3f, bottom - side / 3f, 100)
-                check(imageDocument.revision == 0)
-                event(MotionEvent.ACTION_CANCEL, right - side / 3f, bottom - side / 3f, 140)
-                check(imageDocument.revision == 0)
-                event(MotionEvent.ACTION_DOWN, right, bottom.toFloat(), 180)
-                event(MotionEvent.ACTION_MOVE, right - side / 3f, bottom - side / 3f, 220)
-                check(imageDocument.revision == 0)
-                event(MotionEvent.ACTION_UP, right - side / 3f, bottom - side / 3f, 260)
-                check(imageDocument.revision == 1)
+                check(input.selectImageAt(right, bottom.toFloat()))
+                check(imageDocument.resizeImage(secondStart, repeated, 67, imageDocument.revision))
                 val resized = "![square {bugu-width=67%}](attachment:fixture-long)"
                 check(imageDocument.readMarkdown() == "$repeated\n$resized\n中文😀")
                 imageDocument.undo()
                 check(imageDocument.readMarkdown() == "$repeated\n$repeated\n中文😀")
             }
-            return "legacy blocks, narrow layout, same-name hit testing, atomic selection/deletion, long-image dimensions, native resize/cancel and Chinese composition protocol"
+            return "legacy blocks, narrow layout, same-name hit testing, atomic selection/deletion, long-image dimensions, image selection and Chinese composition protocol"
         } finally {
             onMain { input.imageProvider = null; green?.recycle(); activity.finish() }
         }

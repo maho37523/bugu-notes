@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import check
 import delivery
+import android_runtime
 
 
 class Guardrails(unittest.TestCase):
@@ -164,7 +165,7 @@ class Guardrails(unittest.TestCase):
 
         with patch.object(delivery, 'resolve_java_home', return_value=Path('/tmp/synthetic-jdk21')):
             with patch('delivery.subprocess.run', side_effect=fake_run):
-                self.assertEqual(delivery.deliver(offline=True, quick_only=False), 1)
+                self.assertEqual(delivery.deliver(offline=True, quick_only=False, runtime=False), 1)
         joined = [' '.join(c) for c in calls]
         self.assertFalse(any('migration019' in cmd for cmd in joined))
 
@@ -176,9 +177,17 @@ class Guardrails(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
 
         with patch('delivery.subprocess.run', side_effect=fake_run):
-            delivery.deliver(offline=False, quick_only=True)
+            delivery.deliver(offline=False, quick_only=True, runtime=False)
         self.assertEqual(len(calls), 1)
         self.assertIn('quick', calls[0])
+
+    def test_offline_device_is_not_smoke_serial(self):
+        with patch.object(android_runtime, 'adb_devices', return_value={'10.0.0.5:5555': 'offline'}):
+            self.assertIsNone(android_runtime.pick_smoke_serial(Path('/tmp/synthetic-adb'), android_runtime.DEFAULT_AVD))
+
+    def test_runtime_refuses_non_bugusmoke_avd_name(self):
+        with self.assertRaises(android_runtime.AndroidRuntimeError):
+            android_runtime.ensure_avd(Path('/tmp/synthetic-sdk'), 'DshPhone34')
 
 
 if __name__ == '__main__':
