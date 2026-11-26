@@ -33,7 +33,6 @@ v0.4.0 项目目录 scope、嵌套目录树、父级操作和内容上下文新�
 
 ## 未实现真实闭环 / 仅演示
 
-- Android `ui/VoiceScreen.kt` 使用固定文本与延时，未发现真实录音/ASR/TTS。
 - Android 任务和插件使用 `data/MockData.kt` 与内存开关；未发现后台调度或连接器执行。分享、朗读操作显示演示提示。
 - [Web 原型](../prototype/README.md) 的 AI、研究、语音、任务和分享导出属于模拟交互，不代表原生能力。
 - [早期产品定义](02-deepseek-android-product-spec.md)、[旧审计及路线图](05-feature-audit-and-roadmap.md) 中的真实深度研究、推送任务、电脑 DSH 配对/远程执行、云同步、协作、连接器、后台语音、小组件等，当前未发现完整原生实现证据。历史 P2 或明确不做项不自动纳入重启范围。

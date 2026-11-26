@@ -144,20 +144,12 @@ internal fun DshApp(
     val startupLocation = remember { WorkspaceLocation.restore(savedLocation) }
     var locationReady by remember { mutableStateOf(false) }
     val readingPositions = remember { mutableMapOf<Long, ChatReadingPosition>() }
-    val navState = remember { DshNavState() }
+    val navState = rememberSaveable(saver = DshNavState.Saver) { DshNavState() }
     var showIdentity by remember { mutableStateOf(false) }
     var editorNavigationGuard by remember { mutableStateOf<((() -> Unit) -> Unit)?>(null) }
-    var editingNoteId by remember { mutableStateOf<String?>(null) }
-    var lastEditorNoteId by remember { mutableStateOf<String?>(null) }
-    var newNoteDraft by remember { mutableStateOf<com.dspro.android.data.notes.NoteEntity?>(null) }
     var newNoteState by remember { mutableStateOf(com.dspro.android.ui.notes.NewNoteEditorState()) }
     var libraryFilter by rememberSaveable { mutableStateOf(ContentFilter.All) }
-    var libraryFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryFolderFocus by rememberSaveable { mutableStateOf<String?>(null) }
-    var archiveFolderId by rememberSaveable { mutableStateOf<String?>(null) }
-    var libraryExpandedFolderIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var folderNavigationJson by rememberSaveable { mutableStateOf("{}") }
-    var folderNavigationScope by rememberSaveable { mutableStateOf("global") }
     var creationRequest by remember { mutableStateOf<NewWorkspaceContent?>(null) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var folderNameInput by remember { mutableStateOf("") }
@@ -174,19 +166,7 @@ internal fun DshApp(
     val projects by projectsRepository.projects.collectAsStateWithLifecycle(initialValue = emptyList())
     val activeProject = projects.firstOrNull { it.id == activeProjectId }
     LaunchedEffect(activeProjectId) {
-        val nextScope = activeProjectId?.let { "project:$it" } ?: "global"
-        if (nextScope == folderNavigationScope) return@LaunchedEffect
-        val saved = runCatching { org.json.JSONObject(folderNavigationJson) }.getOrDefault(org.json.JSONObject())
-        saved.put(folderNavigationScope, org.json.JSONObject()
-            .put("selected", libraryFolderId ?: org.json.JSONObject.NULL)
-            .put("expanded", org.json.JSONArray(libraryExpandedFolderIds)))
-        val restored = saved.optJSONObject(nextScope) ?: org.json.JSONObject()
-        val selected = restored.opt("selected")?.takeUnless { it == org.json.JSONObject.NULL }?.toString()
-        val expanded = restored.optJSONArray("expanded")?.let { rows -> (0 until rows.length()).map { rows.getString(it) } }.orEmpty()
-        folderNavigationJson = saved.toString()
-        libraryFolderId = selected
-        libraryExpandedFolderIds = expanded
-        folderNavigationScope = nextScope
+        navState.folders.onProjectScopeChanged(activeProjectId)
     }
     val memoryFlow = remember(activeProjectId) { memoryRepository.observe(activeProjectId) }
     val memoryRowsState = remember(memoryFlow) { mutableStateOf<List<com.dspro.android.data.notes.MemoryEntity>?>(null) }
@@ -196,23 +176,18 @@ internal fun DshApp(
     var showGlobalMemory by remember { mutableStateOf(false) }
     val globalMemoryFlow = remember { memoryRepository.observe(null) }
     val globalMemories by globalMemoryFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    var screen by remember { mutableStateOf(Screen.Library) }
-    var chaosMode by rememberSaveable { mutableStateOf(false) }
     var batchSelection by remember { mutableStateOf(BatchSelection()) }
     val visibleRegistry = remember { BatchVisibleRegistry() }
     var batchMove by remember { mutableStateOf<Pair<Boolean, BatchSelection>?>(null) }
     val trashSnackbar = remember { SnackbarHostState() }
-    LaunchedEffect(screen, chaosMode, activeProjectId) {
+    LaunchedEffect(navState.screen, navState.chaosMode, activeProjectId) {
         batchSelection = batchSelection.exit()
     }
-    val librarySection = when (screen) {
+    val librarySection = when (navState.screen) {
         Screen.Archive -> LibrarySection.Archive
         Screen.Trash -> LibrarySection.Trash
         else -> LibrarySection.Library
     }
-    var settingsBack by rememberSaveable { mutableStateOf(Screen.Library) }
-    var expandAsrInConnection by rememberSaveable { mutableStateOf(false) }
-    var connectionBack by rememberSaveable { mutableStateOf(Screen.Settings) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchTag by rememberSaveable { mutableStateOf<String?>(null) }
     var searchType by rememberSaveable { mutableStateOf<String?>(null) }
@@ -222,7 +197,6 @@ internal fun DshApp(
     }
     val searchEmission by searchFlow.collectAsStateWithLifecycle(initialValue = searchIdentity to emptyList())
     val searchResults = if (searchEmission.first == searchIdentity) searchEmission.second else emptyList()
-    var memoryBack by rememberSaveable { mutableStateOf(Screen.StandaloneChat) }
     var sessions by remember { mutableStateOf<List<Session>>(emptyList()) }
     var activeId by remember { mutableStateOf(0L) }
     var focusReading by remember { mutableStateOf<ChatReadingPosition?>(null) }
@@ -272,8 +246,8 @@ internal fun DshApp(
     val trashFlow = remember(notesRepository) { notesRepository.observeTrash() }
     val trashedNotes by trashFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val standaloneTrash = trashedChats.filter { it.boundNoteId == null }
-    LaunchedEffect(screen) {
-        if (screen == Screen.Trash) {
+    LaunchedEffect(navState.screen) {
+        if (navState.screen == Screen.Trash) {
             try { notesRepository.cleanupTrash() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { android.util.Log.w("RecycleBin", "Automatic cleanup could not finish", error) }
@@ -390,13 +364,13 @@ internal fun DshApp(
 
     LaunchedEffect(activeProjectId, pickerFolders, folderLoadState) {
         if (!folderLoadState.loaded || folderLoadState.projectId != activeProjectId) return@LaunchedEffect
-        val selected = libraryFolderId
+        val selected = navState.folders.libraryFolderId
         if (selected != null && pickerFolders.none { it.id == selected }) {
-            libraryFolderId = null
-            libraryExpandedFolderIds = libraryExpandedFolderIds.filter { id -> pickerFolders.any { it.id == id } }
+            navState.folders.libraryFolderId = null
+            navState.folders.libraryExpandedFolderIds = navState.folders.libraryExpandedFolderIds.filter { id -> pickerFolders.any { it.id == id } }
             toast("所选文件夹已不存在，已返回当前项目根目录")
         } else {
-            libraryExpandedFolderIds = libraryExpandedFolderIds.filter { id -> pickerFolders.any { it.id == id } }
+            navState.folders.libraryExpandedFolderIds = navState.folders.libraryExpandedFolderIds.filter { id -> pickerFolders.any { it.id == id } }
         }
     }
 
@@ -431,11 +405,11 @@ internal fun DshApp(
                 }
             }
             imported.onSuccess { note ->
-                if (activeProjectId == targetProjectId && libraryFolderId == targetFolderId) {
+                if (activeProjectId == targetProjectId && navState.folders.libraryFolderId == targetFolderId) {
                     sourceFrames = emptyList()
-                    editingNoteId = note.id
-                    newNoteDraft = null
-                    screen = Screen.NoteEditor
+                    navState.editingNoteId = note.id
+                    navState.newNoteDraft = null
+                    navState.screen = Screen.NoteEditor
                     toast("已导入笔记《${note.title}》")
                 } else {
                     toast("笔记已导入到原工作区；当前范围已变化，因此未打开该笔记")
@@ -478,7 +452,7 @@ internal fun DshApp(
         readingRequest++
     }
     fun currentReading(): ChatReadingPosition? {
-        if (screen == Screen.StandaloneChat && readingRequest == appliedReadingRequest) {
+        if (navState.screen == Screen.StandaloneChat && readingRequest == appliedReadingRequest) {
             val id = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }?.key as? Long
             if (id != null && messages.any { it.id == id }) return ChatReadingPosition(id, listState.firstVisibleItemScrollOffset)
         }
@@ -486,11 +460,11 @@ internal fun DshApp(
     }
     fun captureLocation(): WorkspaceLocation {
         val anchor = currentReading()
-        return WorkspaceLocation(screen, activeProjectId, activeId, editingNoteId,
-            if (screen == Screen.Archive) archiveFolderId else libraryFolderId,
+        return WorkspaceLocation(navState.screen, activeProjectId, activeId, navState.editingNoteId,
+            if (navState.screen == Screen.Archive) navState.folders.archiveFolderId else navState.folders.libraryFolderId,
             anchor?.messageId, anchor?.offset ?: 0, searchQuery, searchTag, searchType,
             searchListState.firstVisibleItemIndex, searchListState.firstVisibleItemScrollOffset,
-            blankNote = newNoteDraft != null, contentFolderId = newNoteDraft?.folderId ?: temporaryFolderId)
+            blankNote = navState.newNoteDraft != null, contentFolderId = navState.newNoteDraft?.folderId ?: temporaryFolderId)
     }
     fun captureReading() { currentReading()?.let { if (activeId != 0L) readingPositions[activeId] = it } }
     fun pushSource() {
@@ -646,12 +620,12 @@ internal fun DshApp(
     }
 
     fun openNoteFromHere(note: com.dspro.android.data.notes.NoteEntity) {
-        if (screen == Screen.NoteEditor && editingNoteId == note.id) return
+        if (navState.screen == Screen.NoteEditor && navState.editingNoteId == note.id) return
         pushSource()
         if (note.projectId != activeProjectId) activateTemporaryChat(note.projectId)
-        newNoteDraft = null
-        editingNoteId = note.id
-        screen = Screen.NoteEditor
+        navState.newNoteDraft = null
+        navState.editingNoteId = note.id
+        navState.screen = Screen.NoteEditor
     }
 
     suspend fun persistDraft(expected: DraftInput = draftInput(), accepted: DraftInput = expected): Boolean = draftMutex.withLock {
@@ -795,12 +769,12 @@ internal fun DshApp(
         if (destination == null) {
             toast("原对话已不可用")
         } else {
-            if (fromSearch || screen == Screen.Library) pushSource()
+            if (fromSearch || navState.screen == Screen.Library) pushSource()
             if (destination.id != activeId) activateSession(destination)
             if (messageId != null) requestReading(ChatReadingPosition(messageId, 0))
-            editingNoteId = null
-            newNoteDraft = null
-            screen = Screen.StandaloneChat
+            navState.editingNoteId = null
+            navState.newNoteDraft = null
+            navState.screen = Screen.StandaloneChat
             drawerState.close()
         }
     }
@@ -821,7 +795,7 @@ internal fun DshApp(
     }
 
     fun guardEditorNavigation(action: () -> Unit) {
-        if (screen == Screen.NoteEditor) editorNavigationGuard?.invoke(action) ?: action()
+        if (navState.screen == Screen.NoteEditor) editorNavigationGuard?.invoke(action) ?: action()
         else action()
     }
 
@@ -830,21 +804,18 @@ internal fun DshApp(
         newNoteState = com.dspro.android.ui.notes.NewNoteEditorState(folderId = folderId, projectId = projectId)
         val draft = NoteEntity(id, "", "", folderId, projectId, createdAt = now, updatedAt = now)
         blankNotes[id] = draft to newNoteState
-        newNoteDraft = draft; editingNoteId = id; screen = Screen.NoteEditor
+        navState.newNoteDraft = draft; navState.editingNoteId = id; navState.screen = Screen.NoteEditor
     }
 
     fun openLibrary() {
-        chaosMode = false
-        editingNoteId = null
-        newNoteDraft = null
+        navState.openLibrary()
         sourceFrames = emptyList()
-        screen = Screen.Library
     }
 
     fun returnToMainWorkspace() = workspaceChange {
         batchSelection = batchSelection.exit()
-        archiveFolderId = null
-        screen = Screen.Library
+        navState.folders.archiveFolderId = null
+        navState.screen = Screen.Library
         scope.launch { drawerState.close() }
     }
 
@@ -867,17 +838,11 @@ internal fun DshApp(
             searchType = location.type
             pendingSearchPosition = location.searchIndex to location.searchOffset
         }
-        val scopeKey = projectId?.let { "project:$it" } ?: "global"
         val folder = location.folderId?.takeIf { workspaceSearchService.availableFolder(projectId, it) }
         if (location.screen == Screen.Archive) {
-            archiveFolderId = location.folderId?.takeIf { notesRepository.getFolder(it)?.projectId == projectId }
-        } else if (folderNavigationScope == scopeKey) libraryFolderId = folder
-        else {
-            val saved = org.json.JSONObject(folderNavigationJson)
-            val target = saved.optJSONObject(scopeKey) ?: org.json.JSONObject()
-            target.put("selected", folder ?: org.json.JSONObject.NULL)
-            saved.put(scopeKey, target)
-            folderNavigationJson = saved.toString()
+            navState.folders.archiveFolderId = location.folderId?.takeIf { notesRepository.getFolder(it)?.projectId == projectId }
+        } else {
+            navState.folders.writeFolderForScope(projectId, folder)
         }
         val storedNote = location.noteId?.let { notesRepository.getNote(it) }
         val note = storedNote?.takeIf { it.projectId == projectId && notesRepository.reminderNoteActive(it.id) }
@@ -890,17 +855,17 @@ internal fun DshApp(
             Screen.StandaloneChat -> location.sessionId == 0L || session != null
             else -> true
         }
-        editingNoteId = note?.id.takeIf { valid }
-        newNoteDraft = null
+        navState.editingNoteId = note?.id.takeIf { valid }
+        navState.newNoteDraft = null
         if (valid && note == null && blank != null) {
-            editingNoteId = blank.first.id
-            newNoteDraft = blank.first
+            navState.editingNoteId = blank.first.id
+            navState.newNoteDraft = blank.first
             newNoteState = blank.second
         } else if (valid && canRestoreBlank) {
             val draftFolder = location.contentFolderId?.takeIf { workspaceSearchService.availableFolder(projectId, it) }
             openBlankNote(projectId, draftFolder, checkNotNull(location.noteId))
         }
-        if (valid) screen = location.screen
+        if (valid) navState.screen = location.screen
         else {
             openLibrary()
             toast("原来的内容已不可用，已返回目录")
@@ -914,8 +879,8 @@ internal fun DshApp(
     }
 
     suspend fun rememberCurrentNote() {
-        if (screen != Screen.NoteEditor) return
-        val noteId = editingNoteId ?: return
+        if (navState.screen != Screen.NoteEditor) return
+        val noteId = navState.editingNoteId ?: return
         val note = notesRepository.getNote(noteId) ?: return
         if (notesRepository.reminderNoteActive(noteId)) rememberRecentNote(note)
     }
@@ -930,9 +895,9 @@ internal fun DshApp(
         } else openLibrary()
     }
 
-    LaunchedEffect(screen, searchResults, pendingSearchPosition) {
+    LaunchedEffect(navState.screen, searchResults, pendingSearchPosition) {
         val position = pendingSearchPosition ?: return@LaunchedEffect
-        if (screen == Screen.Search && searchResults.isNotEmpty()) {
+        if (navState.screen == Screen.Search && searchResults.isNotEmpty()) {
             searchListState.scrollToItem(position.first.coerceIn(0, searchResults.lastIndex), position.second)
             pendingSearchPosition = null
         }
@@ -947,7 +912,7 @@ internal fun DshApp(
             if (latestNotification != target) return@workspaceChange
             if (target.kind == "chaos") {
                 openLibrary()
-                chaosMode = true
+                navState.chaosMode = true
                 locationReady = true
                 drawerState.close()
                 if (latestNotification == target) acknowledgeNotification()
@@ -959,19 +924,19 @@ internal fun DshApp(
             if (noteId != null) {
                 val note = notesRepository.getNote(noteId)
                 if (note == null || !notesRepository.reminderNoteActive(note.id)) toast("原笔记已不可用")
-                else if (screen != Screen.NoteEditor || editingNoteId != note.id) {
+                else if (navState.screen != Screen.NoteEditor || navState.editingNoteId != note.id) {
                     if (locationReady) pushSource()
                     if (activeProjectId != note.projectId) activateTemporaryChat(note.projectId)
-                    newNoteDraft = null
-                    editingNoteId = note.id
-                    screen = Screen.NoteEditor
+                    navState.newNoteDraft = null
+                    navState.editingNoteId = note.id
+                    navState.screen = Screen.NoteEditor
                 }
             } else if (session != null) {
-                if (locationReady && (screen != Screen.StandaloneChat || session.id != activeId)) pushSource()
+                if (locationReady && (navState.screen != Screen.StandaloneChat || session.id != activeId)) pushSource()
                 if (session.id != activeId) activateSession(session)
-                newNoteDraft = null
-                editingNoteId = null
-                screen = Screen.StandaloneChat
+                navState.newNoteDraft = null
+                navState.editingNoteId = null
+                navState.screen = Screen.StandaloneChat
                 drawerState.close()
             } else toast("原对话已不可用")
             locationReady = true
@@ -991,9 +956,9 @@ internal fun DshApp(
             ?.takeIf { it.projectId == project && notesRepository.reminderNoteActive(it.id) }
         if (note == null) openBlankNote(project, folder)
         else {
-            newNoteDraft = null
-            editingNoteId = note.id
-            screen = Screen.NoteEditor
+            navState.newNoteDraft = null
+            navState.editingNoteId = note.id
+            navState.screen = Screen.NoteEditor
         }
     }
 
@@ -1023,9 +988,9 @@ internal fun DshApp(
             workspacePreferences.clearTemporarySettings(request.projectId)
             activateTemporaryChat(request.projectId, request.folderId)
             temporarySettings = ConversationSettings()
-            editingNoteId = null
-            newNoteDraft = null
-            screen = Screen.StandaloneChat
+            navState.editingNoteId = null
+            navState.newNoteDraft = null
+            navState.screen = Screen.StandaloneChat
         } else {
             if (request.projectId != activeProjectId) activateTemporaryChat(request.projectId)
             openBlankNote(request.projectId, request.folderId)
@@ -1037,7 +1002,7 @@ internal fun DshApp(
     fun prepareCreation(chat: Boolean, here: Boolean) = guardEditorNavigation {
         workspaceChange {
             val desiredProject = if (here) activeProjectId else creationPreferences.projectId
-            val desiredFolder = if (here) libraryFolderId else creationPreferences.folderId
+            val desiredFolder = if (here) navState.folders.libraryFolderId else creationPreferences.folderId
             val projectRow = desiredProject?.let { projectsRepository.get(it) }
             val validProject = desiredProject == null || projectRow != null && projectRow.archivedAt == null
             val project = desiredProject.takeIf { validProject }
@@ -1054,17 +1019,16 @@ internal fun DshApp(
 
     fun selectWorkspaceItem(item: WorkspaceSidebarItem) = guardEditorNavigation {
         val act = {
-            handleWorkspaceSidebarItem(
-                item, navState, screen, { screen = it }, { settingsBack = it }, ::openLibrary,
-            ) { archiveFolderId = null }
+            handleWorkspaceSidebarItem(navState, item)
+            scope.launch { drawerState.close() }
         }
         val skipDraftWait = shouldSkipSidebarDraftWait(
-            item, screen, newNoteDraft, draftReady(), workspaceBusy, backupBusy, validatingNoteDraft,
+            item, navState.screen, navState.newNoteDraft, draftReady(), workspaceBusy, backupBusy, validatingNoteDraft,
         )
         if (skipDraftWait) act() else workspaceChange { act() }
     }
 
-    val topRoute = ScreenTransitionPolicy.routeKey(chatLoaded, screen)
+    val topRoute = ScreenTransitionPolicy.routeKey(chatLoaded, navState.screen)
     val overlayCoveringWorkspace = PaperOverlayRouteLogic.isOverlayRoute(topRoute)
     OverlayDrawerSnapEffect(overlayCoveringWorkspace, drawerState)
 
@@ -1081,11 +1045,11 @@ internal fun DshApp(
             activateTemporaryChat(project, folder)
             when (creationPreferences.startupPage) {
                 StartupPage.Library -> {
-                    libraryFolderId = folder
-                    screen = Screen.Library
+                    navState.folders.libraryFolderId = folder
+                    navState.screen = Screen.Library
                 }
                 StartupPage.Editor -> openStartupEditor(project, folder)
-                StartupPage.Chat -> screen = Screen.StandaloneChat
+                StartupPage.Chat -> navState.screen = Screen.StandaloneChat
             }
             locationReady = true
         } else activateTemporaryChat(null)
@@ -1099,13 +1063,13 @@ internal fun DshApp(
                     it.boundNoteId == null && it.id == creationChats[projectId] && it.projectId == projectId && !it.archived && !it.deleted
                 }
                 if (previous == null) activateTemporaryChat(projectId) else activateSession(previous)
-                editingNoteId = null
+                navState.editingNoteId = null
                 searchTag = null
                 sourceFrames = emptyList()
-                screen = Screen.Library
+                navState.screen = Screen.Library
             }
         } else {
-            screen = Screen.Library
+            navState.screen = Screen.Library
         }
     }
 
@@ -1115,7 +1079,7 @@ internal fun DshApp(
         sessions = sessions.map { if (it.id in ids) it.copy(deleted = true) else it }
         if (activeId in ids) {
             activateTemporaryChat(activeProjectId)
-            screen = Screen.Library
+            navState.screen = Screen.Library
         }
     }
 
@@ -1132,7 +1096,7 @@ internal fun DshApp(
                     sessions = sessions.map { if (it.id in chatIds) it.copy(deleted = true) else it }
                     if (activeId in chatIds) {
                         activateTemporaryChat(activeProjectId)
-                        screen = Screen.Library
+                        navState.screen = Screen.Library
                     }
                 }
                 batchSelection = batchSelection.exit()
@@ -1193,7 +1157,7 @@ internal fun DshApp(
         chatRepository.move(session.id, projectId)
         sessions = sessions.map { if (it.id == session.id) it.copy(projectId = projectId, folderId = null) else it }
         if (session.id == activeId) activateSession(sessions.first { it.id == session.id })
-        screen = Screen.StandaloneChat
+        navState.screen = Screen.StandaloneChat
         drawerState.close()
     }
 
@@ -1210,11 +1174,11 @@ internal fun DshApp(
     }
 
     fun editorSendIsCurrent(editor: EditorSend): Boolean =
-        screen == Screen.NoteEditor && editingNoteId == editor.note.id &&
+        navState.screen == Screen.NoteEditor && navState.editingNoteId == editor.note.id &&
             editor.conversation.capture === editor.capture
 
     fun send(approved: SendConsent? = null, rememberApproval: Boolean = false, previewOnly: Boolean = false, editor: EditorSend? = null) {
-        val inspiration = editor == null && screen == Screen.StandaloneChat
+        val inspiration = editor == null && navState.screen == Screen.StandaloneChat
         val immediate = inspiration && !previewOnly
         fun selectedConfig() = if (inspiration) inspirationConfig() else apiConfig
         val originalText = editor?.conversation?.input ?: input
@@ -1254,9 +1218,9 @@ internal fun DshApp(
         if (!previewOnly && !selectedConfig().isConfigured) {
             toast(if (!selectedConfig().secureStorageAvailable) "安全存储不可用，请检查设备后重新配置" else if (selectedConfig().provider == "chatgpt") "请先登录并授权 ChatGPT，然后选择可用模型" else "请先配置 API Key")
             if (editor != null) return
-            settingsBack = Screen.StandaloneChat
-            connectionBack = Screen.StandaloneChat
-            workspaceChange { screen = if (selectedConfig().provider == "chatgpt") Screen.Api else Screen.Settings }
+            navState.settingsBack = Screen.StandaloneChat
+            navState.connectionBack = Screen.StandaloneChat
+            workspaceChange { navState.screen = if (selectedConfig().provider == "chatgpt") Screen.Api else Screen.Settings }
             return
         }
         val requestConfig = appContainer.decorateConfig(selectedConfig())
@@ -1299,7 +1263,7 @@ internal fun DshApp(
         val sendSessionId = editor?.conversation?.sessionId ?: activeId
         val sendTemporaryFolderId = temporaryFolderId
         val sendQuote = quotedText.takeIf { editor == null }
-        val isNewEditorNote = editor != null && newNoteDraft?.id == editor.note.id
+        val isNewEditorNote = editor != null && navState.newNoteDraft?.id == editor.note.id
         val now = "%02d:%02d".format(
             java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
             java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE)
@@ -1579,7 +1543,7 @@ internal fun DshApp(
         }
     }
 
-    val showingChat = screen == Screen.StandaloneChat && draftReady()
+    val showingChat = navState.screen == Screen.StandaloneChat && draftReady()
     LaunchedEffect(showingChat, activeId, messageHydratedFor, readingRequest, messages.size) {
         if (!showingChat || activeId == 0L || appliedReadingRequest == readingRequest || messageHydratedFor != activeId) return@LaunchedEffect
         val position = focusReading
@@ -1594,16 +1558,16 @@ internal fun DshApp(
     }
 
     fun restoreSettingsDestination(destination: Screen) {
-        if (destination == Screen.NoteEditor && editingNoteId == null) openLibrary()
-        else screen = destination
+        if (destination == Screen.NoteEditor && navState.editingNoteId == null) openLibrary()
+        else navState.screen = destination
     }
 
     fun closeScreen() = workspaceChange {
-        if (screen == Screen.Settings) expandAsrInConnection = false
-        restoreSettingsDestination(when (screen) {
-            Screen.Api -> connectionBack
-            Screen.Memory -> memoryBack
-            Screen.Settings -> settingsBack
+        if (navState.screen == Screen.Settings) navState.expandAsrInConnection = false
+        restoreSettingsDestination(when (navState.screen) {
+            Screen.Api -> navState.connectionBack
+            Screen.Memory -> navState.memoryBack
+            Screen.Settings -> navState.settingsBack
             else -> Screen.Library
         })
     }
@@ -1644,7 +1608,7 @@ internal fun DshApp(
                         .map { if (it.id == chat.id) it.copy(archived = action == ContentAction.Archive || (it.archived && action != ContentAction.Unarchive), deleted = action == ContentAction.Trash || (it.deleted && action != ContentAction.Restore), folderId = if (action == ContentAction.MoveProject) null else it.folderId, projectId = if (action == ContentAction.MoveProject) projectId else it.projectId, title = if (action == ContentAction.Rename) libraryNameInput.trim() else it.title) else it }
                     if (chat.id == activeId && action in setOf(ContentAction.Trash, ContentAction.DeletePermanently)) {
                         activateTemporaryChat(activeProjectId)
-                        screen = Screen.Library
+                        navState.screen = Screen.Library
                     }
                 }
                 if (action == ContentAction.Unarchive) toast("已取消归档")
@@ -1654,17 +1618,17 @@ internal fun DshApp(
         }
     }
 
-    BackHandler(enabled = batchSelection.active || screen != Screen.Library || chaosMode || libraryFolderId != null || drawerState.isOpen) {
+    BackHandler(enabled = batchSelection.active || navState.screen != Screen.Library || navState.chaosMode || navState.folders.libraryFolderId != null || drawerState.isOpen) {
         if (batchSelection.active) batchSelection = batchSelection.exit()
         else if (drawerState.isOpen) scope.launch { drawerState.close() }
-        else if (screen.isContent) guardEditorNavigation { returnFromContent() }
-        else if (screen == Screen.Archive && archiveFolderId != null) {
-            archiveFolderId = pickerFolders.firstOrNull { it.id == archiveFolderId }?.parentId
-        } else if (screen == Screen.Library && chaosMode) {
-            chaosMode = false
-        } else if (screen == Screen.Library && libraryFolderId != null) {
-            libraryFolderId = pickerFolders.firstOrNull { it.id == libraryFolderId }?.parentId
-        } else if (screen == Screen.Archive || screen == Screen.Trash) returnToMainWorkspace()
+        else if (navState.screen.isContent) guardEditorNavigation { returnFromContent() }
+        else if (navState.screen == Screen.Archive && navState.folders.archiveFolderId != null) {
+            navState.folders.archiveFolderId = pickerFolders.firstOrNull { it.id == navState.folders.archiveFolderId }?.parentId
+        } else if (navState.screen == Screen.Library && navState.chaosMode) {
+            navState.chaosMode = false
+        } else if (navState.screen == Screen.Library && navState.folders.libraryFolderId != null) {
+            navState.folders.libraryFolderId = pickerFolders.firstOrNull { it.id == navState.folders.libraryFolderId }?.parentId
+        } else if (navState.screen == Screen.Archive || navState.screen == Screen.Trash) returnToMainWorkspace()
         else closeScreen()
     }
 
@@ -1681,7 +1645,7 @@ internal fun DshApp(
                 if (memories.count { it.enabled } > 8) Text("按创建时间取最近8条；其他启用记录本次不发送。")
             }
         } }, confirmButton = { TextButton(onClick = {
-            workspaceChange { showApplicableMemories = false; showGlobalMemory = activeProjectId == null; memoryBack = Screen.StandaloneChat; screen = Screen.Memory }
+            workspaceChange { showApplicableMemories = false; showGlobalMemory = activeProjectId == null; navState.memoryBack = Screen.StandaloneChat; navState.screen = Screen.Memory }
         }) { Text("管理记忆") } }, dismissButton = { TextButton(onClick = { showApplicableMemories = false }) { Text("关闭") } })
 
     if (showKnowledgeSettings && activeProject != null) com.dspro.android.ui.notes.KnowledgeSettings(activeProject, notesRepository, projectsRepository) { showKnowledgeSettings = false }
@@ -1689,7 +1653,7 @@ internal fun DshApp(
         onSave = { creationPreferences = it; workspacePreferences.save(it); showCreationSettings = false },
         onDismiss = { showCreationSettings = false })
 
-    val visibleNote = editingNoteId?.let { id ->
+    val visibleNote = navState.editingNoteId?.let { id ->
         pickerNoteItems.firstOrNull { it.note.id == id }?.note ?: archivedNotes.firstOrNull { it.id == id }
     }
     fun folderPath(folderId: String?): String {
@@ -1706,15 +1670,15 @@ internal fun DshApp(
     }
     val projectLabel = activeProject?.name ?: if (activeProjectId == null) UNCATEGORIZED_WORKSPACE_LABEL else "正在读取项目"
     val identityTitle = visibleNote?.title?.ifBlank { "无标题笔记" } ?: "空白笔记草稿"
-    val identityFolder = visibleNote?.folderId ?: newNoteDraft?.folderId
+    val identityFolder = visibleNote?.folderId ?: navState.newNoteDraft?.folderId
     val recentNoteId = creationNotes[activeProjectId] ?: workspacePreferences.recentNote(activeProjectId)
     val recentNote = pickerNoteItems.firstOrNull {
         it.note.id == recentNoteId && it.note.projectId == activeProjectId &&
             it.note.archivedAt == null && it.note.deletedAt == null
     }?.note
-    LaunchedEffect(screen, visibleNote?.id, visibleNote?.isChaosEntry, activeProjectId) {
+    LaunchedEffect(navState.screen, visibleNote?.id, visibleNote?.isChaosEntry, activeProjectId) {
         val note = visibleNote ?: return@LaunchedEffect
-        if (screen == Screen.NoteEditor && note.projectId == activeProjectId &&
+        if (navState.screen == Screen.NoteEditor && note.projectId == activeProjectId &&
             notesRepository.reminderNoteActive(note.id)) {
             rememberRecentNote(note)
         }
@@ -1740,9 +1704,9 @@ internal fun DshApp(
             dismissButton = { Row {
                 if (keep) TextButton(enabled = !workspaceBusy, onClick = { workspaceChange {
                     if (hasTempDraft && (request.projectId != activeProjectId || activeId != 0L)) activateTemporaryChat(request.projectId)
-                    editingNoteId = null
-                    newNoteDraft = null
-                    screen = Screen.StandaloneChat
+                    navState.editingNoteId = null
+                    navState.newNoteDraft = null
+                    navState.screen = Screen.StandaloneChat
                     creationRequest = null
                 } }) { Text("继续原草稿") }
                 TextButton(enabled = !workspaceBusy, onClick = { creationRequest = null }) { Text("取消") }
@@ -1755,8 +1719,8 @@ internal fun DshApp(
     fun configureChatConnection() = guardEditorNavigation {
         workspaceChange {
             modelPickerSections = null
-            connectionBack = screen
-            screen = Screen.Api
+            navState.connectionBack = navState.screen
+            navState.screen = Screen.Api
         }
     }
 
@@ -1805,9 +1769,9 @@ internal fun DshApp(
                 } else {
                     val frame = captureLocation().copy(messageId = selected.messageId, messageOffset = 0)
                     sourceFrames = (sourceFrames + frame.save()).takeLast(32)
-                    editingNoteId = target.id
-                    newNoteDraft = null
-                    screen = Screen.NoteEditor
+                    navState.editingNoteId = target.id
+                    navState.newNoteDraft = null
+                    navState.screen = Screen.NoteEditor
                 }
                 filedReply = null
             } }) { Text("打开笔记") } },
@@ -1834,7 +1798,7 @@ internal fun DshApp(
     val workspaceStatus: @Composable () -> Unit = {
         val showDraftStatus = draftReady() &&
             (failedDraft != null || retryNavigation != null ||
-                screen == Screen.StandaloneChat &&
+                navState.screen == Screen.StandaloneChat &&
                 (currentDraft != lastSavedDraft || loadedDraft?.hasUnsentContent() == true))
         val showPendingNotification = notification != null && attemptedNotification == notification && !workspaceBusy
         if (showDraftStatus || showPendingNotification) {
@@ -1868,19 +1832,19 @@ internal fun DshApp(
 
     val libraryStateHolder = rememberSaveableStateHolder()
     val mainContent: @Composable (() -> Unit) -> Unit = { openDrawer ->
-        val showChaos = screen == Screen.Library && chaosMode
-        val activeBatchPane = workspacePaneFor(chaosMode, screen)
+        val showChaos = navState.screen == Screen.Library && navState.chaosMode
+        val activeBatchPane = workspacePaneFor(navState.chaosMode, navState.screen)
         val activeVisible = visibleRegistry.itemsFor(activeBatchPane)
         val openSearch = {
-            workspaceChange { searchType = null; searchTag = null; screen = Screen.Search }
+            workspaceChange { searchType = null; searchTag = null; navState.screen = Screen.Search }
             Unit
         }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.paperBackground)) {
-            if (chatLoaded && screen == Screen.Library) {
+            if (chatLoaded && navState.screen == Screen.Library) {
                 MainTopBar(
-                    chaosMode,
+                    navState.chaosMode,
                     {
-                        chaosMode = it
+                        navState.chaosMode = it
                         batchSelection = batchSelection.exit()
                     },
                     openDrawer,
@@ -1892,7 +1856,7 @@ internal fun DshApp(
                     { batchSelection = batchSelection.toggleAll(activeVisible.notes, activeVisible.chats) },
                     { keyboard?.hide(); batchSelection = batchSelection.enter() },
                 )
-            } else if (chatLoaded && screen == Screen.Archive) {
+            } else if (chatLoaded && navState.screen == Screen.Archive) {
                 if (batchSelection.active) {
                     SelectionTopBar(
                         batchSelection,
@@ -1907,14 +1871,14 @@ internal fun DshApp(
                     }
                 }
             }
-            if (!draftReady() && draftLoadFailed && screen != Screen.StandaloneChat) {
+            if (!draftReady() && draftLoadFailed && navState.screen != Screen.StandaloneChat) {
                 TextButton(onClick = ::loadDraft) { Text("草稿读取失败，点击重试") }
             }
-            if (screen != Screen.StandaloneChat) workspaceStatus()
+            if (navState.screen != Screen.StandaloneChat) workspaceStatus()
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                LaunchedEffect(screen, editingNoteId) { if (screen == Screen.NoteEditor) editingNoteId?.let { lastEditorNoteId = it } }
+                LaunchedEffect(navState.screen, navState.editingNoteId) { if (navState.screen == Screen.NoteEditor) navState.editingNoteId?.let { navState.lastEditorNoteId = it } }
                 PaperOverlayRouteHost(
-                    route = ScreenTransitionPolicy.routeKey(chatLoaded, screen),
+                    route = ScreenTransitionPolicy.routeKey(chatLoaded, navState.screen),
                     modifier = Modifier.fillMaxSize(),
                     loading = {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1922,8 +1886,8 @@ internal fun DshApp(
                         }
                     },
                     workspace = {
-                        val workspacePane by remember(chaosMode, screen) {
-                            derivedStateOf { workspacePaneFor(chaosMode, screen) }
+                        val workspacePane by remember(navState.chaosMode, navState.screen) {
+                            derivedStateOf { workspacePaneFor(navState.chaosMode, navState.screen) }
                         }
                         val chaosImeActive = workspacePane == "chaos" && !LocalBottomLayerImeBlocked.current
                         WorkspaceTabHost(
@@ -1952,9 +1916,9 @@ internal fun DshApp(
                                 com.dspro.android.ui.chaos.ChaosModeScreen(
                                     notesRepository, appContainer.chaos, ::configureChatConnection,
                                     onAsrSettings = { workspaceChange {
-                                        connectionBack = screen
-                                        expandAsrInConnection = true
-                                        screen = Screen.Api
+                                        navState.connectionBack = navState.screen
+                                        navState.expandAsrInConnection = true
+                                        navState.screen = Screen.Api
                                     } },
                                     onOpenNote = { id -> workspaceChange {
                                         val note = notesRepository.getNote(id)
@@ -2002,7 +1966,7 @@ internal fun DshApp(
                         LibraryScreen(
                             notes = noteRows, sessions = visibleChats,
                             notebookLabel = projectLabel,
-                            onSelectNotebook = { workspaceChange { screen = Screen.Projects } },
+                            onSelectNotebook = { workspaceChange { navState.screen = Screen.Projects } },
                             notePreview = { row ->
                                 val files = remember(notesRepository) { NoteAttachmentFiles(context.applicationContext, notesRepository) }
                                 var note by remember(row.id) { mutableStateOf<NoteEntity?>(null) }
@@ -2015,13 +1979,13 @@ internal fun DshApp(
                             chatPreview = { session -> chatRepository.loadMessages(session.id).joinToString("\n\n") { it.text } },
                             folders = pickerFolders,
                             filter = libraryFilter, section = librarySection,
-                            folderId = if (librarySection == LibrarySection.Library) libraryFolderId else archiveFolderId,
-                            expandedFolderIds = libraryExpandedFolderIds,
+                            folderId = if (librarySection == LibrarySection.Library) navState.folders.libraryFolderId else navState.folders.archiveFolderId,
+                            expandedFolderIds = navState.folders.libraryExpandedFolderIds,
                             focusFolderId = libraryFolderFocus,
                             onFolderFocused = { id -> if (libraryFolderFocus == id) libraryFolderFocus = null },
-                            onToggleFolder = { folderId -> libraryExpandedFolderIds = if (folderId in libraryExpandedFolderIds) libraryExpandedFolderIds - folderId else libraryExpandedFolderIds + folderId },
+                            onToggleFolder = { folderId -> navState.folders.libraryExpandedFolderIds = if (folderId in navState.folders.libraryExpandedFolderIds) navState.folders.libraryExpandedFolderIds - folderId else navState.folders.libraryExpandedFolderIds + folderId },
                             onFilter = { libraryFilter = it }, onFolder = {
-                                if (librarySection == LibrarySection.Library) libraryFolderId = it else archiveFolderId = it
+                                if (librarySection == LibrarySection.Library) navState.folders.libraryFolderId = it else navState.folders.archiveFolderId = it
                             },
                             onOpenNote = { note -> workspaceChange {
                             val current = notesRepository.getNote(note.id)
@@ -2054,12 +2018,12 @@ internal fun DshApp(
                                     ContentAction.MoveFolder -> { libraryMenuFolder = folder; libraryAction = ContentAction.MoveFolder }
                                     ContentAction.Archive -> scope.launch {
                                         notesRepository.setFolderArchived(folder.id, true)
-                                        if (libraryFolderId == folder.id || libraryFolderId?.let { id -> generateSequence(id) { current -> pickerFolders.firstOrNull { it.id == current }?.parentId }.any { it == folder.id } } == true) {
-                                            archiveFolderId = null
-                                            screen = Screen.Archive
+                                        if (navState.folders.libraryFolderId == folder.id || navState.folders.libraryFolderId?.let { id -> generateSequence(id) { current -> pickerFolders.firstOrNull { it.id == current }?.parentId }.any { it == folder.id } } == true) {
+                                            navState.folders.archiveFolderId = null
+                                            navState.screen = Screen.Archive
                                         }
                                     }
-                                    ContentAction.Unarchive -> scope.launch { notesRepository.setFolderArchived(folder.id, false); screen = Screen.Library }
+                                    ContentAction.Unarchive -> scope.launch { notesRepository.setFolderArchived(folder.id, false); navState.screen = Screen.Library }
                                     ContentAction.Trash -> scope.launch { folderDeleteSummary = notesRepository.folderDeletionSummary(folder.id); folderDeleteTarget = folder }
                                     else -> Unit
                                 }
@@ -2128,11 +2092,11 @@ internal fun DshApp(
                                 workspaceChange {
                                     if (result.projectId == projectSnapshot && workspaceSearchService.availableFolder(projectSnapshot, result.folderId)) {
                                         if (activeProjectId == projectSnapshot) {
-                                            libraryFolderId = result.folderId
+                                            navState.folders.libraryFolderId = result.folderId
                                             libraryFolderFocus = result.folderId
                                             val pathIds = generateSequence(result.folderId) { id -> pickerFolders.firstOrNull { it.id == id }?.parentId }.toList()
-                                            libraryExpandedFolderIds = (libraryExpandedFolderIds + pathIds).distinct()
-                                            screen = Screen.Library
+                                            navState.folders.libraryExpandedFolderIds = (navState.folders.libraryExpandedFolderIds + pathIds).distinct()
+                                            navState.screen = Screen.Library
                                         }
                                     } else toast("文件夹已移动、归档或删除，请重新搜索")
                                 }
@@ -2148,7 +2112,7 @@ internal fun DshApp(
                                 else openSession(session, result.messageId, fromSearch = true)
                             }
                         },
-                        onBack = { screen = Screen.Library },
+                        onBack = { navState.screen = Screen.Library },
                     )
                     TopRouteKey.Settings -> SettingsScreen(
                         appearance = appearance,
@@ -2159,10 +2123,10 @@ internal fun DshApp(
                         onKnowledgeSettings = if (activeProject != null) ({ showKnowledgeSettings = true }) else null,
                         memory = memoryEnabled,
                         onToggleMemory = { memoryEnabled = !memoryEnabled; workspacePreferences.setMemoryEnabled(memoryEnabled) },
-                        onMemory = { showGlobalMemory = false; memoryBack = Screen.Settings; screen = Screen.Memory },
-                        onGlobalMemory = { showGlobalMemory = true; memoryBack = Screen.Settings; screen = Screen.Memory },
+                        onMemory = { showGlobalMemory = false; navState.memoryBack = Screen.Settings; navState.screen = Screen.Memory },
+                        onGlobalMemory = { showGlobalMemory = true; navState.memoryBack = Screen.Settings; navState.screen = Screen.Memory },
                         inProject = activeProjectId != null,
-                        onApi = { expandAsrInConnection = false; connectionBack = Screen.Settings; screen = Screen.Api },
+                        onApi = { navState.expandAsrInConnection = false; navState.connectionBack = Screen.Settings; navState.screen = Screen.Api },
                         onBackupExport = {
                             if (!workspaceBusy && !validatingNoteDraft && (if (activeId == 0L) temporaryDraftHydratedFor == (activeProjectId ?: "__global__") else draftHydratedFor == activeId)) scope.launch {
                                 backupBusy = true
@@ -2188,14 +2152,14 @@ internal fun DshApp(
                         },
                         onMarkdownImport = {
                             markdownTargetProjectId = activeProjectId
-                            markdownTargetFolderId = libraryFolderId
+                            markdownTargetFolderId = navState.folders.libraryFolderId
                             markdownPicker.launch(arrayOf("text/markdown", "text/plain", "application/octet-stream"))
                         },
-                        onArchived = { openLibrary(); archiveFolderId = null; screen = Screen.Archive },
-                        onTrash = { openLibrary(); archiveFolderId = null; screen = Screen.Trash },
+                        onArchived = { openLibrary(); navState.folders.archiveFolderId = null; navState.screen = Screen.Archive },
+                        onTrash = { openLibrary(); navState.folders.archiveFolderId = null; navState.screen = Screen.Trash },
                         versionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知版本",
                         privacyDisclosure = if (apiConfig.provider == "chatgpt") "使用所选账号的 ChatGPT 订阅；请求及引用资料会发送至 OpenAI，本地笔记和对话保存在设备上" else if (apiConfig.isConfigured) "请求会发送至 ${apiConfig.baseUrl.removePrefix("https://").removePrefix("http://")}；本地资料保存在设备上" else "笔记和对话保存在设备上；配置 API 后，请求内容会发送至所配置服务",
-                        onBack = { restoreSettingsDestination(settingsBack) },
+                        onBack = { restoreSettingsDestination(navState.settingsBack) },
                         onMenu = null,
                     )
                     TopRouteKey.Api -> AiModelConnectionScreen(
@@ -2208,11 +2172,11 @@ internal fun DshApp(
                             toast("连接设置已更新")
                         },
                         onBack = {
-                            expandAsrInConnection = false
-                            restoreSettingsDestination(connectionBack)
+                            navState.expandAsrInConnection = false
+                            restoreSettingsDestination(navState.connectionBack)
                         },
                         onMenu = null,
-                        expandAsrPanel = expandAsrInConnection,
+                        expandAsrPanel = navState.expandAsrInConnection,
                     )
                     TopRouteKey.Memory -> MemoryScreen(
                         projectName = if (showGlobalMemory) null else activeProject?.name,
@@ -2235,10 +2199,10 @@ internal fun DshApp(
                             workspaceChange {
                                 val project = projectsRepository.create(name)
                                 activateSession(sessionForProject(project.id))
-                                editingNoteId = null
+                                navState.editingNoteId = null
                                 searchTag = null
                                 sourceFrames = emptyList()
-                                screen = Screen.Library
+                                navState.screen = Screen.Library
                             }
                         },
                         onArchive = { project, archived ->
@@ -2247,12 +2211,12 @@ internal fun DshApp(
                                 projectsRepository.setArchived(project.id, archived)
                                 if (archived && activeProjectId == project.id) {
                                     activateSession(sessionForProject(null))
-                                    editingNoteId = null
+                                    navState.editingNoteId = null
                                 }
                             }
                         },
                         onDelete = { project ->
-                            if (activeProjectId == project.id && editingNoteId != null) {
+                            if (activeProjectId == project.id && navState.editingNoteId != null) {
                                 toast("请先保存并退出正在编辑的笔记，再删除项目")
                             } else workspaceChange {
                                 generation.stopAndJoin(sessions.filter { it.projectId == project.id }.map { it.id }.toSet(), "项目已删除")
@@ -2260,16 +2224,16 @@ internal fun DshApp(
                                 sessions = chatRepository.loadSessions()
                                 if (activeProjectId == project.id) {
                                     activateTemporaryChat(null)
-                                    libraryFolderId = null
-                                    editingNoteId = null
-                                    screen = Screen.Library
+                                    navState.folders.libraryFolderId = null
+                                    navState.editingNoteId = null
+                                    navState.screen = Screen.Library
                                 }
                             }
                         },
-                        onBack = { screen = Screen.Library },
+                        onBack = { navState.screen = Screen.Library },
                     )
                     TopRouteKey.NoteEditor -> {
-                        val noteId = editingNoteId ?: lastEditorNoteId
+                        val noteId = navState.editingNoteId ?: navState.lastEditorNoteId
                         if (noteId != null) key(noteId) {
                             val editorConversation = remember { EditorConversation() }
                             LaunchedEffect(editorConversation.loadAttempt) {
@@ -2373,19 +2337,19 @@ internal fun DshApp(
                                 } },
                                 onOpenDestination = { destination ->
                                     when (destination) {
-                                        NoteEditorDestination.Settings -> workspaceChange { settingsBack = Screen.NoteEditor; screen = Screen.Settings }
+                                        NoteEditorDestination.Settings -> workspaceChange { navState.settingsBack = Screen.NoteEditor; navState.screen = Screen.Settings }
                                         NoteEditorDestination.Library -> openDirectory()
                                         NoteEditorDestination.Location -> showIdentity = true
                                         NoteEditorDestination.Reminders -> scope.launch {
-                                            if (notesRepository.getNote(noteId) != null && editingNoteId == noteId) reminderNoteId = noteId
+                                            if (notesRepository.getNote(noteId) != null && navState.editingNoteId == noteId) reminderNoteId = noteId
                                             else toast("请先保存笔记再设置闹钟")
                                         }
                                     }
                                 },
                                 onBack = { returnFromContent() },
                                 backLabel = contentBackLabel(),
-                                newDraft = newNoteDraft,
-                                newDraftState = if (newNoteDraft != null) newNoteState else null,
+                                newDraft = navState.newNoteDraft,
+                                newDraftState = if (navState.newNoteDraft != null) newNoteState else null,
                                 editorSessionState = editorSessions.getOrPut(noteId) {
                                     if (editorSessions.size >= 8) editorSessions.remove(editorSessions.keys.first())
                                     com.dspro.android.ui.notes.NewNoteEditorState()
@@ -2572,9 +2536,9 @@ internal fun DshApp(
                                                 val note = notesRepository.fileReply(token, origin.projectId, origin.folderId, replyNoteTitle(safeBody), body)
                                                 val frame = captureLocation().copy(messageId = msg.id, messageOffset = 0)
                                                 sourceFrames = (sourceFrames + frame.save()).takeLast(32)
-                                                editingNoteId = note.id
-                                                newNoteDraft = null
-                                                screen = Screen.NoteEditor
+                                                navState.editingNoteId = note.id
+                                                navState.newNoteDraft = null
+                                                navState.screen = Screen.NoteEditor
                                             }
                                         }
                                     }
@@ -2603,7 +2567,7 @@ internal fun DshApp(
                                 onClearQuote = { if (!validatingNoteDraft && !workspaceBusy && !backupBusy) quoteDraft = null },
                                 onQuote = { if (!validatingNoteDraft && !workspaceBusy && !backupBusy) setQuote(it) },
                                 apiConfigured = inspirationConfig().isConfigured,
-                                onConfigureApi = { workspaceChange { connectionBack = Screen.StandaloneChat; screen = Screen.Api } },
+                                onConfigureApi = { workspaceChange { navState.connectionBack = Screen.StandaloneChat; navState.screen = Screen.Api } },
                             )
                         }
                     }
@@ -2616,7 +2580,7 @@ internal fun DshApp(
 
     MainShell(drawerState, selectionActive = batchSelection.active, sidebar = {
         WorkspaceSidebar(
-            selected = when (screen) {
+            selected = when (navState.screen) {
                 Screen.Settings, Screen.Api -> WorkspaceSidebarItem.Settings
                 Screen.Archive -> WorkspaceSidebarItem.Archive
                 Screen.Trash -> WorkspaceSidebarItem.Trash
@@ -2631,7 +2595,7 @@ internal fun DshApp(
         Box(Modifier.fillMaxSize()) {
             mainContent(openDrawer)
             SnackbarHost(trashSnackbar, Modifier.align(Alignment.BottomCenter)
-                .then(if (screen == Screen.Trash && topRoute == TopRouteKey.Workspace) Modifier.imePadding() else Modifier))
+                .then(if (navState.screen == Screen.Trash && topRoute == TopRouteKey.Workspace) Modifier.imePadding() else Modifier))
         }
     }
     batchMove?.let { (promote, selection) ->
@@ -2703,7 +2667,7 @@ internal fun DshApp(
     }
 
     modelPickerSections?.let { sections ->
-        val forInspiration = screen == Screen.StandaloneChat
+        val forInspiration = navState.screen == Screen.StandaloneChat
         val pickerConfig = if (forInspiration) inspirationConfig() else apiConfig
         ChatModelPicker(
             sections = sections,
@@ -3173,13 +3137,13 @@ internal fun DshApp(
         text = { Column { Text("位置：${folderDialogParentId?.let { id -> pickerFolders.firstOrNull { it.id == id }?.name } ?: "${projects.firstOrNull { it.id == folderDialogProjectId }?.name ?: "全局"} 根目录"}"); OutlinedTextField(value = folderNameInput, onValueChange = { folderNameInput = it.take(60) }, singleLine = true, label = { Text("文件夹名称") }) } },
         confirmButton = { TextButton(enabled = folderNameInput.isNotBlank(), onClick = {
             val name = folderNameInput.trim(); val targetProject = folderDialogProjectId; val parent = folderDialogParentId; showFolderDialog = false
-            if (targetProject != activeProjectId || (parent != null && (parent != libraryFolderId || librarySection != LibrarySection.Library))) toast("工作区已改变，请重新选择新建位置")
+            if (targetProject != activeProjectId || (parent != null && (parent != navState.folders.libraryFolderId || librarySection != LibrarySection.Library))) toast("工作区已改变，请重新选择新建位置")
             else scope.launch {
                 try {
                     val folder = notesRepository.createFolder(name, targetProject, parent)
                     if (activeProjectId == targetProject) {
-                        libraryFolderId = folder.id
-                        if (parent != null) libraryExpandedFolderIds = libraryExpandedFolderIds + parent
+                        navState.folders.libraryFolderId = folder.id
+                        if (parent != null) navState.folders.libraryExpandedFolderIds = navState.folders.libraryExpandedFolderIds + parent
                     }
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
@@ -3217,7 +3181,7 @@ internal fun DshApp(
                 folderDeleteTarget = null; folderDeleteSummary = null
                 scope.launch {
                     notesRepository.deleteFolder(folder.id)
-                    if (libraryFolderId == folder.id) libraryFolderId = parent
+                    if (navState.folders.libraryFolderId == folder.id) navState.folders.libraryFolderId = parent
                 }
             }) { Text("删除文件夹", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { folderDeleteTarget = null; folderDeleteSummary = null }) { Text("取消") } },

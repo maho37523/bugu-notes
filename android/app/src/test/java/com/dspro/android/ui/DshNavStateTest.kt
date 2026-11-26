@@ -48,4 +48,46 @@ class DshNavStateTest {
         assertNull(nav.newNoteDraft)
         assertEquals("n1", nav.lastEditorNoteId)
     }
+
+    @Test
+    fun openConnectionRemembersOrigin() {
+        val nav = DshNavState()
+        nav.screen = Screen.StandaloneChat
+        nav.openConnection(Screen.StandaloneChat)
+        assertEquals(Screen.Api, nav.screen)
+        assertEquals(Screen.StandaloneChat, nav.connectionBack)
+    }
+
+    @Test
+    fun sidebarArchiveOpensArchiveAndClearsChaos() {
+        val nav = DshNavState()
+        nav.chaosMode = true
+        nav.folders.archiveFolderId = "old"
+        nav.applySidebarItem(WorkspaceSidebarItem.Archive)
+        assertEquals(Screen.Archive, nav.screen)
+        assertNull(nav.folders.archiveFolderId)
+        assertEquals(false, nav.chaosMode)
+    }
+
+    @Test
+    fun sidebarTrashOpensTrashScreen() {
+        val nav = DshNavState()
+        nav.applySidebarItem(WorkspaceSidebarItem.Trash)
+        assertEquals(Screen.Trash, nav.screen)
+    }
+
+    @Test
+    fun folderScopeSwitchPersistsSelection() {
+        val nav = DshNavState()
+        nav.folders.libraryFolderId = "f-global"
+        nav.folders.libraryExpandedFolderIds = listOf("e1")
+        nav.folders.onProjectScopeChanged("p1")
+        assertEquals("project:p1", nav.folders.scopeKey)
+        assertNull(nav.folders.libraryFolderId)
+        nav.folders.libraryFolderId = "f-p1"
+        nav.folders.onProjectScopeChanged(null)
+        assertEquals("global", nav.folders.scopeKey)
+        assertEquals("f-global", nav.folders.libraryFolderId)
+        assertEquals(listOf("e1"), nav.folders.libraryExpandedFolderIds)
+    }
 }

@@ -84,7 +84,7 @@ def main():
         assert not adb("shell", "pm", "path", PACKAGE, check=False), "AVD already contains an app"
         adb("install", str(args.apk))
         start()
-        wait_for(tree, lambda xml: "笔记" in xml and "黑洞" in xml)
+        wait_for(tree, lambda xml: "案头" in xml and "黑洞" in xml)
         assert sql("PRAGMA user_version;") == "13"
         snapshot("fresh-library")
         passed("fresh startup and Room 13")
@@ -101,7 +101,7 @@ def main():
             "VALUES(71,'Synthetic session',1,2,'legacy-v070');")
         adb("install", "-r", str(args.apk))
         start()
-        wait_for(tree, lambda xml: "笔记" in xml and "黑洞" in xml)
+        wait_for(tree, lambda xml: "案头" in xml and "黑洞" in xml)
         assert sql("PRAGMA user_version;") == "13"
         assert sql("SELECT content,isChaosEntry,mediaType,distillStatus FROM notes WHERE id='legacy-v070';") == "Synthetic existing body|0|TEXT|NONE"
         assert sql("SELECT boundNoteId FROM chat_sessions WHERE id=71;") == "legacy-v070"

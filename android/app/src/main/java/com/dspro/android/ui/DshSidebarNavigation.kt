@@ -26,22 +26,6 @@ internal fun OverlayDrawerSnapEffect(overlayCoveringWorkspace: Boolean, drawerSt
     }
 }
 
-internal fun handleWorkspaceSidebarItem(
-    item: WorkspaceSidebarItem,
-    navState: DshNavState,
-    screen: Screen,
-    onScreen: (Screen) -> Unit,
-    onSettingsBack: (Screen) -> Unit,
-    openLibrary: () -> Unit,
-    onArchiveFolderReset: () -> Unit,
-) {
-    if (item == WorkspaceSidebarItem.Settings) {
-        navState.openSettings(screen)
-        onSettingsBack(navState.settingsBack)
-        onScreen(navState.screen)
-    } else {
-        openLibrary()
-        onArchiveFolderReset()
-        onScreen(if (item == WorkspaceSidebarItem.Archive) Screen.Archive else Screen.Trash)
-    }
+internal fun handleWorkspaceSidebarItem(navState: DshNavState, item: WorkspaceSidebarItem) {
+    navState.applySidebarItem(item)
 }
