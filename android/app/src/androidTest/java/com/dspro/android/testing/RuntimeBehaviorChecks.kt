@@ -22,9 +22,16 @@ internal object RuntimeBehaviorChecks {
     private const val SEARCH_PREFIX = "RTPhase02"
     private const val PACKAGE = "com.dspro.android"
 
+    private const val ARCHIVE_MARKER = "RT04A-归档"
+    private const val TRASH_MARKER = "RT04A-回收"
+    private const val SEARCH_MARKER = "RT04A-搜索"
+    private const val FOLDER_MARKER = "RT04ADeep"
+    private const val NOTE_MARKER = "RTPhase04a-note-body"
+
     fun run(runner: Instrumentation, phase: String): String = runBlocking {
         when (phase.ifBlank { "lifecycle_create" }) {
             "lifecycle_restart" -> verifyAfterProcessRestart(runner)
+            "phase04a_navigation" -> verifyPhase04aNavigation(runner)
             else -> createSaveReopenAndNavigate(runner)
         }
     }
@@ -256,5 +263,323 @@ internal object RuntimeBehaviorChecks {
         val notes = (runner.targetContext.applicationContext as DsApplication).container.notesRepository
         val stored = runBlocking { notes.notes.first().firstOrNull { MARKER in it.content }?.content.orEmpty() }
         check(MARKER in stored) { "Persisted DB content missing marker (got: ${stored.take(80)})" }
+    }
+
+    private suspend fun verifyPhase04aNavigation(runner: Instrumentation): String {
+        withUi(runner) {
+            launchCold()
+            delay(2_000)
+            awaitHomeReady()
+            seedPhase04aFixtures(runner)
+            delay(800)
+            capture("01-home")
+            verifySidebarArchive()
+            verifySidebarTrash()
+            verifySidebarSettingsAndTheme()
+            verifyChaosConnectionRoundTrip()
+            verifyInspirationConnectionRoundTrip()
+            verifySettingsConnectionRoundTrip()
+            verifyFolderDrillAndBack(runner)
+            verifySearchEditAndReturn()
+            verifyNewNoteLifecycle()
+        }
+        return "phase04a sidebar archive/trash/settings/theme, connection round-trips, folder/search/note navigation"
+    }
+
+    private fun seedPhase04aFixtures(runner: Instrumentation) {
+        val repo = (runner.targetContext.applicationContext as DsApplication).container.notesRepository
+        runBlocking {
+            val archived = repo.createNote(title = ARCHIVE_MARKER, content = "archive-fixture")
+            repo.archive(archived.id)
+            val trashed = repo.createNote(title = TRASH_MARKER, content = "trash-fixture")
+            repo.moveNoteToTrash(trashed.id)
+            repo.createNote(title = SEARCH_MARKER, content = "search-hit-04a")
+        }
+    }
+
+    private suspend fun Ui.verifySidebarArchive() {
+        openDrawer()
+        tapSidebarArchive()
+        delay(700)
+        await("返回笔记主页")
+        awaitContains(ARCHIVE_MARKER)
+        capture("02-archive-list")
+        tap("返回笔记主页")
+        awaitHomeReady()
+    }
+
+    private suspend fun Ui.verifySidebarTrash() {
+        openDrawer()
+        tapSidebarTrashRow()
+        delay(700)
+        await("返回笔记主页")
+        awaitContains(TRASH_MARKER)
+        capture("03-trash-list")
+        tap("返回笔记主页")
+        awaitHomeReady()
+    }
+
+    private suspend fun Ui.verifySidebarSettingsAndTheme() {
+        openDrawer()
+        check(drawerOpen()) { "Drawer should open" }
+        tap("切换主题")
+        delay(400)
+        check(drawerOpen()) { "Theme toggle must not close sidebar" }
+        capture("04-theme-drawer-open")
+        tap("全局设置")
+        delay(700)
+        await("AI 模型与连接")
+        capture("05-settings")
+        pressSystemBack()
+        awaitHomeReady()
+    }
+
+    private suspend fun Ui.verifyChaosConnectionRoundTrip() {
+        awaitHomeReady()
+        tapBlackHoleWorkspace()
+        delay(500)
+        await("主脑连接设置")
+        capture("06-chaos")
+        tap("主脑连接设置")
+        await("AI 模型与连接")
+        pressSystemBack()
+        delay(400)
+        await("主脑连接设置")
+        capture("07-chaos-return")
+        tapDeskWorkspace()
+        awaitHomeReady()
+    }
+
+    private suspend fun Ui.verifyInspirationConnectionRoundTrip() {
+        tapInspirationEntry()
+        delay(900)
+        awaitContains("铺开素笺")
+        val route = listOf("配置模型连接", "打开设置", "选择模型").firstNotNullOfOrNull { label ->
+            find { it.text?.toString() == label && it.isVisibleToUser }
+        }
+        checkNotNull(route) { "Inspiration connection entry missing" }
+        tap(route)
+        await("AI 模型与连接")
+        capture("08-inspiration-connection")
+        pressSystemBack()
+        delay(400)
+        awaitContains("铺开素笺")
+        capture("09-inspiration-return")
+        find { it.text?.toString() == "返回目录" || it.contentDescription?.toString() == "返回目录" }
+            ?.let { tap(it) } ?: pressBackUntilHome()
+        awaitHomeReady()
+    }
+
+    private suspend fun Ui.tapInspirationEntry() {
+        find { it.text?.toString() == "灵感" && it.isVisibleToUser }?.let { tap(it); return }
+        shell("input tap 685 2160")
+    }
+
+    private fun Ui.tapDeskWorkspace() {
+        val segment = find { it.contentDescription?.toString() == "案头，黑洞" }
+        if (segment != null) {
+            val rect = Rect().also(segment::getBoundsInScreen)
+            shell("input tap ${rect.left + rect.width() / 4} ${rect.centerY()}")
+            return
+        }
+        find { it.text?.toString() == "案头" && it.isVisibleToUser }?.let { tap(it) }
+            ?: shell("input tap 440 200")
+    }
+
+    private fun Ui.tapBlackHoleWorkspace() {
+        val segment = find { it.contentDescription?.toString() == "案头，黑洞" }
+        if (segment != null) {
+            val rect = Rect().also(segment::getBoundsInScreen)
+            shell("input tap ${rect.left + rect.width() * 3 / 4} ${rect.centerY()}")
+            return
+        }
+        find { it.text?.toString() == "黑洞" && it.isVisibleToUser }?.let { tap(it) }
+            ?: shell("input tap 640 200")
+    }
+
+    private suspend fun Ui.verifySettingsConnectionRoundTrip() {
+        openDrawer()
+        tap("全局设置")
+        awaitContains("能力槽位")
+        tapContains("能力槽位")
+        awaitContains("能力分工")
+        capture("10-settings-connection")
+        pressSystemBack()
+        delay(400)
+        awaitContains("能力槽位")
+        pressSystemBack()
+        awaitHomeReady()
+    }
+
+    private suspend fun Ui.verifyFolderDrillAndBack(runner: Instrumentation) {
+        awaitHomeReady()
+        runBlocking {
+            (runner.targetContext.applicationContext as DsApplication).container.notesRepository
+                .createFolder(FOLDER_MARKER, projectId = null, parentId = null)
+        }
+        launchCold()
+        awaitHomeReady()
+        awaitContains(FOLDER_MARKER)
+        tapContains(FOLDER_MARKER)
+        delay(600)
+        capture("11-folder-drill")
+        val back = find { it.contentDescription?.toString() == "返回上一级" && it.isVisibleToUser }
+        if (back != null) {
+            tap(back)
+        } else {
+            shell("input keyevent 4")
+        }
+        delay(400)
+        awaitContains("根目录")
+        awaitContains(FOLDER_MARKER)
+    }
+
+    private suspend fun Ui.verifySearchEditAndReturn() {
+        awaitHomeReady()
+        find { it.contentDescription?.toString() == "搜索当前工作区" && it.isVisibleToUser }
+            ?.let { tap(it) } ?: shell("input tap 880 200")
+        delay(600)
+        val searchReady = withTimeoutOrNull(20_000) {
+            while (firstEditable() == null) delay(150)
+            true
+        }
+        check(searchReady == true) { "Search screen did not open" }
+        firstEditable()?.let { setText(it, SEARCH_MARKER) }
+        delay(900)
+        awaitContains(SEARCH_MARKER)
+        tapContains(SEARCH_MARKER)
+        await("笔记正文")
+        capture("12-search-note")
+        repeat(2) {
+            shell("input keyevent 4")
+            delay(350)
+        }
+        awaitHomeReady()
+    }
+
+    private suspend fun Ui.verifyNewNoteLifecycle() {
+        createNoteFromHome()
+        enterPhase04NoteBody()
+        tap("返回目录")
+        awaitHomeReady()
+        delay(900)
+        awaitContains(NOTE_MARKER)
+        tapContains(NOTE_MARKER)
+        await("笔记正文")
+        assertPhase04NoteVisible()
+        tap("返回目录")
+        awaitHomeReady()
+        capture("13-note-reopen")
+    }
+
+    private suspend fun Ui.enterPhase04NoteBody() {
+        val body = checkNotNull(find { it.contentDescription?.toString() == "笔记正文" }) { "Editor body missing" }
+        tap(body)
+        delay(350)
+        val field = checkNotNull(findEditableNoteField()) { "Editable note field missing" }
+        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, NOTE_MARKER)
+        }
+        check(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { "Failed to set phase04 note body" }
+        delay(500)
+    }
+
+    private fun Ui.assertPhase04NoteVisible() {
+        check(find {
+            val text = it.text?.toString().orEmpty()
+            val desc = it.contentDescription?.toString().orEmpty()
+            NOTE_MARKER in text || NOTE_MARKER in desc
+        } != null) { "Reopened note missing phase04 marker" }
+    }
+
+    private fun Ui.onHomeWorkspace(): Boolean = find {
+        if (!it.isVisibleToUser) return@find false
+        val desc = it.contentDescription?.toString().orEmpty()
+        val text = it.text?.toString().orEmpty()
+        desc == "打开侧边栏" || desc == "搜索当前工作区" || text == "案头" || text == "灵感" || text == "新建"
+    } != null
+
+    private suspend fun Ui.awaitHomeReady(timeoutMs: Long = 90_000) {
+        val ok = withTimeoutOrNull(timeoutMs) {
+            while (!onHomeWorkspace()) delay(200)
+            true
+        }
+        check(ok == true) { "Timed out waiting for home workspace" }
+    }
+
+    private suspend fun Ui.openDrawer() {
+        repeat(4) {
+            if (drawerOpen()) return
+            find { it.contentDescription?.toString() == "打开侧边栏" }?.let { tap(it) }
+            delay(900)
+        }
+        check(drawerOpen()) { "Sidebar did not open" }
+    }
+
+    private fun Ui.drawerOpen(): Boolean {
+        val archive = find { it.text?.toString() == "归档" && it.isVisibleToUser } != null
+        val settings = find { it.text?.toString() == "全局设置" && it.isVisibleToUser } != null
+        return archive && settings
+    }
+
+    private fun Ui.tapSidebarArchive() {
+        val row = checkNotNull(find {
+            val text = it.text?.toString().orEmpty()
+            text == "归档" && it.isVisibleToUser
+        }) { "Sidebar archive row missing" }
+        tap(row)
+    }
+
+    private fun Ui.tapSidebarTrashRow() {
+        val row = checkNotNull(find {
+            val text = it.text?.toString().orEmpty()
+            text.startsWith("回收站") && it.isVisibleToUser
+        }) { "Sidebar trash row missing" }
+        tap(row)
+    }
+
+    private fun Ui.capture(tag: String) {
+        shell("screencap -p /sdcard/Download/rt04a-$tag.png")
+    }
+
+    private suspend fun Ui.awaitContains(label: String, timeoutMs: Long = 25_000) {
+        val ok = withTimeoutOrNull(timeoutMs) {
+            while (find {
+                val text = it.text?.toString().orEmpty()
+                val desc = it.contentDescription?.toString().orEmpty()
+                label in text || label in desc
+            } == null) delay(120)
+            true
+        }
+        check(ok == true) { "Timed out waiting to contain: $label" }
+    }
+
+    private suspend fun Ui.pressSystemBack() {
+        shell("input keyevent 4")
+        delay(350)
+    }
+
+    private suspend fun Ui.pressBackUntilHome(maxAttempts: Int = 8) {
+        repeat(maxAttempts) {
+            if (onHomeWorkspace()) return
+            shell("input keyevent 4")
+            delay(350)
+        }
+        awaitHomeReady()
+    }
+
+    private fun Ui.firstEditable(): AccessibilityNodeInfo? = find {
+        it.isEditable && it.isVisibleToUser && it.packageName?.toString() == PACKAGE
+    }
+
+    private fun Ui.findEditableSearchField(): AccessibilityNodeInfo? {
+        return find {
+            it.isEditable && it.isVisibleToUser && it.packageName?.toString() == PACKAGE &&
+                (it.hintText?.toString()?.contains("搜索") == true ||
+                    it.text?.toString().orEmpty().contains("搜索"))
+        } ?: find {
+            it.isEditable && it.isVisibleToUser && it.packageName?.toString() == PACKAGE
+        }
     }
 }

@@ -451,6 +451,19 @@ def run_startup(session: Session) -> dict:
     return {'name': 'android_startup', 'status': 'passed' if result.returncode == 0 else 'failed', 'exit_code': result.returncode}
 
 
+def pull_phase04a_artifacts(session: Session) -> None:
+    if not session.report:
+        return
+    shots = session.report / 'phase04a'
+    shots.mkdir(parents=True, exist_ok=True)
+    listing = session.adb_cmd('shell', 'ls', '/sdcard/Download', check=False, timeout=30).stdout
+    for line in listing.splitlines():
+        name = line.strip().split('/')[-1]
+        if not name.startswith('rt04a-') or not name.endswith('.png'):
+            continue
+        session.adb_cmd('pull', f'/sdcard/Download/{name}', str(shots / name), check=False, timeout=60)
+
+
 def run_behavior_instrumentation(session: Session, *, phase: str, artifact_name: str) -> dict:
     if not TEST_APK.is_file():
         raise AndroidRuntimeError(f'Missing test APK: {TEST_APK}')
@@ -556,6 +569,10 @@ def cmd_verify_core(args: argparse.Namespace) -> int:
         session.launch_app()
         time.sleep(3)
         steps.append(run_behavior_instrumentation(session, phase='lifecycle_create', artifact_name='behavior-create.txt'))
+        session.launch_app()
+        time.sleep(2)
+        steps.append(run_behavior_instrumentation(session, phase='phase04a_navigation', artifact_name='behavior-phase04a.txt'))
+        pull_phase04a_artifacts(session)
         session.stop_app()
         time.sleep(1.5)
         session.launch_app()
