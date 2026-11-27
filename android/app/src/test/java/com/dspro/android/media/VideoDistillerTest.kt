@@ -344,6 +344,34 @@ class VideoDistillerTest {
         assertTrue(downloaded)
     }
 
+    @Test fun douyinFallbackVideoRetriesAfterPrimaryProbeFails() = runBlocking {
+        val page = "https://www.douyin.com/video/fixture"
+        val primary = "https://aweme.snssdk.com/aweme/v1/play/?video_id=primary"
+        val fallback = "https://www.iesdouyin.com/aweme/v1/play/?video_id=backup"
+        val attempts = mutableListOf<String>()
+        val distiller = VideoDistiller({ config }, { error("unexpected metadata fallback") },
+            resolve = {
+                ResolvedMedia(
+                    ResolvedMediaType.VIDEO, "标题", "正文",
+                    video = MediaSource(primary),
+                    fallbackVideos = listOf(MediaSource(fallback)),
+                )
+            },
+            downloadTrack = { source, _, _ ->
+                attempts += source.url
+                if (source.url == primary) error("HTTP 403")
+                files.newFile("douyin-backup.mp4")
+            },
+            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
+            encodeImage = { _, _ -> "evidence" },
+            transcriptRouter = UnifiedTranscriptRouter(
+                LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
+            ),
+            complete = { _, _, _, _, _, _ -> DistillCompletion(draft) })
+        assertTrue(distiller.distill(note.copy(content = page), page) is ChaosDistillResult.Done)
+        assertEquals(listOf(primary, fallback), attempts)
+    }
+
     @Test fun xhsFallbackVideoRetriesAfterPrimaryForbidden() = runBlocking {
         val page = "https://www.xiaohongshu.com/explore/fixture"
         val primary = "https://sns-video.xhscdn.com/primary.mp4"

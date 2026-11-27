@@ -226,7 +226,7 @@ internal class PlatformMediaResolver(
         internal const val FAST_HTML_READ_TIMEOUT_MS = 7_000
         internal const val FAST_CDN_READ_TIMEOUT_MS = 5_000
         private val sessionCookieDomains = setOf(
-            "douyin.com", "iesdouyin.com", "snssdk.com", "douyinvod.com",
+            "douyin.com", "iesdouyin.com", "snssdk.com", "douyinvod.com", "douyincdn.com", "bytevcloud.com",
             "bilibili.com", "bilivideo.com", "xiaohongshu.com", "xhscdn.com",
         )
         private val platformChallengePattern = Regex(

@@ -208,8 +208,42 @@ class PlatformMediaResolverTest {
         assertTrue(requests.all { it.getRequestProperty("User-Agent") == PlatformMediaResolver.MOBILE_SAFARI_UA })
         assertEquals("bytes=0-0", requests.last().getRequestProperty("Range"))
         assertTrue(requests.take(2).all { it.getRequestProperty("Cookie") == "sessionid=fixture" })
-        assertTrue(requests.drop(2).none { it.getRequestProperty("Cookie") != null || it.getRequestProperty("Referer") != null })
-        assertEquals(mapOf("User-Agent" to PlatformMediaResolver.MOBILE_SAFARI_UA), result.video?.headers)
+        assertTrue(requests.drop(2).none { it.getRequestProperty("Cookie") != null })
+        assertEquals(
+            PlatformMediaResolver.platformHeaders(SocialPlatform.DOUYIN, PlatformMediaResolver.MOBILE_SAFARI_UA),
+            result.video?.headers,
+        )
+    }
+
+    @Test fun douyinPlayProbeFollowsDouyinCdnRedirectAndRetriesCandidate() = runBlocking {
+        val requests = mutableListOf<Response>()
+        val playRedirects = listOf(
+            "https://v5-cold.douyincdn.com/aweme/unreachable.mp4",
+            "https://v3-byte.bytevcloud.com/aweme/backup.mp4",
+        )
+        var playIdx = 0
+        val json = """{"loaderData":{"video_(id)/page":{"videoInfoRes":{"item_list":[{"aweme_id":"88",
+            "desc":"多候选","video":{"play_addr":{"url_list":[
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=primary",
+            "https://www.iesdouyin.com/aweme/v1/play/?video_id=secondary"]}}}]}}}}"""
+        val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->
+            when (url.host) {
+                "www.iesdouyin.com" -> when {
+                    url.path.contains("/aweme/v1/play") ->
+                        Response(url, status = 307, location = playRedirects[playIdx++])
+                    else -> Response(url, "<script>window._ROUTER_DATA = $json;</script>")
+                }
+                "aweme.snssdk.com" -> Response(url, status = 307, location = playRedirects[playIdx++])
+                "v5-cold.douyincdn.com" -> Response(url, status = 403)
+                "v3-byte.bytevcloud.com" -> Response(url, status = 206)
+                else -> error("unexpected request ${url.host}")
+            }.also(requests::add)
+        }))
+        val result = requireNotNull(resolver.resolve("https://www.douyin.com/video/88"))
+        assertEquals("https://v3-byte.bytevcloud.com/aweme/backup.mp4", result.video?.url)
+        assertEquals(1, result.fallbackVideos.size)
+        assertTrue(requests.any { it.url.host == "v5-cold.douyincdn.com" })
+        assertTrue(requests.any { it.url.host == "v3-byte.bytevcloud.com" })
     }
 
     @Test fun douyinFallsBackToPercentEncodedRenderDataAndRecognizesSlides() {

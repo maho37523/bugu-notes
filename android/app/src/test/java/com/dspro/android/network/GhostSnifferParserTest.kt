@@ -5,8 +5,21 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.URI
 
 class GhostSnifferParserTest {
+    @Test fun douyinAcceptsCommonCdnHostsForMediaRedirects() {
+        val samples = listOf(
+            "https://v5-cold.douyincdn.com/aweme/a.mp4",
+            "https://v3-byte.bytevcloud.com/aweme/a.mp4",
+            "https://v26-default.365yg.com/video/a.mp4",
+            "https://v9-default.ixigua.com/video/a.mp4",
+        )
+        for (url in samples) {
+            assertTrue(SocialPlatform.DOUYIN.acceptsResource(URI(url)))
+        }
+    }
+
     @Test fun routesOnlyKnownPlatformsAndTheirShortLinks() {
         assertEquals(SocialPlatform.DOUYIN, GhostSnifferParser.platform("https://v.douyin.com/item"))
         assertEquals(SocialPlatform.DOUYIN, GhostSnifferParser.platform("https://www.iesdouyin.com/share/item"))

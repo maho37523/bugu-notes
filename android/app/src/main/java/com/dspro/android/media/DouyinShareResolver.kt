@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
@@ -107,28 +108,52 @@ internal class DouyinShareResolver(
     }
 
     private suspend fun finalizeDouyinStream(resolved: ResolvedMedia, platform: SocialPlatform): ResolvedMedia {
-        val source = resolved.video ?: return resolved
-        val mediaHeaders = mapOf("User-Agent" to PlatformMediaResolver.MOBILE_SAFARI_UA)
-        val final = try {
-            http.get(
-                URI(source.url), mediaHeaders + ("Range" to "bytes=0-0"), platform::acceptsResource,
-                connectTimeoutMs = PlatformMediaResolver.FAST_CONNECT_TIMEOUT_MS,
-                readTimeoutMs = PlatformMediaResolver.FAST_CDN_READ_TIMEOUT_MS,
-            ) { _, _, _ -> Unit }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            currentCoroutineContext().ensureActive()
+        val candidates = buildList {
+            resolved.video?.let(::add)
+            addAll(resolved.fallbackVideos)
+        }.distinctBy { it.url }
+        if (candidates.isEmpty()) return resolved
+        val probeHeaders = platformHeaders(platform, PlatformMediaResolver.MOBILE_SAFARI_UA)
+        var lastStatus: Int? = null
+        var lastError: Exception? = null
+        for (source in candidates) {
+            val headers = probeHeaders + source.headers + ("Range" to "bytes=0-0")
+            val final = try {
+                http.get(
+                    URI(source.url), headers, platform::acceptsResource,
+                    connectTimeoutMs = PlatformMediaResolver.FAST_CONNECT_TIMEOUT_MS,
+                    readTimeoutMs = PlatformMediaResolver.FAST_CDN_READ_TIMEOUT_MS,
+                ) { _, _, _ -> Unit }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                lastError = error
+                continue
+            }
+            if (final.status in 200..299) {
+                val mediaHeaders = probeHeaders + source.headers
+                return resolved.copy(
+                    video = MediaSource(final.uri.toASCIIString(), mediaHeaders),
+                    fallbackVideos = candidates.filter { it.url != source.url },
+                )
+            }
+            lastStatus = final.status
+        }
+        lastError?.let { error ->
             return if (isUnreachableNetwork(error)) {
                 networkFailure("抖音视频流探测失败（${explicitNetworkMessage(error)}）")
             } else {
-                needsForeground(MediaResolveError.VIDEO_REDIRECT,
-                    "抖音视频流跳转失败（${networkReason(error)}），可保存视频后用相册导入")
+                needsForeground(
+                    MediaResolveError.VIDEO_REDIRECT,
+                    "抖音视频流跳转失败（${httpProbeReason(error)}），可保存视频后用相册导入",
+                )
             }
         }
-        if (final.status !in 200..299) return needsForeground(MediaResolveError.VIDEO_REDIRECT,
-            "抖音视频流不可用（HTTP ${final.status}），可保存视频后用相册导入")
-        return resolved.copy(video = MediaSource(final.uri.toASCIIString(), mediaHeaders))
+        return needsForeground(
+            MediaResolveError.VIDEO_REDIRECT,
+            "抖音视频流不可用（HTTP ${lastStatus ?: 0}），可保存视频后用相册导入",
+        )
     }
 
     private suspend fun loadDouyinItemInfo(id: String, headers: Map<String, String>, videoPage: Boolean): ResolvedMedia? {
@@ -212,7 +237,8 @@ internal object DouyinSharePage {
             candidates.asSequence()
         }, platform)
         val video = item.optJSONObject("video")
-        val stream = videoUrlFromItem(item)
+        val streams = videoUrlsFromItem(item)
+        val stream = streams.firstOrNull()
         val imagePost = !videoPage && stream == null && images.isNotEmpty() || images.isNotEmpty() &&
             item.optInt("aweme_type") in setOf(68, 150)
         val kind = if (imagePost) ResolvedMediaType.IMAGE_POST else ResolvedMediaType.VIDEO
@@ -225,7 +251,10 @@ internal object DouyinSharePage {
         )
         return when {
             imagePost -> anchored.copy(imageUrls = images)
-            stream != null -> anchored.copy(video = MediaSource(stream))
+            stream != null -> anchored.copy(
+                video = MediaSource(stream),
+                fallbackVideos = streams.drop(1).map(::MediaSource),
+            )
             else -> needsForeground(MediaResolveError.VIDEO_URL, "抖音分享页未返回视频流")
         }
     }
@@ -248,21 +277,25 @@ internal object DouyinSharePage {
         }
     }
 
-    fun videoUrlFromItem(root: JSONObject): String? =
-        douyinPlayKeys.firstNotNullOfOrNull { key ->
-            findValuesByKey(root, key).filterIsInstance<JSONObject>().firstNotNullOfOrNull(::playUrlFromAddr)
-        }
+    fun videoUrlFromItem(root: JSONObject): String? = videoUrlsFromItem(root).firstOrNull()
 
-    fun playUrlFromAddr(addr: JSONObject): String? {
+    fun videoUrlsFromItem(root: JSONObject): List<String> = douyinPlayKeys
+        .flatMap { key -> findValuesByKey(root, key).filterIsInstance<JSONObject>().flatMap(::playUrlsFromAddr) }
+        .distinct()
+
+    fun playUrlFromAddr(addr: JSONObject): String? = playUrlsFromAddr(addr).firstOrNull()
+
+    fun playUrlsFromAddr(addr: JSONObject): List<String> {
         val platform = SocialPlatform.DOUYIN
-        addr.optJSONArray("url_list").asStrings().asSequence()
-            .firstNotNullOfOrNull { mediaUrl(it.replace(noWatermark, "/play"), platform) }?.let { return it }
+        val fromList = addr.optJSONArray("url_list").asStrings().mapNotNull {
+            mediaUrl(it.replace(noWatermark, "/play"), platform)
+        }
         val uri = addr.optString("uri").ifBlank { addr.optString("url_key") }
-        if (uri.isBlank()) return null
-        return sequenceOf(
+        val fromUri = if (uri.isBlank()) emptyList() else sequenceOf(
             "https://aweme.snssdk.com/aweme/v1/play/?video_id=$uri&ratio=1080p&line=0",
             "https://www.iesdouyin.com/aweme/v1/play/?video_id=$uri&ratio=1080p&line=0",
-        ).firstNotNullOfOrNull { mediaUrl(it.replace(noWatermark, "/play"), platform) }
+        ).mapNotNull { mediaUrl(it.replace(noWatermark, "/play"), platform) }.toList()
+        return (fromList + fromUri).distinct()
     }
 
     private fun findValuesByKey(jsonElement: Any, targetKey: String): Sequence<Any> =
@@ -370,6 +403,16 @@ private fun explicitNetworkMessage(error: Exception) = when (error) {
 }
 
 private fun networkReason(error: Exception) = explicitNetworkMessage(error)
+
+private fun httpProbeReason(error: Exception): String = when (error) {
+    is IOException -> when {
+        error.message?.contains("不属于允许的站点") == true -> "CDN 跳转未放行"
+        error.message?.contains("跳转超过") == true -> "播放地址跳转过多"
+        error.message?.contains("缺少跳转地址") == true -> "播放地址缺少跳转"
+        else -> explicitNetworkMessage(error)
+    }
+    else -> explicitNetworkMessage(error)
+}
 
 private fun json(raw: String?): JSONObject? = raw?.let {
     runCatching { JSONObject(it.trim().trimEnd(';').trim()) }.getOrNull()

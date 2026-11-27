@@ -267,7 +267,7 @@ internal object XhsPostClassifier {
             }
         }
         return buildList {
-            val videos = if (platform == SocialPlatform.XHS) {
+            val videos = if (platform in setOf(SocialPlatform.XHS, SocialPlatform.DOUYIN)) {
                 mergeVideoSources(active.video, active.fallbackVideos, direct?.pageExtractJson, bind)
             } else listOfNotNull(active.video)
             videos.forEach { add(it to false) }

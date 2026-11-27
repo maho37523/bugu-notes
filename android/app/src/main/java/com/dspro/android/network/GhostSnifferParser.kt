@@ -25,9 +25,9 @@ internal enum class SocialPlatform(val label: String, val homeUrl: String, varar
     }.any { url.hostWithin(it) }
 
     companion object {
-        private val douyinResources = setOf("douyinpic.com", "douyinvod.com", "douyinstatic.com", "douyinliving.com",
-            "byteimg.com", "bytedance.com", "bytecdn.cn", "bytednsdoc.com", "snssdk.com", "pstatp.com", "zijieapi.com",
-            "zjcdn.com")
+        private val douyinResources = setOf("douyinpic.com", "douyinvod.com", "douyincdn.com", "douyinstatic.com",
+            "douyinliving.com", "byteimg.com", "bytedance.com", "bytecdn.cn", "bytevcloud.com", "bytednsdoc.com",
+            "snssdk.com", "pstatp.com", "zijieapi.com", "zjcdn.com", "ixigua.com", "365yg.com", "amemv.com")
         private val xhsResources = setOf("xhscdn.com", "xhs.cn", "xhscdn.net")
         private val youtubeResources = setOf("googlevideo.com", "ytimg.com")
         private val bilibiliResources = setOf("bilivideo.com", "bilivideo.cn", "hdslb.com", "biliapi.com", "biliapi.net")
