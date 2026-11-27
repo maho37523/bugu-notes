@@ -275,8 +275,8 @@ internal class ChaosEngineService(
             onProgress = { progress -> progresses.update { it + (noteId to progress) } },
         ) { edge -> prepareImage(note, edge) }) {
             ChaosDistillResult.Skipped -> dao.setDistillStatus(noteId, "SKIPPED", sharedTitle = sharedTitle)
-            ChaosDistillResult.NeedsForegroundExtract ->
-                dao.setDistillStatus(noteId, NEEDS_FOREGROUND_EXTRACT, sharedTitle = sharedTitle)
+            is ChaosDistillResult.NeedsForegroundExtract ->
+                dao.setDistillStatus(noteId, NEEDS_FOREGROUND_EXTRACT, result.reason, sharedTitle = sharedTitle)
             is ChaosDistillResult.Failed -> dao.setDistillStatus(noteId, "FAILED", result.error, sharedTitle)
             is ChaosDistillResult.Done -> {
                 val current = dao.getNote(noteId) ?: return

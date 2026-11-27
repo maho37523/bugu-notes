@@ -124,7 +124,7 @@ internal class VideoDistiller(
         if (address != null && podcastCandidate) {
             check(direct == null || direct.pageUrl == address) { "原始链接已变更，请重新提取" }
             when (val podcast = resolvePodcast(address, direct?.videoUrl)) {
-                PodcastLink.NeedsPage -> return ChaosDistillResult.NeedsForegroundExtract
+                PodcastLink.NeedsPage -> return ChaosDistillResult.NeedsForegroundExtract()
                 PodcastLink.Restricted -> return ChaosDistillResult.Failed(PODCAST_RESTRICTED)
                 is PodcastLink.Failed -> return ChaosDistillResult.Failed(podcast.message)
                 is PodcastLink.Audio -> {
@@ -227,7 +227,7 @@ internal class VideoDistiller(
             }
         }
         if (resolved.mediaType == ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT && !boundImport) {
-            return ChaosDistillResult.NeedsForegroundExtract
+            return ChaosDistillResult.NeedsForegroundExtract(foregroundExtractReason(resolved))
         }
         val active = if (boundImport && resolved.video == null) {
             resolved.copy(video = MediaSource(requireNotNull(note.localMediaUri)))
@@ -329,7 +329,7 @@ internal class VideoDistiller(
                     if (platform == SocialPlatform.XHS && lastDownloadError.orEmpty().let {
                             it.contains("403", ignoreCase = true) || it.contains("404", ignoreCase = true)
                         }) {
-                        return ChaosDistillResult.NeedsForegroundExtract
+                        return ChaosDistillResult.NeedsForegroundExtract(foregroundExtractReason(active))
                     }
                     val message = if (platform == SocialPlatform.YOUTUBE && lastDownloadError.contains("403", ignoreCase = true)) {
                         "YouTube 音轨下载受限（HTTP 403），可切换干净代理节点，或点击导入本地视频"
@@ -377,7 +377,7 @@ internal class VideoDistiller(
                 val prefix = if (platform == SocialPlatform.BILIBILI && !localVideo) "B站未命中字幕且" else "$label："
                 if (platform in setOf(SocialPlatform.XHS, SocialPlatform.DOUYIN) &&
                     visuals.error?.startsWith("MP4 下载失败") == true) {
-                    return ChaosDistillResult.NeedsForegroundExtract
+                    return ChaosDistillResult.NeedsForegroundExtract(foregroundExtractReason(resolved))
                 }
                 return (transcriptError as? LocalTranscriptResult.Error)?.toFailure() ?: ChaosDistillResult.Failed(prefix + stage)
             }

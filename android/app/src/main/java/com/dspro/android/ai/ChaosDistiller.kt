@@ -92,7 +92,7 @@ internal class ChaosDistiller(
 
 internal sealed interface ChaosDistillResult {
     data object Skipped : ChaosDistillResult
-    data object NeedsForegroundExtract : ChaosDistillResult
+    data class NeedsForegroundExtract(val reason: String? = null) : ChaosDistillResult
     data class Done(val derived: ChaosDerived) : ChaosDistillResult {
         fun payload(note: NoteEntity, coverPath: String?): UnifiedNotePayload {
             val body = GeneratedNoteText.cleanGeneratedBody(UnifiedNotePayload.withoutInferenceImages(derived.toMarkdown()))

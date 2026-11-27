@@ -36,7 +36,7 @@ class DistillStageStateTest {
         val resolver = VideoDistiller({ config }, { error("风控条目不能降级成网页摘要") },
             resolve = { ResolvedMedia(ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT) })
         val result = ChaosDistiller({ config }, resolver).distill(guarded) { null }
-        assertEquals(ChaosDistillResult.NeedsForegroundExtract, result)
+        assertTrue(result is ChaosDistillResult.NeedsForegroundExtract)
         assertEquals(DistillStage.NEEDS_WEB_EXTRACT, DistillStage.fromStatus(NEEDS_FOREGROUND_EXTRACT))
         val failed = ChaosDistiller({ config }, VideoDistiller({ config }, { error("网页不可用") }))
             .distill(chaosCapture("fail", url, "LINK", null)) { null }

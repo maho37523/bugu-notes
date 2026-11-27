@@ -454,7 +454,8 @@ private fun ChaosCard(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             val needsPage = note.stage == DistillStage.NEEDS_WEB_EXTRACT
                             val message = if (needsPage) {
-                                if (extract != null) FOREGROUND_EXTRACT_HINT else "分享链接已变更，可以重试"
+                                note.error?.takeIf { it.isNotBlank() }
+                                    ?: if (extract != null) FOREGROUND_EXTRACT_HINT else "分享链接已变更，可以重试"
                             } else note.error.orEmpty().ifBlank { "整理失败" }
                             Text(message, fontSize = 12.sp, color = if (needsPage) colors.paperSecondaryText else colors.error)
                             val canWeb = note.sourceUrl?.let(GhostSnifferParser::platform) != null || message == PLATFORM_LOGIN_ERROR

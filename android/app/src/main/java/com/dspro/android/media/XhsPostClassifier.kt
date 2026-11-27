@@ -8,7 +8,6 @@ import com.dspro.android.network.webUri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
-
 internal data class XhsPageSnapshot(
     val isVideoPost: Boolean,
     val videoStreamUrl: String?,
@@ -250,7 +249,8 @@ internal object XhsPostClassifier {
                 null -> resolveDefaultDirect(sniffed, direct, bindUrl)
             }
         }
-        return resolveDefaultDirect(sniffed, direct, bindUrl)
+        return if (platform == SocialPlatform.DOUYIN) DouyinDirectExtract.resolve(sniffed, direct, bindUrl)
+        else resolveDefaultDirect(sniffed, direct, bindUrl)
     }
 
     fun downloadCandidates(

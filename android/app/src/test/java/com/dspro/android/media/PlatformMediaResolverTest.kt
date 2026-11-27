@@ -145,6 +145,46 @@ class PlatformMediaResolverTest {
         assertNull(post.video)
     }
 
+    @Test fun douyinModalIdRedirectResolvesSharePage() = runBlocking {
+        val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->
+            when (url.host) {
+                "v.douyin.com" -> Response(url, status = 302, location = "https://www.douyin.com/discover?modal_id=42&modeFrom=")
+                "www.iesdouyin.com" -> {
+                    assertEquals("/share/video/42/", url.path)
+                    Response(url, "<script>window._ROUTER_DATA = $DOUYIN_JSON;</script>")
+                }
+                "aweme.snssdk.com" -> Response(url, status = 307, location = "https://v.douyinvod.com/fixture.mp4")
+                "v.douyinvod.com" -> Response(url, status = 206)
+                else -> error("unexpected request ${url.host}")
+            }
+        }))
+        val result = requireNotNull(resolver.resolve("https://v.douyin.com/modal"))
+        assertEquals(ResolvedMediaType.VIDEO, result.mediaType)
+        assertEquals("https://v.douyinvod.com/fixture.mp4", result.video?.url)
+    }
+
+    @Test fun douyinPlayAddrUriBuildsStreamAndItemInfoFallback() = runBlocking {
+        val uriOnly = """{"loaderData":{"video_(id)/page":{"videoInfoRes":{"item_list":[{"aweme_id":"42",
+            "desc":"uri作品","video":{"play_addr":{"uri":"fixture-uri"}}}]}}}}"""
+        val parsed = PlatformMediaResolver.parseDouyin("<script>window._ROUTER_DATA = $uriOnly;</script>", true, "42")
+        assertEquals(
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=fixture-uri&ratio=1080p&line=0",
+            parsed.video?.url,
+        )
+        val apiItem = """{"item_list":[{"aweme_id":"99","desc":"api作品",
+            "video":{"play_addr":{"url_list":["https://aweme.snssdk.com/aweme/v1/playwm/?video_id=api"]}}}]}"""
+        val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->
+            when (url.path) {
+                "/share/video/99/" -> Response(url, "<html>无内嵌数据</html>")
+                "/web/api/v2/aweme/iteminfo/" -> Response(url, apiItem)
+                "/aweme/v1/play/" -> Response(url, status = 307, location = "https://v.douyinvod.com/api.mp4")
+                else -> if (url.host == "v.douyinvod.com") Response(url, status = 206) else error(url.toString())
+            }
+        }))
+        val resolved = requireNotNull(resolver.resolve("https://www.douyin.com/video/99"))
+        assertEquals("https://v.douyinvod.com/api.mp4", resolved.video?.url)
+    }
+
     @Test fun douyinMobileRouterUsesPlayAndResolvesFinalCdnWithoutForwardingCookie() = runBlocking {
         val requests = mutableListOf<Response>()
         val resolver = PlatformMediaResolver(HttpRedirectClient({}, { url ->

@@ -413,7 +413,7 @@ class VideoDistillerTest {
             encodeImage = { _, _ -> "evidence" },
             complete = { _, _, _, _, _, _ -> calls++; DistillCompletion(draft) })
         val chaos = ChaosDistiller({ config }, distiller)
-        assertEquals(ChaosDistillResult.NeedsForegroundExtract, chaos.distill(entry) { null })
+        assertTrue(chaos.distill(entry) { null } is ChaosDistillResult.NeedsForegroundExtract)
         assertEquals(0, calls)
         assertTrue(chaos.distill(entry, DirectMediaPayload(page, mediaUrl, "cdn_cookie=fixture")) { null } is ChaosDistillResult.Done)
         assertEquals(1, resolved)

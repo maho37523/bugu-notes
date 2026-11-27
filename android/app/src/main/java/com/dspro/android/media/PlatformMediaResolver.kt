@@ -14,7 +14,6 @@ import org.json.JSONObject
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.URI
-import java.net.URLDecoder
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Locale
@@ -26,7 +25,7 @@ internal enum class MediaResolveError {
     SHARE_REDIRECT, VIEW, CID, WBI, PLAYURL, SSR_MISSING, SSR_INVALID, ACCESS_BLOCKED, VIDEO_URL, VIDEO_REDIRECT,
 }
 
-internal const val FOREGROUND_EXTRACT_HINT = "平台触发验证或视频地址缺失"
+internal const val FOREGROUND_EXTRACT_HINT = "离屏解析未拿到视频，可点「页面提取」"
 
 internal class DirectMediaPayload(
     val pageUrl: String,
@@ -72,7 +71,7 @@ internal class PlatformMediaResolver(
         return when {
             SocialPlatform.BILIBILI.acceptsPage(uri) -> bilibili(uri)
             SocialPlatform.XHS.acceptsPage(uri) -> xiaohongshu(uri)
-            SocialPlatform.DOUYIN.acceptsPage(uri) -> douyin(uri)
+            SocialPlatform.DOUYIN.acceptsPage(uri) -> DouyinShareResolver(http, cookieFor).resolve(uri)
             else -> null
         }
     }
@@ -207,84 +206,6 @@ internal class PlatformMediaResolver(
         return mobile
     }
 
-    private suspend fun douyin(uri: URI): ResolvedMedia {
-        val platform = SocialPlatform.DOUYIN
-        val headers = platformHeaders(platform, MOBILE_SAFARI_UA)
-        val landing = if (douyinPath.containsMatchIn(uri.path.orEmpty())) uri else {
-            try {
-                http.read(
-                    uri, headers, platform::acceptsPage, 0,
-                    stopAt = { douyinPath.containsMatchIn(it.path.orEmpty()) || douyinIdQuery.containsMatchIn(it.rawQuery.orEmpty()) },
-                    cookieAllowed = platform::acceptsPage,
-                    cookiesForHop = { cookieFor(it.toASCIIString()) },
-                    connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
-                    readTimeoutMs = FAST_HTML_READ_TIMEOUT_MS,
-                ).uri
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                currentCoroutineContext().ensureActive()
-                return if (isUnreachableNetwork(error)) {
-                    networkFailure("抖音短链跳转失败（${explicitNetworkMessage(error)}）")
-                } else {
-                    needsForeground(MediaResolveError.SHARE_REDIRECT, "抖音短链跳转失败（${networkReason(error)}）")
-                }
-            }
-        }
-        val match = douyinPath.find(landing.path.orEmpty())
-        val id = match?.groupValues?.get(2) ?: douyinIdQuery.find(landing.rawQuery.orEmpty())?.groupValues?.get(1)
-            ?: return needsForeground(MediaResolveError.SHARE_REDIRECT, "抖音分享链接未解析到作品编号")
-        val kind = match?.groupValues?.get(1)?.let { if (it == "slides") "note" else it } ?: "video"
-        val page = URI("https://www.iesdouyin.com/share/$kind/$id/")
-        val response = try {
-            http.read(
-                page, headers, platform::acceptsPage, HTML_LIMIT,
-                cookieAllowed = platform::acceptsPage,
-                cookiesForHop = { cookieFor(it.toASCIIString()) },
-                connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
-                readTimeoutMs = FAST_HTML_READ_TIMEOUT_MS,
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            currentCoroutineContext().ensureActive()
-            return if (isUnreachableNetwork(error)) {
-                networkFailure("抖音分享页读取失败（${explicitNetworkMessage(error)}）")
-            } else {
-                needsForeground(MediaResolveError.SSR_MISSING, "抖音分享页读取失败（${networkReason(error)}）")
-            }
-        }
-        if (response.status !in 200..299) return when (response.status) {
-            403, 412 -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
-                "抖音分享页访问失败（HTTP ${response.status}），可在前台完成验证后重试")
-            else -> needsForeground(MediaResolveError.ACCESS_BLOCKED,
-                "抖音分享页访问失败（HTTP ${response.status}），可登录后重试")
-        }
-        val resolved = parseDouyin(response.body.orEmpty(), kind == "video", id).copy(imageHeaders = headers)
-        val source = resolved.video ?: return resolved
-        val mediaHeaders = mapOf("User-Agent" to MOBILE_SAFARI_UA)
-        val final = try {
-            http.get(
-                URI(source.url), mediaHeaders + ("Range" to "bytes=0-0"), platform::acceptsResource,
-                connectTimeoutMs = FAST_CONNECT_TIMEOUT_MS,
-                readTimeoutMs = FAST_CDN_READ_TIMEOUT_MS,
-            ) { _, _, _ -> Unit }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            currentCoroutineContext().ensureActive()
-            return if (isUnreachableNetwork(error)) {
-                networkFailure("抖音视频流探测失败（${explicitNetworkMessage(error)}）")
-            } else {
-                needsForeground(MediaResolveError.VIDEO_REDIRECT,
-                    "抖音视频流跳转失败（${networkReason(error)}），可保存视频后用相册导入")
-            }
-        }
-        if (final.status !in 200..299) return needsForeground(MediaResolveError.VIDEO_REDIRECT,
-            "抖音视频流不可用（HTTP ${final.status}），可保存视频后用相册导入")
-        return resolved.copy(video = MediaSource(final.uri.toASCIIString(), mediaHeaders))
-    }
-
     private fun mediaCookie(url: String): String? = webUri(url)?.let { cookieFor(it.toASCIIString()) }
 
     private data class BiliResponse(val code: String, val data: JSONObject?)
@@ -292,14 +213,9 @@ internal class PlatformMediaResolver(
     companion object {
         private val biliPath = Regex("""/video/(BV[0-9A-Za-z]{10}|av[0-9]+)(?:/|$)""")
         private val xhsPath = Regex("""/(?:explore|discovery/item)/([0-9A-Za-z]+)(?:/|$)""")
-        private val douyinIdQuery = Regex("""(?:^|&)(?:aweme_id|video_id)=([0-9]+)(?:&|$)""")
-        private val douyinPath = Regex("""/(?:share/)?(video|note|slides)/([0-9]+)(?:/|$)""")
         private val initialState = Regex("""\bwindow\s*\.\s*__INITIAL_STATE__\s*=\s*([\s\S]*?)</script\s*>""", RegexOption.IGNORE_CASE)
-        private val routerData = Regex("""\bwindow\s*\.\s*_ROUTER_DATA\s*=\s*([\s\S]*?)</script\s*>""", RegexOption.IGNORE_CASE)
-        private val renderData = Regex("""<script\b[^>]*\bid\s*=\s*['"]RENDER_DATA['"][^>]*>([\s\S]*?)</script\s*>""", RegexOption.IGNORE_CASE)
         // Consume string literals first so a post containing ":undefined" is preserved verbatim.
         private val undefined = Regex(""""(?:\\.|[^"\\])*"|([:\[,])\s*undefined\b""")
-        private val noWatermark = Regex("""(/)playwm(?=[/?#]|$)""")
         private const val JSON_LIMIT = 1024 * 1024
         private const val HTML_LIMIT = 6 * 1024 * 1024
         internal const val DESKTOP_CHROME_UA =
@@ -321,6 +237,8 @@ internal class PlatformMediaResolver(
         internal fun bilibiliVideoId(uri: URI): String? =
             uri.takeIf { it.hostWithin("bilibili.com") }?.path?.let(biliPath::find)?.groupValues?.get(1)
 
+        internal fun douyinIdentity(uri: URI): Pair<String, String>? = DouyinSharePage.identity(uri)
+
         internal fun parseXiaohongshu(html: String, id: String, ua: String = "mobile"): ResolvedMedia {
             val platform = SocialPlatform.XHS
             val raw = initialState.find(html)?.groupValues?.get(1)
@@ -335,44 +253,8 @@ internal class PlatformMediaResolver(
             ) { mediaUrl(it, platform) }
         }
 
-        internal fun parseDouyin(html: String, videoPage: Boolean, id: String): ResolvedMedia {
-            val platform = SocialPlatform.DOUYIN
-            val raw = routerData.find(html)?.groupValues?.get(1)
-            val render = renderData.find(html)?.groupValues?.get(1)
-            if (raw == null && render == null) return needsForeground(MediaResolveError.SSR_MISSING,
-                "抖音分享页未返回作品数据，可保存视频后用相册导入")
-            val router = json(raw)
-            val item = router?.let { findDouyinItem(it, id) } ?: render?.let {
-                val decoded = runCatching { URLDecoder.decode(it.trim(), "UTF-8") }.getOrNull()
-                json(decoded)?.let { root -> findDouyinItem(root, id) }
-            } ?: return needsForeground(MediaResolveError.SSR_INVALID, "抖音分享页未解析到该作品，可保存视频后用相册导入")
-            val images = filterPostImages(item.optJSONArray("images").objects().asSequence().flatMap {
-                val candidates = it.optJSONObject("download_url_list")?.optJSONArray("url_list").strings() +
-                    it.optJSONArray("download_url_list").strings() + it.optJSONArray("url_list").strings()
-                candidates.asSequence()
-            }, platform)
-            val video = item.optJSONObject("video")
-            val stream = videoUrlFromJson(item, platform)
-            val imagePost = !videoPage && stream == null && images.isNotEmpty() || images.isNotEmpty() &&
-                item.optInt("aweme_type") in setOf(68, 150)
-            val kind = if (imagePost) ResolvedMediaType.IMAGE_POST else ResolvedMediaType.VIDEO
-            val anchored = ResolvedMedia(kind, item.string("title").ifBlank { item.string("caption") }, item.string("desc"),
-                coverUrl = images.firstOrNull() ?: video?.optJSONObject("cover")?.optJSONArray("url_list").strings()
-                    .firstNotNullOfOrNull { mediaUrl(it, platform) })
-            return when {
-                imagePost -> anchored.copy(imageUrls = images)
-                stream != null -> anchored.copy(video = MediaSource(stream))
-                else -> needsForeground(MediaResolveError.VIDEO_URL, "抖音分享页未返回视频流")
-            }
-        }
-
-        private fun findDouyinItem(root: JSONObject, id: String): JSONObject? =
-            jsonTree(root).filterIsInstance<JSONObject>().firstOrNull { node ->
-                node.string("aweme_id").ifBlank { node.string("awemeId") } == id &&
-                    (node.has("video") || node.has("images") || findValuesByKey(node, "play_addr").any())
-            } ?: findValuesByKey(root, "item_list").filterIsInstance<JSONArray>().firstNotNullOfOrNull { items ->
-                items.objects().singleOrNull()?.takeIf { it.string("aweme_id").isBlank() && it.string("awemeId").isBlank() }
-            }
+        internal fun parseDouyin(html: String, videoPage: Boolean, id: String): ResolvedMedia =
+            DouyinSharePage.parse(html, videoPage, id)
 
         internal fun findValuesByKey(jsonElement: Any, targetKey: String): Sequence<Any> =
             jsonTree(jsonElement).filterIsInstance<JSONObject>().mapNotNull { it.opt(targetKey) }
@@ -392,24 +274,25 @@ internal class PlatformMediaResolver(
             fun resolved(raw: String) = mediaUrl(raw, platform)
             return when (platform) {
                 SocialPlatform.XHS -> XhsPostClassifier.extractVideoCandidates(root).firstNotNullOfOrNull(::resolved)
-                SocialPlatform.DOUYIN -> findValuesByKey(root, "play_addr").filterIsInstance<JSONObject>()
-                    .flatMap { findValuesByKey(it, "url_list").filterIsInstance<JSONArray>() }
-                    .flatMap { it.strings().asSequence() }
-                    .firstNotNullOfOrNull { mediaUrl(it.replace(noWatermark, "/play"), platform) }
+                SocialPlatform.DOUYIN -> DouyinSharePage.videoUrlFromItem(root)
                 else -> null
             }
         }
 
+        internal fun douyinPlayUrlFromAddr(addr: JSONObject): String? = DouyinSharePage.playUrlFromAddr(addr)
+
         internal fun pageVideoUrl(platform: SocialPlatform, pageUrl: String, snapshot: String): String? {
             val page = webUri(pageUrl)?.takeIf(platform::acceptsPage) ?: return null
-            if (snapshot.length > HTML_LIMIT) return null
+            if (snapshot.length > DouyinSharePage.HTML_LIMIT) return null
             val root = json(snapshot) ?: return null
             val state = root.optJSONObject("state")
             val item = when (platform) {
                 SocialPlatform.XHS -> state?.let {
                     xhsPath.find(page.path.orEmpty())?.groupValues?.get(1)?.let { id -> XhsPostClassifier.findXhsNote(it, id) }
                 }
-                SocialPlatform.DOUYIN -> state?.let { douyinPath.find(page.path.orEmpty())?.groupValues?.get(2)?.let { id -> findDouyinItem(it, id) } }
+                SocialPlatform.DOUYIN -> state?.let { root ->
+                    douyinIdentity(page)?.first?.let { id -> DouyinSharePage.findDouyinItem(root, id) }
+                }
                 else -> null
             }
             return item?.let { videoUrlFromJson(it, platform) } ?: networkVideoUrl(platform, root.string("src"))

@@ -4,7 +4,9 @@ import com.dspro.android.domain.media.VisualGridPlanner
 import com.dspro.android.media.VisualPrimaryPolicy
 import com.dspro.android.media.PlatformMediaResolver.Companion.filterPostImages
 import com.dspro.android.network.DouyinXhsShareUrls
+import com.dspro.android.network.SniffedMediaResult
 import com.dspro.android.network.SocialPlatform
+import java.net.URI
 import com.dspro.android.network.StreamKind
 import com.dspro.android.network.StreamUrlClassifier
 import org.junit.Assert.*
@@ -88,5 +90,17 @@ class DouyinXhsDistillRoutingTest {
       "1.23 复制此链接 https://xhslink.com/a/fixture 仅保留正文要点",
     )
     assertEquals("仅保留正文要点", cleaned)
+  }
+
+  @Test
+  fun douyinIdentityReadsModalIdAndDirectExtractRequiresStream() {
+    assertEquals("4242" to "video", PlatformMediaResolver.douyinIdentity(URI("https://www.douyin.com/discover?modal_id=4242")))
+    val (media, error) = XhsPostClassifier.resolveDirectNote(
+      SocialPlatform.DOUYIN,
+      DirectMediaPayload("https://www.douyin.com/video/1", null, null),
+      SniffedMediaResult("DOUYIN", "标题", "简介", refererUrl = "https://www.douyin.com/video/1"),
+    ) { null }
+    assertNull(media)
+    assertTrue(error.orEmpty().contains("视频流"))
   }
 }
