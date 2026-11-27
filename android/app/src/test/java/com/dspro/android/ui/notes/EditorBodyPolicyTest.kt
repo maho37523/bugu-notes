@@ -38,6 +38,14 @@ class EditorBodyPolicyTest {
     }
 
     @Test
+    fun imageNoteGainsTableRoutesToLiveNative() {
+        val imageOnly = "![块](attachment:abc00001-0000-4000-8000-000000000001)"
+        assertEquals(EditorBodyKind.BlockFlow, EditorBodyRoute.resolve(imageOnly).kind)
+        val mixed = imageOnly + "\n\n| RT04B-切 | Y |\n| --- | --- |\n| 1 | 2 |"
+        assertEquals(EditorBodyKind.LiveNative, EditorBodyRoute.resolve(mixed).kind)
+    }
+
+    @Test
     fun nativeLatchOnlyWhileEditingRichContent() {
         val table = EditorBodyRoute.resolve("| A | B |\n| --- | --- |\n| 1 | 2 |")
         assertEquals(EditorBodyKind.LiveNative, table.activeKind(isEditing = false, latchedNativeEdit = true))

@@ -1,9 +1,14 @@
 package com.dspro.android.testing
 
+import android.app.Activity
 import android.app.Instrumentation
+import android.content.ContentUris
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.accessibility.AccessibilityNodeInfo
 import com.dspro.android.DsApplication
 import com.dspro.android.MainActivity
@@ -47,6 +52,7 @@ internal object RuntimeBehaviorChecks {
             "lifecycle_restart" -> verifyAfterProcessRestart(runner)
             "phase04a_navigation" -> verifyPhase04aNavigation(runner)
             "phase04b_editor" -> verifyPhase04bEditor(runner)
+            "phase04b_closure" -> verifyPhase04bClosure(runner)
             else -> createSaveReopenAndNavigate(runner)
         }
     }
@@ -86,7 +92,7 @@ internal object RuntimeBehaviorChecks {
         return "process restart persistence via UI and repository read"
     }
 
-    private class Ui(private val runner: Instrumentation) {
+    internal class Ui(internal val runner: Instrumentation) {
         fun shell(command: String) = runner.uiAutomation.executeShellCommand(command).use {
             android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().toString(Charsets.UTF_8)
         }
@@ -127,6 +133,10 @@ internal object RuntimeBehaviorChecks {
                 true
             }
             check(ok == true) { "Timed out waiting for: $label" }
+        }
+
+        fun tapNode(target: AccessibilityNodeInfo) {
+            tap(target)
         }
 
         fun tap(target: AccessibilityNodeInfo) {
@@ -192,10 +202,39 @@ internal object RuntimeBehaviorChecks {
             }
             return false
         }
+
+        fun captureClosure(tag: String) = capture04b(tag)
     }
 
     private suspend fun withUi(runner: Instrumentation, block: suspend Ui.() -> Unit) {
         Ui(runner).block()
+    }
+
+    private suspend fun verifyPhase04bClosure(runner: Instrumentation): String {
+        val harness = UiHarness(Ui(runner))
+        Phase04bClosureChecks.run(runner, harness)
+        return Phase04bClosureChecks.summary()
+    }
+
+    internal class UiHarness internal constructor(private val ui: Ui) {
+        suspend fun launchCold() = ui.launchCold()
+        suspend fun awaitHomeReady(timeoutMs: Long = 90_000) = ui.awaitHomeReady(timeoutMs)
+        fun captureClosure(tag: String) = ui.captureClosure(tag)
+        suspend fun openNote(title: String) = ui.openNoteByTitle(title)
+        suspend fun await(label: String, timeoutMs: Long = 25_000) = ui.await(label, timeoutMs)
+        suspend fun awaitContains(label: String, timeoutMs: Long = 25_000) = ui.awaitContains(label, timeoutMs)
+        suspend fun tapBodyToEdit(runner: Instrumentation) = ui.tapBodyToEdit(runner)
+        suspend fun waitForEditableField() = ui.waitForEditableField()
+        suspend fun importPhotoFromDownloads(fileName: String) = ui.importPhotoFromDownloads(fileName)
+        suspend fun tapImageArea() = ui.tapImageArea()
+        suspend fun tapContentDescription(desc: String) = ui.tapNode(ui.findByContentDescription(desc))
+        suspend fun tapNode(node: AccessibilityNodeInfo) = ui.tap(node)
+        fun find(predicate: (AccessibilityNodeInfo) -> Boolean) = ui.find(predicate)
+        fun treeContains(label: String): Boolean = ui.treeContains(label)
+        fun shell(command: String) = ui.shell(command)
+        suspend fun pressSystemBack() = ui.pressSystemBack()
+        suspend fun tap(label: String) = ui.tap(label)
+        suspend fun createNoteFromHome() = ui.createNoteFromHome()
     }
 
     private suspend fun Ui.createNoteFromHome() {
@@ -561,6 +600,132 @@ internal object RuntimeBehaviorChecks {
     private fun Ui.capture04b(tag: String) {
         shell("screencap -p /sdcard/Download/rt04b-$tag.png")
     }
+
+    suspend fun Ui.openNoteByTitle(title: String) {
+        awaitHomeReady()
+        val quick = withTimeoutOrNull(6_000) {
+            while (find {
+                    val text = it.text?.toString().orEmpty()
+                    val desc = it.contentDescription?.toString().orEmpty()
+                    title in text || title in desc
+                } == null) delay(150)
+            true
+        }
+        if (quick != true) {
+            find { it.contentDescription?.toString() == "搜索当前工作区" }?.let { tap(it) }
+            delay(500)
+            findEditableSearchField()?.let { setText(it, title) }
+            delay(900)
+        }
+        awaitContains(title)
+        tapContains(title)
+        await("笔记正文")
+    }
+
+    suspend fun Ui.tapBodyToEdit(runner: Instrumentation) {
+        val body = checkNotNull(find { it.contentDescription?.toString() == "笔记正文" }) { "Body missing" }
+        tap(body)
+        delay(400)
+        runner.waitForIdleSync()
+        waitForEditableField()
+    }
+
+    suspend fun Ui.waitForEditableField(): AccessibilityNodeInfo {
+        val field = withTimeoutOrNull(15_000) {
+            var found: AccessibilityNodeInfo? = null
+            while (found == null) {
+                found = findEditableNoteField()
+                delay(120)
+            }
+            found
+        }
+        return checkNotNull(field) { "Editable field missing" }
+    }
+
+    suspend fun Ui.importPhotoFromDownloads(fileName: String) {
+        val uri = mediaUriForFileName(runner, fileName)
+        val openDoc = Instrumentation.ActivityMonitor(Intent.ACTION_OPEN_DOCUMENT, null, false)
+        val getContent = Instrumentation.ActivityMonitor(Intent.ACTION_GET_CONTENT, null, false)
+        val pickImages = Instrumentation.ActivityMonitor("android.provider.action.PICK_IMAGES", null, false)
+        runner.addMonitor(openDoc)
+        runner.addMonitor(getContent)
+        runner.addMonitor(pickImages)
+        try {
+            waitForEditableField()
+            shell("input keyevent 111")
+            delay(250)
+            find { it.contentDescription?.toString() == "插入" }
+                ?.let { tap(it) } ?: tapExact("插入")
+            val photoReady = withTimeoutOrNull(8_000) {
+                while (find {
+                        it.isVisibleToUser &&
+                            it.contentDescription?.toString() == "插入照片"
+                    } == null) delay(120)
+                true
+            }
+            check(photoReady == true) { "Insert panel never exposed 插入照片" }
+            val photo = find { it.contentDescription?.toString() == "插入照片" }!!
+            tap(photo)
+            delay(200)
+            val picker = (
+                openDoc.waitForActivityWithTimeout(25_000)
+                    ?: pickImages.waitForActivityWithTimeout(2_000)
+                    ?: getContent.waitForActivityWithTimeout(2_000)
+                ) as? Activity
+                ?: error("Document picker did not open")
+            runner.runOnMainSync {
+                picker.setResult(
+                    Activity.RESULT_OK,
+                    Intent().setDataAndType(uri, "image/png").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                )
+                picker.finish()
+            }
+            runner.waitForIdleSync()
+            delay(1_200)
+        } finally {
+            runner.removeMonitor(openDoc)
+            runner.removeMonitor(getContent)
+            runner.removeMonitor(pickImages)
+        }
+    }
+
+    private fun mediaUriForFileName(runner: Instrumentation, displayName: String): Uri {
+        val resolver = runner.targetContext.contentResolver
+        resolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=?",
+            arrayOf(displayName),
+            null,
+        ).use { cursor ->
+            checkNotNull(cursor) { "Media cursor null for $displayName" }
+            check(cursor.moveToFirst()) { "MediaStore missing $displayName; seed fixtures first" }
+            return ContentUris.withAppendedId(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                cursor.getLong(0),
+            )
+        }
+    }
+
+    suspend fun Ui.tapImageArea() {
+        val size = runner.uiAutomation.rootInActiveWindow?.let {
+            val r = Rect().also(it::getBoundsInScreen)
+            r.width() to r.height()
+        } ?: (1080 to 1920)
+        val x = size.first * 2 / 5
+        val y = size.second * 2 / 5
+        shell("input tap $x $y")
+        delay(500)
+    }
+
+    fun Ui.findByContentDescription(desc: String): AccessibilityNodeInfo =
+        checkNotNull(find { it.contentDescription?.toString() == desc && it.isVisibleToUser }) { "Missing: $desc" }
+
+    fun Ui.treeContains(label: String): Boolean = find {
+        val text = it.text?.toString().orEmpty()
+        val d = it.contentDescription?.toString().orEmpty()
+        label in text || label in d
+    } != null
 
     private suspend fun verifyPhase04bEditor(runner: Instrumentation): String {
         withUi(runner) {

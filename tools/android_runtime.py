@@ -451,6 +451,163 @@ def run_startup(session: Session) -> dict:
     return {'name': 'android_startup', 'status': 'passed' if result.returncode == 0 else 'failed', 'exit_code': result.returncode}
 
 
+def write_synthetic_png(path: Path, width: int, height: int, rgb: tuple[int, int, int]) -> None:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, content: bytes) -> bytes:
+        return struct.pack('!I', len(content)) + kind + content + struct.pack('!I', zlib.crc32(kind + content) & 0xFFFFFFFF)
+
+    row = b'\x00' + bytes(rgb) * width
+    raw = row * height
+    path.write_bytes(
+        b'\x89PNG\r\n\x1a\n'
+        + chunk(b'IHDR', struct.pack('!IIBBBBB', width, height, 8, 2, 0, 0, 0))
+        + chunk(b'IDAT', zlib.compress(raw, 9))
+        + chunk(b'IEND', b''),
+    )
+
+
+def choose_download_file(session: Session, name: str) -> None:
+    tree = session.ui_dump()
+    if tree is None:
+        raise AndroidRuntimeError('UI dump unavailable in document picker')
+
+    def file_item(root: ET.Element) -> ET.Element | None:
+        for node in root.iter('node'):
+            text = node.get('text') or ''
+            desc = node.get('content-desc') or ''
+            if text == name or desc.startswith(name + ', '):
+                return node
+        return None
+
+    if file_item(tree) is None:
+        for label in ('Downloads', '下载', 'Show roots', 'Open navigation drawer'):
+            try:
+                session.tap_label(label)
+                time.sleep(0.45)
+            except AndroidRuntimeError:
+                continue
+        tree = session.ui_dump()
+        if tree is None:
+            raise AndroidRuntimeError('UI dump failed after opening Downloads')
+        for label in ('Downloads', '下载'):
+            try:
+                session.tap_label(label)
+                time.sleep(0.45)
+                break
+            except AndroidRuntimeError:
+                continue
+        tree = session.ui_dump() or tree
+    item = file_item(tree)
+    if item is None:
+        tree = session.ui_dump()
+        item = file_item(tree) if tree is not None else None
+    if item is None:
+        raise AndroidRuntimeError(f'Document picker missing file: {name}')
+    x, y = Session.bounds_center(item)
+    session.shell('input', 'tap', str(x), str(y))
+    time.sleep(1.2)
+
+
+def run_phase04b_images(session: Session) -> dict:
+    shots = session.report / 'phase04b' if session.report else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    landscape = 'rt04b-landscape.png'
+    portrait = 'rt04b-portrait.png'
+    landscape_path = (shots or Path(tempfile.gettempdir())) / landscape
+    portrait_path = (shots or Path(tempfile.gettempdir())) / portrait
+    write_synthetic_png(landscape_path, 800, 400, (30, 120, 200))
+    write_synthetic_png(portrait_path, 360, 720, (200, 80, 60))
+    session.adb_cmd('push', str(landscape_path), f'/sdcard/Download/{landscape}', check=True)
+    session.adb_cmd('push', str(portrait_path), f'/sdcard/Download/{portrait}', check=True)
+    session.shell('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
+                  '-d', f'file:///sdcard/Download/{landscape}', check=False)
+    session.shell('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
+                  '-d', f'file:///sdcard/Download/{portrait}', check=False)
+    session.shell('am', 'force-stop', PACKAGE)
+    session.launch_app()
+    time.sleep(3.0)
+    for _ in range(30):
+        labels = set(session.ui_labels())
+        if '新建' in labels:
+            break
+        for jump in ('返回目录', '笔记', '案头'):
+            if jump in labels:
+                with contextlib.suppress(AndroidRuntimeError):
+                    session.tap_label(jump, exact=(jump == '返回目录'))
+                time.sleep(0.45)
+                break
+        else:
+            session.shell('input', 'keyevent', '4')
+            time.sleep(0.35)
+    else:
+        raise AndroidRuntimeError('Home workspace not ready before image import')
+    tap_create_note(session)
+    time.sleep(1.2)
+    for _ in range(30):
+        if '笔记正文' in session.ui_labels():
+            break
+        time.sleep(0.4)
+    else:
+        snapshot = ', '.join(sorted(set(session.ui_labels()))[:40])
+        raise AndroidRuntimeError(f'Editor did not show 笔记正文 after create; labels={snapshot}')
+    session.tap_label('笔记正文')
+    time.sleep(0.6)
+    session.shell('input', 'keyevent', '111')
+    time.sleep(0.2)
+    session.tap_label('插入', exact=True)
+    time.sleep(0.45)
+    try:
+        session.tap_label('插入照片', exact=True)
+    except AndroidRuntimeError:
+        session.tap_label('照片')
+    choose_download_file(session, landscape)
+    time.sleep(1.5)
+    if shots:
+        session.screenshot(shots / 'py-01-landscape-import.png')
+    session.tap_label('插入')
+    time.sleep(0.35)
+    session.tap_label('插入照片', exact=True)
+    choose_download_file(session, portrait)
+    time.sleep(1.5)
+    if shots:
+        session.screenshot(shots / 'py-02-portrait-import.png')
+    note_row = session.sql(
+        "SELECT id, hex(content) FROM notes WHERE content LIKE '%](attachment:%' ORDER BY updatedAt DESC LIMIT 1;"
+    )
+    if not note_row:
+        raise AndroidRuntimeError('No note with image reference after import')
+    note_id, content_hex = note_row.split('|', 1)
+    content = bytes.fromhex(content_hex).decode('utf-8', errors='replace')
+    if content.count('](attachment:') < 2:
+        raise AndroidRuntimeError(f'Expected two image refs, got: {content[:200]!r}')
+    attachments = session.sql(f"SELECT id,localPath,name FROM attachments WHERE ownerId='{note_id}'")
+    if not attachments:
+        raise AndroidRuntimeError('No attachments persisted for image note')
+    session.tap_label('返回目录')
+    time.sleep(1.2)
+    session.shell('am', 'force-stop', PACKAGE)
+    time.sleep(0.9)
+    after_hex = session.sql(f"SELECT hex(content) FROM notes WHERE id='{note_id}'")
+    if after_hex != content_hex:
+        raise AndroidRuntimeError('Image note content changed after force-stop')
+    attach_count = session.sql(f"SELECT count(*) FROM attachments WHERE ownerId='{note_id}'")
+    if attach_count != '2':
+        raise AndroidRuntimeError(f'Unexpected attachment count after force-stop: {attach_count}')
+    session.launch_app()
+    time.sleep(2.5)
+    if shots:
+        session.screenshot(shots / 'py-03-after-force-stop.png')
+    return {
+        'name': 'phase04b_images_python',
+        'status': 'passed',
+        'note_id': note_id,
+        'attachment_rows': attach_count,
+    }
+
+
 def pull_phase04b_artifacts(session: Session) -> None:
     if not session.report:
         return
@@ -589,6 +746,24 @@ def cmd_verify_core(args: argparse.Namespace) -> int:
         session.launch_app()
         time.sleep(2)
         steps.append(run_behavior_instrumentation(session, phase='phase04b_editor', artifact_name='behavior-phase04b.txt'))
+        pull_phase04b_artifacts(session)
+        session.launch_app()
+        time.sleep(2)
+        record_path = session.report / 'phase04b' / 'phase04b-images.mp4'
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            session.record_start(record_path)
+            steps.append(run_behavior_instrumentation(session, phase='phase04b_closure', artifact_name='behavior-phase04b-closure.txt'))
+            try:
+                steps.append(run_phase04b_images(session))
+            except Exception as error:
+                steps.append({'name': 'phase04b_images_python', 'status': 'failed', 'detail': str(error)})
+                if session.report:
+                    with contextlib.suppress(Exception):
+                        session.screenshot(session.report / 'phase04b' / 'py-failure.png')
+        finally:
+            with contextlib.suppress(Exception):
+                session.record_stop()
         pull_phase04b_artifacts(session)
         session.stop_app()
         time.sleep(1.5)

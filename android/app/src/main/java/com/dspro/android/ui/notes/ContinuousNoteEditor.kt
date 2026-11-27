@@ -470,6 +470,11 @@ internal fun ContinuousNoteEditor(
 
     var imageSelection by remember(document) { mutableStateOf<ImageSpanSelection?>(null) }
     var imageToolbarOverlay by remember { mutableStateOf<ImageBlockToolbarOverlay?>(null) }
+    LaunchedEffect(activeBody) {
+        imageSelection = null
+        imageToolbarOverlay = null
+        if (activeBody != EditorBodyKind.BlockFlow) document.blockFlowCaret = null
+    }
     var imageToolbarWidthPx by remember { mutableFloatStateOf(0f) }
     var headerBottomInWindow by remember { mutableFloatStateOf(0f) }
     var bottomChromeTopInWindow by remember { mutableFloatStateOf(Float.MAX_VALUE) }
