@@ -10,7 +10,6 @@ import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import android.os.StatFs
 import com.dspro.android.domain.media.MediaSource
 import com.dspro.android.domain.media.SlicedMediaPayload
 import com.dspro.android.domain.media.VisualGridPlanner
@@ -107,26 +106,6 @@ internal class AndroidNativeMediaSlicer(
         } catch (error: Throwable) {
             cache.delete()
             throw error
-        }
-    }
-
-    suspend fun downloadForTranscript(video: MediaSource, platform: SocialPlatform?, audioOnly: Boolean): File {
-        val uri = requireNotNull(webUri(video.url))
-        val file = File.createTempFile("distill-track-", if (audioOnly) ".m4a" else ".mp4", context.cacheDir)
-        var complete = false
-        try {
-            http.get(uri, video.headers + ("Accept-Encoding" to "identity"),
-                { (platform == null || platform.acceptsResource(it)) && webUri(it.toASCIIString()) != null }) { connection, _, status ->
-                check(status == HttpURLConnection.HTTP_OK) { "媒体下载失败（HTTP $status）" }
-                val type = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
-                check(type in setOf("application/mp4", "application/octet-stream", "binary/octet-stream", "") ||
-                    type.startsWith(if (audioOnly) "audio/" else "video/")) { "服务器未返回可解码媒体" }
-                downloadMediaBody(connection, file, minOf(StatFs(context.cacheDir.absolutePath).availableBytes - 150_000_000L, 500_000_000L))
-            }
-            complete = true
-            return file
-        } finally {
-            if (!complete) file.delete()
         }
     }
 

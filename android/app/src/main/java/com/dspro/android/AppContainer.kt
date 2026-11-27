@@ -134,7 +134,7 @@ class AppContainer(context: Context) {
             cookieFor = { android.webkit.CookieManager.getInstance().getCookie(it) })
         com.dspro.android.ai.ChaosEngineService(app, database.notesDao(), notesRepository,
             apiConfigStore::loadBackgroundConfig, resolver, com.dspro.android.media.SoftSubtitleFetcher(http),
-            com.dspro.android.media.AndroidNativeMediaSlicer(app, http), http, asr)
+            com.dspro.android.media.AndroidNativeMediaSlicer(app, http), http, asr, com.dspro.android.media.TranscriptMediaDownloader(app, http))
     }
     internal val generation by lazy {
         AppNotifications.prepare(context.applicationContext)

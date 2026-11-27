@@ -1,8 +1,7 @@
 package com.dspro.android.ai
 
-import com.dspro.android.data.notes.pendingCaptureTitle
-
 import android.content.Context
+import com.dspro.android.data.notes.pendingCaptureTitle
 import android.net.Uri
 import com.dspro.android.distill.UnifiedNotePayload
 import com.dspro.android.data.ApiConfig
@@ -33,6 +32,7 @@ import com.dspro.android.media.asr.UnifiedTranscriptRouter
 import com.dspro.android.data.notes.DistillProgress
 import com.dspro.android.media.PodcastLinkResolver
 import com.dspro.android.media.SpeakerAnchorFrameExtractor
+import com.dspro.android.media.TranscriptMediaDownloader
 import com.dspro.android.network.GhostSnifferParser
 import com.dspro.android.network.LinkMetaExtractor
 import kotlinx.coroutines.CancellationException
@@ -61,7 +61,7 @@ internal class ChaosEngineService(
     transcripts: TranscriptProvider,
     private val slicer: AndroidNativeMediaSlicer,
     private val http: HttpRedirectClient,
-    transcriptRouter: UnifiedTranscriptRouter,
+    transcriptRouter: UnifiedTranscriptRouter, transcriptDownloader: TranscriptMediaDownloader,
 ) {
     val media = CapturedMedia(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -70,7 +70,7 @@ internal class ChaosEngineService(
         transcripts, resolver::resolve, prepareVisuals = ::prepareVisuals, checkCurrent = ::checkCurrent,
         transcriptRouter = transcriptRouter, resolvePodcast = podcast::resolve,
         downloadPodcast = { audio, progress -> podcast.download(audio, context.cacheDir.resolve("podcast_downloads"), progress) },
-        downloadTrack = slicer::downloadForTranscript, anchors = SpeakerAnchorFrameExtractor(context)::extract,
+        downloadTrack = transcriptDownloader::downloadForTranscript, anchors = SpeakerAnchorFrameExtractor(context)::extract,
         mediaDurationSeconds = slicer::durationSeconds,
         loadPersistedTranscript = notes::loadPersistedTranscriptText,
         onTranscriptCaptured = notes::persistTranscriptCapture),

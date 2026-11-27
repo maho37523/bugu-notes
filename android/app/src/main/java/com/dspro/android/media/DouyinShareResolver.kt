@@ -199,7 +199,7 @@ internal object DouyinSharePage {
     const val HTML_LIMIT = 6 * 1024 * 1024
     private val douyinIdQuery = Regex("""(?:^|&)(?:aweme_id|video_id|modal_id|item_id)=([0-9]+)(?:&|$)""")
     private val douyinPath = Regex("""/(?:share/)?(video|note|slides)/([0-9]+)(?:/|$)""")
-    private val douyinPlayKeys = listOf("play_addr", "play_addr_h264", "play_addr_lowbr", "download_addr", "playAddr")
+    private val douyinPlayKeys = listOf("play_addr_lowbr", "play_addr_h264", "play_addr", "playAddr", "download_addr")
     private val routerData = Regex("""\bwindow\s*\.\s*_ROUTER_DATA\s*=\s*([\s\S]*?)</script\s*>""", RegexOption.IGNORE_CASE)
     private val renderData = Regex("""<script\b[^>]*\bid\s*=\s*['"]RENDER_DATA['"][^>]*>([\s\S]*?)</script\s*>""", RegexOption.IGNORE_CASE)
     private val noWatermark = Regex("""(/)playwm(?=[/?#]|$)""")
@@ -292,6 +292,10 @@ internal object DouyinSharePage {
         }
         val uri = addr.optString("uri").ifBlank { addr.optString("url_key") }
         val fromUri = if (uri.isBlank()) emptyList() else sequenceOf(
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=$uri&ratio=540p&line=0",
+            "https://www.iesdouyin.com/aweme/v1/play/?video_id=$uri&ratio=540p&line=0",
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=$uri&ratio=720p&line=0",
+            "https://www.iesdouyin.com/aweme/v1/play/?video_id=$uri&ratio=720p&line=0",
             "https://aweme.snssdk.com/aweme/v1/play/?video_id=$uri&ratio=1080p&line=0",
             "https://www.iesdouyin.com/aweme/v1/play/?video_id=$uri&ratio=1080p&line=0",
         ).mapNotNull { mediaUrl(it.replace(noWatermark, "/play"), platform) }.toList()

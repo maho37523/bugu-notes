@@ -168,7 +168,7 @@ class PlatformMediaResolverTest {
             "desc":"uri作品","video":{"play_addr":{"uri":"fixture-uri"}}}]}}}}"""
         val parsed = PlatformMediaResolver.parseDouyin("<script>window._ROUTER_DATA = $uriOnly;</script>", true, "42")
         assertEquals(
-            "https://aweme.snssdk.com/aweme/v1/play/?video_id=fixture-uri&ratio=1080p&line=0",
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=fixture-uri&ratio=540p&line=0",
             parsed.video?.url,
         )
         val apiItem = """{"item_list":[{"aweme_id":"99","desc":"api作品",

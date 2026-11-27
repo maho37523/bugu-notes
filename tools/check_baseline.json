@@ -103,7 +103,7 @@
     "android/app/src/main/java/com/dspro/android/media/DistillQueueGuard.kt": 11,
     "android/app/src/main/java/com/dspro/android/media/DistillTrace.kt": 26,
     "android/app/src/main/java/com/dspro/android/media/HttpRedirectClient.kt": 188,
-    "android/app/src/main/java/com/dspro/android/media/MediaDownload.kt": 37,
+    "android/app/src/main/java/com/dspro/android/media/MediaDownloadBudget.kt": 82,
     "android/app/src/main/java/com/dspro/android/media/MediaPreview.kt": 143,
     "android/app/src/main/java/com/dspro/android/media/NativePdfExtractor.kt": 91,
     "android/app/src/main/java/com/dspro/android/media/PdfStreamTextParser.kt": 357,

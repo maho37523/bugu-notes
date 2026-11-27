@@ -267,11 +267,12 @@ internal object XhsPostClassifier {
             }
         }
         return buildList {
-            val videos = if (platform in setOf(SocialPlatform.XHS, SocialPlatform.DOUYIN)) {
+            val merged = if (platform in setOf(SocialPlatform.XHS, SocialPlatform.DOUYIN)) {
                 mergeVideoSources(active.video, active.fallbackVideos, direct?.pageExtractJson, bind)
             } else listOfNotNull(active.video)
-            videos.forEach { add(it to false) }
+            val videos = TranscriptMediaCandidates.rankVideoSources(platform, merged)
             active.audio?.let { add(it to true) }
+            videos.forEach { add(it to false) }
         }
     }
 
