@@ -344,6 +344,25 @@ class VideoDistillerTest {
         assertTrue(downloaded)
     }
 
+    @Test fun douyinVideoWithoutAsrRejectsMetadataDistill() = runBlocking {
+        val page = "https://www.douyin.com/video/fixture"
+        var calls = 0
+        val distiller = VideoDistiller({ config }, { error("unexpected metadata fallback") },
+            resolve = {
+                ResolvedMedia(
+                    ResolvedMediaType.VIDEO, "标题", "简介",
+                    video = MediaSource("https://v.douyinvod.com/fixture.mp4"),
+                )
+            },
+            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
+            encodeImage = { _, _ -> "evidence" },
+            complete = { _, _, _, _, _, _ -> calls++; DistillCompletion(draft) })
+        val result = distiller.distill(note.copy(content = page), page)
+        assertTrue(result is ChaosDistillResult.Failed)
+        assertTrue((result as ChaosDistillResult.Failed).error.contains("音频转写"))
+        assertEquals(0, calls)
+    }
+
     @Test fun douyinFallbackVideoRetriesAfterPrimaryProbeFails() = runBlocking {
         val page = "https://www.douyin.com/video/fixture"
         val primary = "https://aweme.snssdk.com/aweme/v1/play/?video_id=primary"
@@ -432,6 +451,13 @@ class VideoDistillerTest {
                 resolved++
                 ResolvedMedia(ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT, "封面标题", "#热词")
             },
+            downloadTrack = { source, _, _ ->
+                assertEquals(mediaUrl, source.url)
+                files.newFile("foreground.mp4")
+            },
+            transcriptRouter = UnifiedTranscriptRouter(
+                LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
+            ),
             prepareVisuals = { _, source, _ ->
                 assertEquals(mediaUrl, source.video?.url)
                 assertEquals(PlatformMediaResolver.DESKTOP_CHROME_UA, source.video?.headers?.get("User-Agent"))
@@ -439,7 +465,11 @@ class VideoDistillerTest {
                 DistillVisuals(panoramas = listOf(files.newFile("foreground.jpg")))
             },
             encodeImage = { _, _ -> "evidence" },
-            complete = { _, _, _, _, _, _ -> calls++; DistillCompletion(draft) })
+            complete = { _, _, input, _, _, _ ->
+                calls++
+                assertTrue("口播" in input)
+                DistillCompletion(draft)
+            })
         val chaos = ChaosDistiller({ config }, distiller)
         assertTrue(chaos.distill(entry) { null } is ChaosDistillResult.NeedsForegroundExtract)
         assertEquals(0, calls)

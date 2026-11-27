@@ -1,5 +1,6 @@
 package com.dspro.android.media
 
+import com.dspro.android.domain.media.MediaSource
 import com.dspro.android.domain.media.VisualGridPlanner
 import com.dspro.android.media.VisualPrimaryPolicy
 import com.dspro.android.media.PlatformMediaResolver.Companion.filterPostImages
@@ -102,5 +103,56 @@ class DouyinXhsDistillRoutingTest {
     ) { null }
     assertNull(media)
     assertTrue(error.orEmpty().contains("视频流"))
+  }
+
+  @Test
+  fun douyinVideoForegroundDoesNotFallBackToTitleOnlyImagePost() {
+    val page = "https://www.douyin.com/video/fixture"
+    val sniffed = SniffedMediaResult("DOUYIN", "仅有标题", "仅有简介", refererUrl = page)
+    val snapshot = """{"title":"仅有标题","description":"仅有简介","isVideoPost":true,"src":"blob:https://www.douyin.com/x"}"""
+    val (media, error) = XhsPostClassifier.resolveDirectNote(
+      SocialPlatform.DOUYIN,
+      DirectMediaPayload(page, pageExtractJson = snapshot),
+      sniffed,
+    ) { null }
+    assertNull(media)
+    assertTrue(error.orEmpty().contains("视频流"))
+    assertFalse(DistillContentContract.directPayloadIsVideoPost(DirectMediaPayload(page)))
+    assertTrue(DistillContentContract.directPayloadIsVideoPost(DirectMediaPayload(page, pageExtractJson = snapshot)))
+  }
+
+  @Test
+  fun distillContractRejectsDouyinVideoWithoutTranscriptOrFrames() {
+    assertNull(
+      DistillContentContract.visualDistillFailure(
+        SocialPlatform.DOUYIN,
+        ResolvedMedia(ResolvedMediaType.VIDEO, "标题", "简介", video = MediaSource("https://v.douyinvod.com/a.mp4")),
+        transcriptError = null,
+        visualPrimary = false,
+        frameCount = 0,
+        hasCollagePreview = false,
+      ),
+    )
+    assertEquals(
+      "抖音：未完成音频转写，不能仅凭标题或简介整理",
+      DistillContentContract.visualDistillFailure(
+        SocialPlatform.DOUYIN,
+        ResolvedMedia(ResolvedMediaType.VIDEO, "标题", "简介", video = MediaSource("https://v.douyinvod.com/a.mp4")),
+        transcriptError = null,
+        visualPrimary = false,
+        frameCount = 2,
+        hasCollagePreview = true,
+      ),
+    )
+    assertNull(
+      DistillContentContract.visualDistillFailure(
+        SocialPlatform.DOUYIN,
+        ResolvedMedia(ResolvedMediaType.IMAGE_POST, "标题", "短", imageUrls = listOf("https://pic/a.jpg")),
+        null,
+        visualPrimary = false,
+        frameCount = 0,
+        hasCollagePreview = true,
+      ),
+    )
   }
 }

@@ -246,11 +246,11 @@ internal object XhsPostClassifier {
             return when (val xhs = resolveDirectPayload(platform, direct, sniffed, bindUrl)) {
                 is DirectPayloadRoute.Media -> xhs.value to null
                 is DirectPayloadRoute.Abort -> null to xhs.message
-                null -> resolveDefaultDirect(sniffed, direct, bindUrl)
+                null -> XhsDirectExtract.resolveDefaultDirect(sniffed, direct, bindUrl)
             }
         }
         return if (platform == SocialPlatform.DOUYIN) DouyinDirectExtract.resolve(sniffed, direct, bindUrl)
-        else resolveDefaultDirect(sniffed, direct, bindUrl)
+        else XhsDirectExtract.resolveDefaultDirect(sniffed, direct, bindUrl)
     }
 
     fun downloadCandidates(
@@ -273,25 +273,6 @@ internal object XhsPostClassifier {
             videos.forEach { add(it to false) }
             active.audio?.let { add(it to true) }
         }
-    }
-
-    private fun resolveDefaultDirect(
-        sniffed: SniffedMediaResult?,
-        direct: DirectMediaPayload,
-        bindUrl: (String) -> MediaSource?,
-    ): Pair<ResolvedMedia?, String?> {
-        val stream = (sniffed?.videoStreamUrl?.takeIf { PlatformMediaSniffer.isHttpMediaUrl(it) }
-            ?: direct.videoUrl)?.let(bindUrl)
-        val media = when {
-            stream != null -> ResolvedMedia(
-                ResolvedMediaType.VIDEO, sniffed?.title.orEmpty(), sniffed?.description.orEmpty(), video = stream,
-            )
-            sniffed != null && (sniffed.imageUrls.isNotEmpty() || sniffed.title.isNotBlank()) -> ResolvedMedia(
-                ResolvedMediaType.IMAGE_POST, sniffed.title, sniffed.description, imageUrls = sniffed.imageUrls,
-            )
-            else -> direct.videoUrl?.let(bindUrl)?.let { ResolvedMedia(ResolvedMediaType.VIDEO, video = it) }
-        }
-        return media to null
     }
 
     private fun resolveDirectPayload(

@@ -326,58 +326,6 @@ internal object DouyinSharePage {
 internal fun foregroundExtractReason(media: ResolvedMedia) =
     media.failure?.message?.takeIf { it.isNotBlank() }?.lineSequence()?.joinToString(" ")?.take(160)
 
-internal object DouyinDirectExtract {
-    fun resolve(
-        sniffed: com.dspro.android.network.SniffedMediaResult?,
-        direct: DirectMediaPayload,
-        bindUrl: (String) -> MediaSource?,
-    ): Pair<ResolvedMedia?, String?> {
-        val stream = (sniffed?.videoStreamUrl?.takeIf { com.dspro.android.network.PlatformMediaSniffer.isHttpMediaUrl(it) }
-            ?: direct.videoUrl)?.let(bindUrl)
-        if (stream != null) {
-            return ResolvedMedia(
-                ResolvedMediaType.VIDEO, sniffed?.title.orEmpty(), sniffed?.description.orEmpty(), video = stream,
-            ) to null
-        }
-        if (sniffed?.hitLoginWall == true) {
-            return null to com.dspro.android.network.PLATFORM_LOGIN_ERROR
-        }
-        val images = sniffed?.imageUrls.orEmpty()
-        if (images.isNotEmpty()) {
-            return ResolvedMedia(
-                ResolvedMediaType.IMAGE_POST, sniffed?.title.orEmpty(), sniffed?.description.orEmpty(), imageUrls = images,
-            ) to null
-        }
-        val hasMedia = !direct.videoUrl.isNullOrBlank() || direct.pageExtractJson?.let(::snapshotHasStream) == true
-        if (!hasMedia) {
-            return null to "页面未捕获到视频流，请在视频页轻点播放后再提取，或保存后用相册导入"
-        }
-        return defaultDirect(sniffed, direct, bindUrl)
-    }
-
-    private fun snapshotHasStream(json: String): Boolean = runCatching {
-        val root = org.json.JSONObject(json)
-        if (root.optBoolean("hitChallenge")) return false
-        PlatformMediaResolver.networkVideoUrl(SocialPlatform.DOUYIN, root.optString("src")) != null
-    }.getOrDefault(false)
-
-    private fun defaultDirect(
-        sniffed: com.dspro.android.network.SniffedMediaResult?,
-        direct: DirectMediaPayload,
-        bindUrl: (String) -> MediaSource?,
-    ): Pair<ResolvedMedia?, String?> {
-        val stream = direct.videoUrl?.let(bindUrl)
-        val media = when {
-            stream != null -> ResolvedMedia(ResolvedMediaType.VIDEO, video = stream)
-            sniffed != null && (sniffed.imageUrls.isNotEmpty() || sniffed.title.isNotBlank()) -> ResolvedMedia(
-                ResolvedMediaType.IMAGE_POST, sniffed.title, sniffed.description, imageUrls = sniffed.imageUrls,
-            )
-            else -> null
-        }
-        return media to null
-    }
-}
-
 private fun platformHeaders(platform: SocialPlatform, ua: String) = mapOf(
     "User-Agent" to ua, "Referer" to platform.homeUrl,
     "Accept" to "text/html,application/json;q=0.9,*/*;q=0.8", "Accept-Language" to "zh-CN,zh;q=0.9",
