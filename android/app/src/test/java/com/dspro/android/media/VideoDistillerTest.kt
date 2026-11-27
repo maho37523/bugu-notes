@@ -90,7 +90,12 @@ class VideoDistillerTest {
 
     @Test fun l1SkipsWebViewAndSlicingAndCleansTheEntireDraft() = runBlocking {
         val distiller = VideoDistiller({ config }, { error("unexpected page request") },
-            resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, "书单", "页面原文", softSubtitle = "《示例书》作者张三有 42 个案例") },
+            resolve = {
+                ResolvedMedia(
+                    ResolvedMediaType.VIDEO, "书单", "页面原文",
+                    softSubtitle = "《示例书》作者张三在分享中详细说明了 42 个案例及其对照证据，并逐条核对了参考书目与数据来源。",
+                )
+            },
             prepareVisuals = { _, _, _ -> error("unexpected slice") },
             complete = { target, prompt, input, images, maxTokens, _ ->
                 assertEquals(4096, maxTokens)
@@ -246,7 +251,9 @@ class VideoDistillerTest {
         assertEquals(1, sent)
         var connectionsRead = 0
         val changed = VideoDistiller({ if (connectionsRead++ == 0) basic else basic.copy(workspaceId = "different") },
-            { "标题\n原文" }, resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "字幕原文") },
+            { "标题\n原文" }, resolve = {
+                ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "字幕原文".repeat(12))
+            },
             complete = { _, _, _, _, _, _ -> error("changed workspace must never receive data") })
         assertTrue(runCatching { changed.distill(note, url) }.exceptionOrNull()?.message.orEmpty().contains("授权已变更"))
     }
@@ -419,7 +426,7 @@ class VideoDistillerTest {
             .put("delta", JSONObject().put("content", partial)).put("finish_reason", "length"))).toString(), "[DONE]")
         val connection = mutableListOf<Request>()
         val distiller = VideoDistiller({ config }, { error("unexpected page fallback") },
-            resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "合成字幕") },
+            resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "合成字幕逐字稿正文".repeat(8)) },
             complete = { target, prompt, input, images, maxTokens, lowDetail ->
                 DeepSeekClient(target) { Request(it, response).also(connection::add) }
                     .completeMediaDistill(prompt, input, images, maxTokens, lowDetail).getOrThrow()

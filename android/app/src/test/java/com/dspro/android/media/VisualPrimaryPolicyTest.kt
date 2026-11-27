@@ -13,6 +13,7 @@ class VisualPrimaryPolicyTest {
         assertFalse(VisualPrimaryPolicy.shouldUseVisualPrimary(900, ""))
     }
 
+
     @Test
     fun framePlanRespectsMarginsCapsAndMonotonicity() {
         val fiveSec = VisualPrimaryPolicy.planFrameTimestampsMs(5_000)

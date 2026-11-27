@@ -197,7 +197,7 @@ internal class VideoDistiller(
                     ResolvedMediaType.VIDEO,
                     soft.title,
                     soft.pageText,
-                    soft.coverUrl,
+                    coverUrl = soft.coverUrl,
                     video = soft.video,
                     softSubtitle = soft.transcript.takeIf(String::isNotBlank),
                     audio = soft.audio,
@@ -213,9 +213,9 @@ internal class VideoDistiller(
             else -> ResolvedMedia(ResolvedMediaType.UNKNOWN)
         }
         val soft = resolved.softSubtitle?.takeIf(String::isNotBlank)
-        if (soft != null) {
-            val source = resolved.video?.url.takeIf { note.mediaType == "VIDEO" || explicitImport }
-            return transcriptNote(note, startingConfig, url, resolved, share, soft, true, source, onStage)
+        if (soft != null && SoftSubtitleCoverage.usable(resolved.durationSeconds, soft)) {
+            return transcriptNote(note, startingConfig, url, resolved, share, soft, true,
+                resolved.video?.url.takeIf { note.mediaType == "VIDEO" || explicitImport }, onStage)
         }
         if (address != null && !podcastCandidate && !preferCached) {
             transcriptRouter.cachedRemote(address, note.id)?.takeIf(::substantialSpeech)?.let { text ->

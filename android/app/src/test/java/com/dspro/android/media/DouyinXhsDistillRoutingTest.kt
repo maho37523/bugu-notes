@@ -34,6 +34,14 @@ class DouyinXhsDistillRoutingTest {
   }
 
   @Test
+  fun softSubtitleCoverageRejectsSparseLongformCaptions() {
+    assertFalse(SoftSubtitleCoverage.usable(1_800, "开篇一句"))
+    val dense = "口播".repeat(400)
+    assertTrue(SoftSubtitleCoverage.usable(1_800, dense))
+    assertTrue(SoftSubtitleCoverage.usable(0, dense))
+  }
+
+  @Test
   fun speechDensitySelectsTranscriptOrVisualPrimary() {
     val dense = "口播".repeat(90)
     assertEquals(DistillMediaRoute.TranscriptPrimary, DistillMediaRouting.route(60, dense))

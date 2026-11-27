@@ -82,8 +82,8 @@ class LocalTranscriptCacheAndRoutingTest {
 
     @Test fun officialSubtitlesAlwaysWinAndUseNoVisuals() = runBlocking {
         val video = VideoDistiller({ config }, { error("unexpected page") },
-            transcripts = TranscriptProvider { SoftTranscriptResult("YouTube 官网软字幕") },
-            resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "B 站官网软字幕") },
+            transcripts = TranscriptProvider { SoftTranscriptResult(transcript = "[00:00] YouTube 官网软字幕".repeat(12)) },
+            resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "[00:00] B 站官网软字幕正文".repeat(12)) },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> error("soft captions have priority") },
             prepareVisuals = { _, _, _ -> error("fallback was unused") },
             complete = { _, _, input, images, _, _ ->

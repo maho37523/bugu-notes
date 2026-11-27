@@ -34,6 +34,14 @@ class Mp3FrameSlicerTest {
         }
     }
 
+    @Test fun sliceChunkByteSizeMatchesWrittenFileLength() {
+        val source = dir.newFile("chunk-size.mp3")
+        writeSyntheticMp3(source, frames = 120, id3 = false, xing = false, id3v1 = false)
+        val result = runBlocking { Mp3FrameSlicer.slice(source, dir.newFolder("size-check"), targetChunkMs = 2_000.0) }
+        val success = result as Mp3SliceResult.Success
+        success.chunks.forEach { assertEquals(it.file.length(), it.byteSize) }
+    }
+
     @Test fun slicesCbrMp3OnFrameBoundariesAndSkipsId3() {
         val source = dir.newFile("episode.mp3")
         val frames = 220

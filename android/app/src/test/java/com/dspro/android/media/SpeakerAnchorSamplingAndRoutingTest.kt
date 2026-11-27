@@ -44,6 +44,33 @@ class SpeakerAnchorSamplingAndRoutingTest {
         }
     }
 
+    @Test fun sparseSoftSubtitleFallsBackToAsrInsteadOfMetadataDistill() = runBlocking {
+        var transcribed = false
+        val distiller = VideoDistiller({ config }, { error("unexpected page text") },
+            resolve = {
+                ResolvedMedia(
+                    ResolvedMediaType.VIDEO,
+                    title = "B站标题",
+                    pageText = "仅有简介不应充当字幕",
+                    softSubtitle = "开篇一句",
+                    durationSeconds = 1_800,
+                    video = MediaSource("https://example.org/video.mp4"),
+                )
+            },
+            downloadTrack = { _, _, _ -> files.newFile("bili.mp4") },
+            localTranscripts = LocalMediaTranscriptProvider { _, _, _ ->
+                transcribed = true
+                LocalTranscriptResult.Ready(text)
+            },
+            prepareVisuals = { _, _, _ -> error("unexpected visual fallback") },
+            complete = { _, _, input, _, _, _ ->
+                assertTrue(transcribed)
+                assertTrue(text in input)
+                draft
+            })
+        assertTrue(distiller.distill(local.copy(mediaType = "LINK"), "https://www.bilibili.com/video/BV123") is ChaosDistillResult.Done)
+    }
+
     @Test fun officialSubtitlesSkipDownloadsAndAsrEvenIfMediaIsResolvable() = runBlocking {
         val distiller = VideoDistiller({ config }, { error("unexpected page text") },
             resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = text, video = MediaSource("https://example.org/video.mp4")) },

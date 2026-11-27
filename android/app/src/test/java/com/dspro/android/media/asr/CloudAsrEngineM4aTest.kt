@@ -52,8 +52,9 @@ class CloudAsrEngineM4aTest {
         assertTrue(phases.any { it.first == CloudAsrPhase.SLICING })
         assertTrue(phases.any { it.first == CloudAsrPhase.UPLOADING && it.second == "上传中" })
         assertTrue(phases.any { it.first == CloudAsrPhase.COMPLETED })
-        assertTrue(captured.single().form.contains("Content-Type: audio/mp4"))
-        assertTrue(captured.single().form.contains("filename=\"chunk.m4a\""))
+        val body = String(captured.single().form, Charsets.UTF_8)
+        assertTrue(body.contains("Content-Type: audio/mp4"))
+        assertTrue(body.contains("filename=\"chunk.m4a\""))
     }
 
     @Test fun unsupportedM4aUploadFallsBackToWavPipeline() = runBlocking {
@@ -95,11 +96,17 @@ class CloudAsrEngineM4aTest {
     }
 
     private class M4aFixture(url: URL, private val status: Int, private val response: String) : HttpURLConnection(url) {
-        val form: String get() = request.toString(Charsets.UTF_8.name())
+        val form: ByteArray get() = request.toByteArray()
+        var streamingContentLength: Int = 0
+            private set
         private val request = ByteArrayOutputStream()
         var closed = false
 
         override fun setRequestProperty(key: String, value: String) = Unit
+        override fun setFixedLengthStreamingMode(contentLength: Int) {
+            streamingContentLength = contentLength
+        }
+
         override fun getOutputStream(): OutputStream = request
         override fun getInputStream() = response.byteInputStream()
         override fun getErrorStream() = response.byteInputStream()

@@ -51,6 +51,7 @@ internal data class ResolvedMedia(
     val mediaType: ResolvedMediaType,
     val title: String = "",
     val pageText: String = "",
+    val durationSeconds: Long = 0,
     val coverUrl: String? = null,
     val video: MediaSource? = null,
     val imageUrls: List<String> = emptyList(),
@@ -104,7 +105,7 @@ internal class PlatformMediaResolver(
         val view = viewResponse?.data?.takeIf { viewResponse.code == "0" }
             ?: return video.fail(MediaResolveError.VIEW, "B站视频详情读取失败(code=${viewResponse?.code ?: "网络异常"})")
         val anchored = video.copy(title = view.string("title"), pageText = view.string("desc"),
-            coverUrl = mediaUrl(view.string("pic"), platform))
+            durationSeconds = view.optLong("duration").coerceAtLeast(0), coverUrl = mediaUrl(view.string("pic"), platform))
         val part = page.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("p=") }
             ?.substringAfter('=')?.toIntOrNull()?.takeIf { it > 0 } ?: 1
         val cid = view.optJSONArray("pages").objects().firstOrNull { it.optInt("page") == part }?.optLong("cid")
@@ -525,7 +526,6 @@ private suspend fun <T> attempt(action: suspend () -> T): T? = try {
     currentCoroutineContext().ensureActive()
     null
 }
-
 internal fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
 

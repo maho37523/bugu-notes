@@ -455,7 +455,7 @@ internal class CloudAsrEngine(
                             val segments = cached ?: run {
                                 val audio = AsrAudioInput(
                                     extension = "m4a",
-                                    bytes = chunk.byteSize,
+                                    bytes = chunk.file.length().coerceAtLeast(1L),
                                     durationMs = durationMs,
                                     open = chunk.file::inputStream,
                                     uploadName = "chunk.m4a",
@@ -575,7 +575,7 @@ internal class CloudAsrEngine(
                             val segments = cached ?: run {
                                 val audio = AsrAudioInput(
                                     extension = "mp3",
-                                    bytes = chunk.byteSize,
+                                    bytes = chunk.file.length().coerceAtLeast(1L),
                                     durationMs = durationMs,
                                     open = chunk.file::inputStream,
                                     uploadName = "chunk_%03d.mp3".format(index),

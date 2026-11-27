@@ -18,4 +18,5 @@ class BlackHoleCancellationAndFallbackTest {
     fun audioTrackMissingFallsBackToVisualPrimary() {
         assertEquals(DistillMediaRoute.VisualPrimary, DistillMediaRouting.route(30, ""))
     }
+
 }

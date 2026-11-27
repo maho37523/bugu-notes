@@ -59,7 +59,7 @@ internal object M4aAudioSlicer {
                 muxer = null
                 val file = chunkFile
                 if (file != null && chunkBytes > 0) {
-                    chunks += M4aSliceChunk(chunkIndex, file, chunkStartMs, endMs, chunkBytes)
+                    chunks += M4aSliceChunk(chunkIndex, file, chunkStartMs, endMs, file.length())
                     chunkIndex++
                 } else {
                     file?.delete()
