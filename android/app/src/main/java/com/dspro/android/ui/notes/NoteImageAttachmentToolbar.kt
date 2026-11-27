@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.dspro.android.data.notes.AttachmentAlignment
 import com.dspro.android.data.notes.ImageLayoutMath
@@ -49,8 +51,6 @@ internal fun NoteImageAttachmentToolbar(
     val bias = liveReference?.resolvedHorizontalBias() ?: 0f
     val canAlign = widthPercent < 100
     val colors = MaterialTheme.colorScheme
-    val emphasis = colors.primary
-    val muted = colors.onSurfaceVariant
     Surface(
         modifier,
         shape = MaterialTheme.shapes.small,
@@ -68,20 +68,14 @@ internal fun NoteImageAttachmentToolbar(
                     AttachmentAlignment.RIGHT to "右",
                 ).forEach { (option, label) ->
                     val chosen = kotlin.math.abs(bias - ImageLayoutMath.alignmentToBias(option)) <= ImageLayoutMath.SNAP_THRESHOLD
-                    TextButton(onClick = {
-                        document.setImageAlignment(spanStart, spanSource, option, revision)
-                    }) {
-                        Text(
-                            label,
-                            maxLines = 1,
-                            softWrap = false,
-                            color = if (chosen) emphasis else muted,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
+                    NoteImageAlignTextButton(
+                        label = label,
+                        chosen = chosen,
+                        onClick = { document.setImageAlignment(spanStart, spanSource, option, revision) },
+                    )
                 }
             }
-            TextButton(onClick = onPreview) {
+            TextButton(onClick = onPreview, modifier = Modifier.semantics { contentDescription = "图片全屏预览" }) {
                 Text("预览", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
             }
             if (row != null) {
@@ -92,12 +86,15 @@ internal fun NoteImageAttachmentToolbar(
                     Text("保存", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            TextButton(onClick = {
-                if (document.detachAttachment(spanStart, spanSource, revision)) {
-                    onDismiss()
-                    onDetached()
-                }
-            }) {
+            TextButton(
+                onClick = {
+                    if (document.detachAttachment(spanStart, spanSource, revision)) {
+                        onDismiss()
+                        onDetached()
+                    }
+                },
+                modifier = Modifier.semantics { contentDescription = "移出图片" },
+            ) {
                 Text("移出", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
             }
         }

@@ -2832,7 +2832,7 @@ internal fun DshApp(
         ModalBottomSheet(
             onDismissRequest = { showNotePicker = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            shape = DshSheetShape,
+            shape = PaperTokens.SheetShape,
             containerColor = c.surfaceContainer,
             dragHandle = { BottomSheetDefaults.DragHandle(color = c.hairlineStrong) },
         ) {
@@ -2962,7 +2962,7 @@ internal fun DshApp(
         ModalBottomSheet(
             onDismissRequest = { sheet = null },
             sheetState = sheetState,
-            shape = DshSheetShape,
+            shape = PaperTokens.SheetShape,
             containerColor = c.surfaceContainer,
             dragHandle = { BottomSheetDefaults.DragHandle(color = c.hairlineStrong) },
         ) {

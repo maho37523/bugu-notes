@@ -39,7 +39,6 @@ import com.dspro.android.data.notes.NoteEntity
 import com.dspro.android.data.notes.NoteRevisionEntity
 import com.dspro.android.data.notes.NotesRepository
 import com.dspro.android.ui.Dsh
-import com.dspro.android.ui.DshSheetShape
 import com.dspro.android.ui.paperSecondaryText
 import com.dspro.android.ui.MoveLocationDialog
 import kotlinx.coroutines.CancellationException

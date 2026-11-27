@@ -31,6 +31,7 @@ SUITES = [
     ('legacy_migration', ['python3', 'android/tools/regression/test_room_migration_v6.py']),
     ('navigation_contract', ['python3', 'tools/regression/navigation_contract.py']),
     ('mobile_ui_contract', ['python3', 'tools/regression/mobile_ui_contract.py']),
+    ('paper_experience_contract', ['python3', 'tools/regression/paper_experience_contract.py']),
 ]
 
 BASELINE_PATH = ROOT / 'tools' / 'check_baseline.json'

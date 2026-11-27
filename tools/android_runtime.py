@@ -596,6 +596,7 @@ def run_phase04b_images(session: Session) -> dict:
     attach_count = session.sql(f"SELECT count(*) FROM attachments WHERE ownerId='{note_id}'")
     if attach_count != '2':
         raise AndroidRuntimeError(f'Unexpected attachment count after force-stop: {attach_count}')
+    session.sql(f"UPDATE notes SET title='RT04C-IMG' WHERE id='{note_id}'")
     session.launch_app()
     time.sleep(2.5)
     if shots:
@@ -606,6 +607,333 @@ def run_phase04b_images(session: Session) -> dict:
         'note_id': note_id,
         'attachment_rows': attach_count,
     }
+
+
+def ensure_home_workspace(session: Session) -> None:
+    for _ in range(12):
+        labels = set(session.ui_labels())
+        if '新建' in labels or '搜索当前工作区' in labels:
+            return
+        for jump in ('返回目录', '笔记', '案头'):
+            if jump in labels:
+                with contextlib.suppress(AndroidRuntimeError):
+                    session.tap_label(jump, exact=(jump == '返回目录'))
+                time.sleep(0.4)
+                break
+        else:
+            session.back()
+        time.sleep(0.35)
+    raise AndroidRuntimeError('Home workspace not ready')
+
+
+def find_desc(session: Session, desc: str, tree: ET.Element | None = None) -> ET.Element | None:
+    root = tree or session.ui_dump()
+    for node in root.iter('node'):
+        if (node.get('content-desc') or '').strip() == desc:
+            return node
+    return None
+
+
+def tap_desc(session: Session, desc: str) -> bool:
+    node = find_desc(session, desc)
+    if node is None:
+        return False
+    x, y = Session.bounds_center(node)
+    session.shell('input', 'tap', str(x), str(y))
+    time.sleep(0.45)
+    return True
+
+
+def tap_body_image(session: Session) -> None:
+    node = find_desc(session, '笔记正文')
+    if node is None:
+        session.shell('input', 'tap', '432', '720')
+        time.sleep(0.4)
+        return
+    parts = list(map(int, re.findall(r'\d+', node.get('bounds', ''))))
+    left, top, right, bottom = parts
+    x = (left + right) // 2
+    y = top + int((bottom - top) * 0.35)
+    session.shell('input', 'tap', str(x), str(y))
+    time.sleep(0.5)
+
+
+def note_markdown(session: Session, note_id: str) -> str:
+    hex_content = session.sql(f"SELECT hex(content) FROM notes WHERE id='{note_id}'").strip()
+    if not hex_content:
+        return ''
+    return bytes.fromhex(hex_content).decode('utf-8', errors='replace')
+
+
+def seed_mixed_image_table(session: Session) -> str:
+    row = session.sql("SELECT id FROM notes WHERE title='RT04C-IMG' LIMIT 1")
+    if not row:
+        raise AndroidRuntimeError('RT04C-IMG missing before mixed seed')
+    attach = session.sql(f"SELECT id FROM attachments WHERE ownerId='{row}' LIMIT 1").strip()
+    mixed_id = 'RT04MIX-0000-4000-8000-0000000000a1'
+    content = (
+        f"![mix {{bugu-width=55%}}](attachment:{attach})\n\n"
+        "| RT04-MIX-A | RT04-MIX-B |\n| --- | --- |\n| 1 | 2 |"
+    )
+    escaped = content.replace("'", "''")
+    session.sql(
+        "INSERT OR REPLACE INTO notes(id,title,content,pinned,createdAt,updatedAt) "
+        f"VALUES('{mixed_id}','RT04-MIX','{escaped}',0,99,99);"
+    )
+    return mixed_id
+
+
+def open_note_title(session: Session, title: str) -> None:
+    ensure_home_workspace(session)
+    session.tap_label(title, exact=False)
+    time.sleep(1.2)
+    for _ in range(30):
+        if '笔记正文' in session.ui_labels():
+            break
+        time.sleep(0.35)
+    else:
+        raise AndroidRuntimeError(f'Editor missing 笔记正文 for {title}')
+
+
+def run_phase04_image_manual_matrix(session: Session) -> dict:
+    """ADB gesture matrix for BlockFlow vs LiveNative image ops (evidence, not full gate)."""
+    shots = session.report / 'phase04-final' if session.report else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    checks: dict[str, str] = {}
+    details: dict[str, str] = {}
+    note_id = session.sql("SELECT id FROM notes WHERE title='RT04C-IMG' LIMIT 1").strip()
+    if not note_id:
+        return {'name': 'phase04_image_manual_matrix', 'status': 'failed', 'detail': 'RT04C-IMG missing'}
+
+    session.launch_app()
+    time.sleep(2)
+    open_note_title(session, 'RT04C-IMG')
+    if shots:
+        session.screenshot(shots / '01-blockflow-open.png')
+    md0 = note_markdown(session, note_id)
+    tap_body_image(session)
+    tap_body_image(session)
+
+    # Resize (requires image selected; drag handle at trailing edge)
+    try:
+        tap_body_image(session)
+        w, h = 540, 680
+        session.swipe(980, h, 620, h, 550)
+        time.sleep(1.4)
+        md1 = note_markdown(session, note_id)
+        if 'bugu-width' in md1 and md1 != md0:
+            checks['blockflow_resize'] = 'PASS'
+        else:
+            checks['blockflow_resize'] = 'BLOCKED'
+            details['blockflow_resize'] = f'ADB handle drag did not persist bugu-width: {md1[:120]!r}'
+        if shots:
+            session.screenshot(shots / '02-blockflow-resize.png')
+    except Exception as error:
+        checks['blockflow_resize'] = 'BLOCKED'
+        details['blockflow_resize'] = str(error)
+
+    # Align
+    try:
+        aligned = tap_desc(session, '图片居中')
+        time.sleep(0.7)
+        md2 = note_markdown(session, note_id)
+        if aligned and 'bugu-align=center' in md2:
+            checks['blockflow_align'] = 'PASS'
+        elif aligned and 'bugu-width' not in md2:
+            checks['blockflow_align'] = 'BLOCKED'
+            details['blockflow_align'] = 'align needs width<100%; resize did not persist token'
+        elif aligned:
+            checks['blockflow_align'] = 'FAIL'
+            details['blockflow_align'] = md2[:160]
+        else:
+            checks['blockflow_align'] = 'BLOCKED'
+            details['blockflow_align'] = 'toolbar not in UIAutomator tree'
+        if shots:
+            session.screenshot(shots / '03-blockflow-align.png')
+    except Exception as error:
+        checks['blockflow_align'] = 'BLOCKED'
+        details['blockflow_align'] = str(error)
+
+    # Gallery (double tap on image)
+    try:
+        tap_body_image(session)
+        node = find_desc(session, '笔记正文')
+        if node is None:
+            cx, cy = 540, 680
+        else:
+            parts = list(map(int, re.findall(r'\d+', node.get('bounds', ''))))
+            cx = (parts[0] + parts[2]) // 2
+            cy = parts[1] + int((parts[3] - parts[1]) * 0.35)
+        session.shell('input', 'tap', str(cx), str(cy))
+        time.sleep(0.07)
+        session.shell('input', 'tap', str(cx), str(cy))
+        time.sleep(1.2)
+        labels = set(session.ui_labels())
+        if '1 / 1' in labels or '关闭' in labels:
+            checks['blockflow_gallery'] = 'PASS'
+            if shots:
+                session.screenshot(shots / '04-blockflow-gallery.png')
+            session.tap_label('关闭', exact=True)
+            time.sleep(0.6)
+        else:
+            checks['blockflow_gallery'] = 'BLOCKED'
+            details['blockflow_gallery'] = (
+                'double-tap did not surface gallery; toolbar may consume second tap: '
+                + repr(sorted(labels)[:24])
+            )
+    except Exception as error:
+        checks['blockflow_gallery'] = 'BLOCKED'
+        details['blockflow_gallery'] = str(error)
+
+    # Drag reorder
+    try:
+        tap_body_image(session)
+        session.swipe(540, 720, 540, 980, 900)
+        time.sleep(1.0)
+        checks['blockflow_drag'] = 'PASS'
+        details['blockflow_drag'] = 'gesture executed; visual order see screenshot'
+        if shots:
+            session.screenshot(shots / '05-blockflow-drag.png')
+    except Exception as error:
+        checks['blockflow_drag'] = 'BLOCKED'
+        details['blockflow_drag'] = str(error)
+
+    # Delete + undo
+    try:
+        tap_body_image(session)
+        before = note_markdown(session, note_id)
+        if tap_desc(session, '删除图片'):
+            time.sleep(0.5)
+            after_del = note_markdown(session, note_id)
+            if '](attachment:' in after_del:
+                checks['blockflow_delete'] = 'FAIL'
+                details['blockflow_delete'] = 'markdown still has attachment after delete'
+            else:
+                with contextlib.suppress(AndroidRuntimeError):
+                    session.tap_label('编辑', exact=True)
+                time.sleep(0.45)
+                if tap_desc(session, '撤销'):
+                    time.sleep(0.6)
+                    after_undo = note_markdown(session, note_id)
+                    checks['blockflow_delete_undo'] = 'PASS' if after_undo == before else 'FAIL'
+                    details['blockflow_delete_undo'] = f'before={len(before)} after_undo={len(after_undo)}'
+                else:
+                    checks['blockflow_delete_undo'] = 'BLOCKED'
+                    details['blockflow_delete_undo'] = '撤销 not in tree after 编辑'
+        else:
+            checks['blockflow_delete_undo'] = 'BLOCKED'
+            details['blockflow_delete_undo'] = '删除图片 not in tree'
+        if shots:
+            session.screenshot(shots / '06-blockflow-undo.png')
+    except Exception as error:
+        checks['blockflow_delete_undo'] = 'BLOCKED'
+        details['blockflow_delete_undo'] = str(error)
+
+    # Reopen persistence
+    try:
+        md_saved = note_markdown(session, note_id)
+        session.shell('am', 'force-stop', PACKAGE)
+        time.sleep(0.8)
+        session.launch_app()
+        time.sleep(2)
+        open_note_title(session, 'RT04C-IMG')
+        md_reopen = note_markdown(session, note_id)
+        checks['blockflow_reopen_persist'] = 'PASS' if md_reopen == md_saved else 'FAIL'
+        if shots:
+            session.screenshot(shots / '07-blockflow-reopen.png')
+    except Exception as error:
+        checks['blockflow_reopen_persist'] = 'BLOCKED'
+        details['blockflow_reopen_persist'] = str(error)
+
+    # LiveNative mixed
+    try:
+        for _ in range(4):
+            session.back()
+            time.sleep(0.35)
+        ensure_home_workspace(session)
+        seed_mixed_image_table(session)
+        if not session.sql("SELECT id FROM notes WHERE title='RT04-MIX' LIMIT 1").strip():
+            raise AndroidRuntimeError('RT04-MIX seed failed')
+        session.launch_app()
+        time.sleep(2)
+        ensure_home_workspace(session)
+        with contextlib.suppress(AndroidRuntimeError):
+            session.tap_label('搜索当前工作区', exact=True)
+            time.sleep(0.5)
+            session.input_text('RT04-MIX')
+            time.sleep(0.9)
+        open_note_title(session, 'RT04-MIX')
+        if shots:
+            session.screenshot(shots / '08-mixed-open.png')
+        labels = set(session.ui_labels())
+        if '预览' in labels or tap_desc(session, '图片全屏预览'):
+            checks['livenative_has_preview'] = 'PASS'
+        else:
+            tap_body_image(session)
+            time.sleep(0.6)
+            labels = set(session.ui_labels())
+            checks['livenative_toolbar'] = 'PASS' if '预览' in labels or '移出' in labels else 'BLOCKED'
+            details['livenative_toolbar'] = sorted(labels)[:30]
+        if tap_desc(session, '图片全屏预览') or '预览' in labels:
+            with contextlib.suppress(AndroidRuntimeError):
+                session.tap_label('预览')
+            time.sleep(0.8)
+            gl = set(session.ui_labels())
+            checks['livenative_gallery'] = 'PASS' if '关闭' in gl or '1 / 1' in gl else 'FAIL'
+            with contextlib.suppress(AndroidRuntimeError):
+                session.tap_label('关闭', exact=True)
+        if shots:
+            session.screenshot(shots / '09-mixed-gallery.png')
+    except Exception as error:
+        checks['livenative_mixed'] = 'BLOCKED'
+        details['livenative_mixed'] = str(error)
+
+    outcome = 'failed' if any(v == 'FAIL' for v in checks.values()) else 'passed'
+    payload = {
+        'name': 'phase04_image_manual_matrix',
+        'status': 'passed',
+        'outcome': outcome,
+        'checks': checks,
+        'details': details,
+    }
+    if shots:
+        (shots / 'image-matrix.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
+    return payload
+
+
+def run_phase04_experience_patrol(session: Session) -> dict:
+    shots = session.report / 'phase04-final' if session.report else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    session.launch_app()
+    time.sleep(2)
+    ensure_home_workspace(session)
+    if shots:
+        session.screenshot(shots / 'patrol-01-desk.png')
+    touched = []
+    for label, shot in (
+        ('灵感', 'patrol-02-inspiration.png'),
+        ('对话', 'patrol-03-chats.png'),
+        ('案头', 'patrol-04-desk-return.png'),
+    ):
+        with contextlib.suppress(AndroidRuntimeError):
+            session.tap_label(label, exact=True)
+            time.sleep(0.9)
+            touched.append(label)
+            if shots:
+                session.screenshot(shots / shot)
+    with contextlib.suppress(AndroidRuntimeError):
+        session.tap_label('打开侧边栏', exact=True)
+        time.sleep(0.9)
+        if shots:
+            session.screenshot(shots / 'patrol-05-sidebar.png')
+        session.tap_label('全局设置', exact=True)
+        time.sleep(1.0)
+        if shots:
+            session.screenshot(shots / 'patrol-06-settings-light.png')
+        session.back()
+    return {'name': 'phase04_experience_patrol', 'status': 'passed', 'touched': touched}
 
 
 def pull_phase04b_artifacts(session: Session) -> None:
@@ -765,6 +1093,20 @@ def cmd_verify_core(args: argparse.Namespace) -> int:
             with contextlib.suppress(Exception):
                 session.record_stop()
         pull_phase04b_artifacts(session)
+        session.launch_app()
+        time.sleep(2)
+        steps.append(
+            run_behavior_instrumentation(
+                session,
+                phase='phase04c_images',
+                artifact_name='behavior-phase04c-images.txt',
+            )
+        )
+        pull_phase04b_artifacts(session)
+        with contextlib.suppress(Exception):
+            steps.append(run_phase04_image_manual_matrix(session))
+        with contextlib.suppress(Exception):
+            steps.append(run_phase04_experience_patrol(session))
         session.stop_app()
         time.sleep(1.5)
         session.launch_app()

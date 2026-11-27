@@ -88,8 +88,8 @@ import com.dspro.android.data.notes.NoteRevisionEntity
 import com.dspro.android.data.notes.NotesRepository
 import com.dspro.android.ui.Dsh
 import com.dspro.android.ui.DshIconButton
-import com.dspro.android.ui.DshPill
-import com.dspro.android.ui.DshSheetShape
+import com.dspro.android.ui.PaperMetaChip
+import com.dspro.android.ui.PaperTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -520,7 +520,7 @@ internal fun NoteEditorScreen(
         ModalBottomSheet(
             onDismissRequest = { collaboration = null },
             sheetState = sheetState,
-            shape = DshSheetShape,
+            shape = PaperTokens.SheetShape,
             containerColor = MaterialTheme.colorScheme.background,
             modifier = Modifier.layout { measurable, constraints ->
                 // Keep Material's anchors based on the whole window. Lift its half anchor to 55%.
@@ -883,7 +883,7 @@ internal fun NoteEditorScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 transcriptMeta?.let { meta ->
-                                    DshPill(
+                                    PaperMetaChip(
                                         text = transcriptMetaLabel(meta),
                                         modifier = Modifier.padding(start = 8.dp),
                                         onClick = { showTranscriptSheet = true },
@@ -1095,7 +1095,7 @@ internal fun NoteEditorScreen(
         ModalBottomSheet(
             onDismissRequest = { if (!versionBusy) showVersionHistory = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            shape = DshSheetShape,
+            shape = PaperTokens.SheetShape,
             containerColor = c.surfaceContainer,
             dragHandle = { BottomSheetDefaults.DragHandle(color = c.hairlineStrong) },
         ) {
@@ -1157,7 +1157,7 @@ internal fun NoteEditorScreen(
     if (showTagSheet) {
         ModalBottomSheet(
             onDismissRequest = { showTagSheet = false },
-            shape = DshSheetShape,
+            shape = PaperTokens.SheetShape,
             containerColor = c.surfaceContainer,
             dragHandle = { BottomSheetDefaults.DragHandle(color = c.hairlineStrong) },
         ) {

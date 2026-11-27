@@ -543,10 +543,13 @@ internal fun ContinuousNoteEditor(
                     header { imageSelection = null }
                 }
                 val updateFocus: (Boolean) -> Unit = { editorFocused = it }
+                val bodySemantics = Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = "笔记正文"
+                }
                 when (activeBody) {
                     EditorBodyKind.BlockFlow -> NoteBlockFlowBody(
                         document, attachments, attachmentFiles, isEditing, focusBody, onFocusApplied, onEditBody,
-                        Modifier.fillMaxWidth().heightIn(min = 64.dp), updateFocus, imageSelection,
+                        Modifier.fillMaxWidth().heightIn(min = 64.dp).then(bodySemantics), updateFocus, imageSelection,
                         onImageSelection = { imageSelection = it },
                         onDetachImage = { imageId ->
                             val blocks = NoteBlockDocument.parse(document.markdown)
@@ -579,7 +582,8 @@ internal fun ContinuousNoteEditor(
                     EditorBodyKind.LiveNative -> LiveMarkdownBody(
                         document, attachments, attachmentFiles,
                         isEditing = isEditing, focusBody = focusBody, onFocusApplied = onFocusApplied,
-                        onEditAt = onEditBody, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                        onEditAt = onEditBody,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).then(bodySemantics),
                         onFocus = updateFocus, suggestion = null, paperInlineAction = inlineAction,
                         onInteraction = {}, onAcceptSuggestion = {},
                         imageSelection = imageSelection,
@@ -625,7 +629,7 @@ internal fun ContinuousNoteEditor(
                         edgePaddingPx = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() },
                     ),
                     onDismissRequest = {},
-                    properties = PopupProperties(focusable = false, dismissOnBackPress = false),
+                    properties = PopupProperties(focusable = true, dismissOnBackPress = false),
                 ) {
                     NoteImageBlockCapsuleToolbar(
                         activeAlignment = overlay.activeAlignment,

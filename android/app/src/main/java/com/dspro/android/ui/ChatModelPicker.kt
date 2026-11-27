@@ -64,7 +64,7 @@ fun ChatModelPicker(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = DshSheetShape,
+        shape = PaperTokens.SheetShape,
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Text("选择模型", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))

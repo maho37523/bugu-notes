@@ -53,6 +53,7 @@ internal object RuntimeBehaviorChecks {
             "phase04a_navigation" -> verifyPhase04aNavigation(runner)
             "phase04b_editor" -> verifyPhase04bEditor(runner)
             "phase04b_closure" -> verifyPhase04bClosure(runner)
+            "phase04c_images" -> verifyPhase04cImages(runner)
             else -> createSaveReopenAndNavigate(runner)
         }
     }
@@ -216,6 +217,12 @@ internal object RuntimeBehaviorChecks {
         return Phase04bClosureChecks.summary()
     }
 
+    private suspend fun verifyPhase04cImages(runner: Instrumentation): String {
+        val harness = UiHarness(Ui(runner))
+        Phase04cImageRuntimeChecks.run(runner, harness)
+        return Phase04cImageRuntimeChecks.summary()
+    }
+
     internal class UiHarness internal constructor(private val ui: Ui) {
         suspend fun launchCold() = ui.launchCold()
         suspend fun awaitHomeReady(timeoutMs: Long = 90_000) = ui.awaitHomeReady(timeoutMs)
@@ -233,7 +240,10 @@ internal object RuntimeBehaviorChecks {
         fun treeContains(label: String): Boolean = ui.treeContains(label)
         fun shell(command: String) = ui.shell(command)
         suspend fun pressSystemBack() = ui.pressSystemBack()
+        suspend fun pressBackUntilHome() = ui.pressBackUntilHome()
         suspend fun tap(label: String) = ui.tap(label)
+        suspend fun tapContains(label: String) = ui.tapContains(label)
+        suspend fun tapBodyImageTarget() = ui.tapBodyImageTarget()
         suspend fun createNoteFromHome() = ui.createNoteFromHome()
     }
 
@@ -705,6 +715,17 @@ internal object RuntimeBehaviorChecks {
                 cursor.getLong(0),
             )
         }
+    }
+
+    suspend fun Ui.tapBodyImageTarget() {
+        val body = find { it.contentDescription?.toString() == "笔记正文" }
+        if (body != null) {
+            val rect = Rect().also(body::getBoundsInScreen)
+            shell("input tap ${rect.centerX()} ${rect.top + (rect.height() * 0.38f).toInt()}")
+        } else {
+            tapImageArea()
+        }
+        delay(500)
     }
 
     suspend fun Ui.tapImageArea() {

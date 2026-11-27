@@ -148,7 +148,7 @@ internal fun NoteCollaborationChat(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    DshPill(
+                    PaperMetaChip(
                         text = if (useSelection) "✂️ 已锁定选中片段（${count} 字）" else "📄 已关联当前笔记全文（${count} 字）",
                         modifier = Modifier.weight(1f, fill = false).padding(vertical = 4.dp),
                         onClick = if (useSelection && !busy && !streaming) ({ useSelection = false }) else null,
@@ -474,14 +474,14 @@ private fun MessageItem(
                 }
                 msg.attachment?.let { name ->
                     Spacer(Modifier.height(6.dp))
-                    DshPill(
+                    PaperMetaChip(
                         text = name,
                         leading = { Icon(Icons.Outlined.Description, null, Modifier.size(12.dp), tint = c.muted) },
                     )
                 }
                 msg.noteRef?.takeIf { editorActions == null }?.let { name ->
                     Spacer(Modifier.height(6.dp))
-                    DshPill(
+                    PaperMetaChip(
                         text = "引用笔记 · $name",
                         leading = { Icon(Icons.Outlined.Description, null, Modifier.size(12.dp), tint = c.muted) },
                     )
@@ -520,7 +520,7 @@ private fun MessageItem(
             ReplyContext(turnSnapshot, onOpenNoteId)
         }
         if (msg.sources.isNotEmpty()) {
-            DshPill(
+            PaperMetaChip(
                 text = "已联网搜索 · ${msg.sources.size} 个真实来源",
                 leading = { Icon(Icons.Outlined.Search, null, Modifier.size(12.dp), tint = c.accent) },
                 trailing = { Icon(Icons.Outlined.ExpandMore, null, Modifier.size(13.dp), tint = c.subtle) },
@@ -587,7 +587,7 @@ private fun MessageItem(
 
         if (msg.memory.isNotEmpty()) {
             Spacer(Modifier.height(9.dp))
-            DshPill(
+            PaperMetaChip(
                 text = "使用了 ${msg.memory.size} 条记忆",
                 leading = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(12.dp), tint = c.subtle) },
             )
@@ -867,7 +867,7 @@ private fun QuoteSelectionSheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = DshSheetShape,
+        shape = PaperTokens.SheetShape,
         containerColor = c.surfaceContainer,
     ) {
         Column(

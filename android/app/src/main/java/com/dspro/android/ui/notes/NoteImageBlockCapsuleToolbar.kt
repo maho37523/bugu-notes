@@ -5,10 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,9 +46,9 @@ internal fun NoteImageBlockCapsuleToolbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            AlignmentIconButton(AttachmentAlignment.LEFT, activeAlignment, onAlign)
-            AlignmentIconButton(AttachmentAlignment.CENTER, activeAlignment, onAlign)
-            AlignmentIconButton(AttachmentAlignment.RIGHT, activeAlignment, onAlign)
+            NoteImageCapsuleAlignButton(AttachmentAlignment.LEFT, activeAlignment, onAlign)
+            NoteImageCapsuleAlignButton(AttachmentAlignment.CENTER, activeAlignment, onAlign)
+            NoteImageCapsuleAlignButton(AttachmentAlignment.RIGHT, activeAlignment, onAlign)
             Box(
                 Modifier
                     .padding(horizontal = 2.dp)
@@ -72,36 +70,6 @@ internal fun NoteImageBlockCapsuleToolbar(
                     modifier = Modifier.size(18.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun AlignmentIconButton(
-    align: AttachmentAlignment,
-    active: AttachmentAlignment,
-    onAlign: (AttachmentAlignment) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val chosen = active == align
-    val tint = if (chosen) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.72f)
-    val indent = when (align) {
-        AttachmentAlignment.LEFT -> 0.dp
-        AttachmentAlignment.CENTER -> 3.dp
-        AttachmentAlignment.RIGHT -> 6.dp
-    }
-    Box(
-        Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .background(if (chosen) colors.primary.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable { onAlign(align) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Box(Modifier.offset(x = indent).width(12.dp).height(1.5.dp).background(tint))
-            Box(Modifier.offset(x = indent).width(12.dp).height(1.5.dp).background(tint.copy(alpha = 0.75f)))
-            Box(Modifier.offset(x = indent).width(12.dp).height(1.5.dp).background(tint.copy(alpha = 0.55f)))
         }
     }
 }

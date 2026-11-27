@@ -16,7 +16,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.dspro.android.ai.ChaosDerived
 import com.dspro.android.ai.InlineBusParser
-import com.dspro.android.ui.DshSheetShape
+import com.dspro.android.ui.PaperTokens
 import com.dspro.android.ui.chaos.insertCalendarEvent
 
 internal data class PaperInlineAction(val offset: Int, val label: String, val click: () -> Unit)
@@ -43,7 +43,7 @@ internal fun DerivedPaperSheet(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    ModalBottomSheet(onDismissRequest = onDismiss, shape = DshSheetShape, containerColor = MaterialTheme.colorScheme.background) {
+    ModalBottomSheet(onDismissRequest = onDismiss, shape = PaperTokens.SheetShape, containerColor = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.52f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row {

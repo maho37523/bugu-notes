@@ -56,7 +56,7 @@ internal fun BatchMoveSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!busy) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = DshSheetShape,
+        shape = PaperTokens.SheetShape,
         containerColor = MaterialTheme.colorScheme.paperBackground,
     ) {
         Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.46f).dp).padding(horizontal = 20.dp)) {

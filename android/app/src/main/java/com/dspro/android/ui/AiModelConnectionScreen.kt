@@ -250,7 +250,7 @@ private fun SlotBindingSheet(
     composer: (UnifiedAiConnection) -> ComposerConnection?,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, shape = DshSheetShape) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, shape = PaperTokens.SheetShape) {
         Text(
             "${slot.title} · 选择连接与模型",
             style = MaterialTheme.typography.titleMedium,

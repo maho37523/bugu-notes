@@ -51,7 +51,6 @@ import com.dspro.android.network.SocialPlatform
 import com.dspro.android.network.configurePlatformWebView
 import com.dspro.android.network.destroyPlatformWebView
 import com.dspro.android.network.webUri
-import com.dspro.android.ui.DshSheetShape
 import com.dspro.android.ui.PaperTokens
 import com.dspro.android.ui.cardBorder
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +167,7 @@ internal fun PlatformPassportDialog(
         }
     }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth(0.94f).height(560.dp), shape = DshSheetShape) {
+        Surface(Modifier.fillMaxWidth(0.94f).height(560.dp), shape = PaperTokens.SheetShape) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("已保存的网页会话", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

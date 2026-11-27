@@ -65,7 +65,7 @@ fun WorkspaceSearchScreen(
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
             listOf(null to "全部", "note" to "笔记", "chat" to "对话", "folder" to "文件夹").forEach { (key, label) ->
-                DshTab(label, selectedType == key, { onType(key) })
+                PaperUnderlineTab(label, selectedType == key, { onType(key) })
             }
         }
         DshHairline(Modifier.padding(horizontal = 18.dp))

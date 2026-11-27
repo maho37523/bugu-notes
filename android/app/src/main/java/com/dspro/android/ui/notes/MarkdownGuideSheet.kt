@@ -18,7 +18,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import com.dspro.android.ui.DshSheetShape
+import com.dspro.android.ui.PaperTokens
 import com.dspro.android.ui.MarkdownText
 
 internal data class MarkdownExample(val tool: String, val title: String, val source: String, val block: Boolean = false)
@@ -48,7 +48,7 @@ internal fun MarkdownGuideSheet(onDismiss: () -> Unit, onInsert: (MarkdownExampl
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = DshSheetShape,
+        shape = PaperTokens.SheetShape,
         containerColor = colors.background,
     ) {
         Text("Markdown 语法指南", style = MaterialTheme.typography.titleLarge,

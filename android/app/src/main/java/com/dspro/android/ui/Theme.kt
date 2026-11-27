@@ -184,8 +184,6 @@ object Dsh {
 
 }
 
-internal val DshSheetShape = PaperTokens.SheetShape
-
 private fun workspaceColors(dark: Boolean, palette: DshPalette, inverse: DshPalette) =
     (if (dark) darkColorScheme() else lightColorScheme()).run {
         copy(

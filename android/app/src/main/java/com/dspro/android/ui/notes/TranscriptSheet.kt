@@ -54,7 +54,7 @@ import com.dspro.android.data.notes.TranscriptCodec
 import com.dspro.android.data.notes.TranscriptWriteMode
 import com.dspro.android.ui.Dsh
 import com.dspro.android.ui.DshIconButton
-import com.dspro.android.ui.DshSheetShape
+import com.dspro.android.ui.PaperTokens
 import com.dspro.android.ui.paperAccentText
 import com.dspro.android.ui.paperSecondaryText
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +115,7 @@ internal fun TranscriptSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = DshSheetShape,
+        shape = PaperTokens.SheetShape,
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {

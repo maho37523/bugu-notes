@@ -75,30 +75,6 @@ fun DshHairline(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun DshTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = Dsh.colors
-    Box(
-        modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) c.accent else c.muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (selected) Box(
-            Modifier.align(Alignment.BottomCenter).width(18.dp).height(2.dp)
-                .clip(RoundedCornerShape(1.dp)).background(c.accent),
-        )
-    }
-}
-
-@Composable
 fun DshWordmark(modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,36 +115,6 @@ fun DshIconButton(
     } else {
         IconButton(onClick = onClick, modifier = modifier.size(size)) {
             Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(iconSize), tint = tint)
-        }
-    }
-}
-
-@Composable
-fun DshPill(
-    text: String,
-    modifier: Modifier = Modifier,
-    leading: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-    background: Color = Dsh.colors.chipBg,
-    contentColor: Color = Dsh.colors.muted,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
-        color = background,
-        shape = shape,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            leading?.invoke()
-            Text(text, color = contentColor, fontSize = 10.5.sp, lineHeight = 14.sp)
-            trailing?.invoke()
         }
     }
 }
