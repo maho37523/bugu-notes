@@ -69,33 +69,6 @@ import com.dspro.android.ui.MarkdownParser
 import com.dspro.android.ui.MdBlock
 import com.dspro.android.ui.inlineMarkdown
 internal const val EditorHorizontalPaddingDp = 20
-/** Every UTF-16 source unit stays in the same editable buffer, including separators. */
-internal data class LiveBlock(val start: Int, val end: Int)
-internal fun liveBlocks(source: String): List<LiveBlock> {
-    val result = mutableListOf<LiveBlock>()
-    var start = 0
-    var offset = 0
-    var fence: Pair<Char, Int>? = null
-    for (line in source.split('\n')) {
-        val end = (offset + line.length + 1).coerceAtMost(source.length)
-        val trimmed = line.trimStart()
-        val marker = trimmed.firstOrNull()
-        if (MarkdownParser.isFence(line)) {
-            val count = trimmed.takeWhile { it == marker }.length
-            val opened = fence
-            if (opened == null) fence = marker!! to count
-            else if (opened.first == marker && count >= opened.second && trimmed.drop(count).isBlank()) fence = null
-        }
-        if (fence == null && line.isBlank()) {
-            if (end > start) result.add(LiveBlock(start, end))
-            start = end
-        }
-        offset = end
-    }
-    if (start < source.length) result.add(LiveBlock(start, source.length))
-    if (source.isEmpty() || source.endsWith("\n\n")) result.add(LiveBlock(source.length, source.length))
-    return result
-}
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun LiveMarkdownBody(

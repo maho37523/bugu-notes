@@ -424,24 +424,18 @@ internal fun ContinuousNoteEditor(
     }
     val scrolling by remember(scroll) { derivedStateOf { scroll.isScrollInProgress } }
     val latestScrolling by rememberUpdatedState(scrolling)
-    val hasMarkdownTable = remember(markdown) { MarkdownSyntaxCore.containsMarkdownTable(markdown) }
-    val hasNonImageAttachment = remember(markdown) {
-        if (!markdown.contains("(attachment:")) false
-        else NoteAttachmentMarkdown.references(markdown).any { !it.image }
-    }
-    val hasImageBlocks = remember(markdown) {
-        if (!markdown.contains("](attachment:")) false
-        else NoteBlockDocument.hasImageBlocks(markdown)
-    }
-    val blockFlowImages = remember(hasImageBlocks, hasMarkdownTable) { hasImageBlocks && !hasMarkdownTable }
-    val rendersRichContent = remember(markdown) {
-        hasMarkdownTable || (hasNonImageAttachment && !blockFlowImages)
-    }
+    val bodyRoute = remember(markdown) { EditorBodyRoute.resolve(markdown) }
     val imageAttachments = remember(attachments) { attachments.filter { it.mime.startsWith("image/") } }
     var galleryViewing by remember(document) { mutableStateOf<Pair<Int, List<com.dspro.android.data.notes.AttachmentEntity>>?>(null) }
-    // Keep the native widget mounted while an attachment or table is edited.
-    var editingRichContent by remember(document, isEditing) { mutableStateOf(rendersRichContent) }
-    SideEffect { if (isEditing && rendersRichContent) editingRichContent = true }
+    // Keep the native widget mounted while a table or non-image attachment is edited.
+    var latchedNativeEdit by remember(document, isEditing) { mutableStateOf(bodyRoute.requiresNativeWhileEditing) }
+    SideEffect {
+        if (!isEditing) latchedNativeEdit = bodyRoute.requiresNativeWhileEditing
+        else if (bodyRoute.requiresNativeWhileEditing) latchedNativeEdit = true
+    }
+    val activeBody = remember(bodyRoute, isEditing, latchedNativeEdit) {
+        bodyRoute.activeKind(isEditing, latchedNativeEdit)
+    }
 
     fun format(prefix: String, suffix: String? = null) {
         val value = FenceHybridLogic.applySafeInsertField(document.value)
@@ -544,8 +538,8 @@ internal fun ContinuousNoteEditor(
                     header { imageSelection = null }
                 }
                 val updateFocus: (Boolean) -> Unit = { editorFocused = it }
-                if (blockFlowImages) {
-                    NoteBlockFlowBody(
+                when (activeBody) {
+                    EditorBodyKind.BlockFlow -> NoteBlockFlowBody(
                         document, attachments, attachmentFiles, isEditing, focusBody, onFocusApplied, onEditBody,
                         Modifier.fillMaxWidth().heightIn(min = 64.dp), updateFocus, imageSelection,
                         onImageSelection = { imageSelection = it },
@@ -577,8 +571,7 @@ internal fun ContinuousNoteEditor(
                         bottomChromeTopInWindow = bottomChromeTopInWindow,
                         contentScrollOffset = scroll.value,
                     )
-                } else if (rendersRichContent || isEditing && editingRichContent) {
-                    LiveMarkdownBody(
+                    EditorBodyKind.LiveNative -> LiveMarkdownBody(
                         document, attachments, attachmentFiles,
                         isEditing = isEditing, focusBody = focusBody, onFocusApplied = onFocusApplied,
                         onEditAt = onEditBody, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
@@ -611,9 +604,10 @@ internal fun ContinuousNoteEditor(
                             )
                         },
                     )
-                } else {
-                    ComposeNoteBody(document, isEditing, focusBody, onFocusApplied, onEditBody, updateFocus,
-                        null, inlineAction, onAcceptSuggestion = {})
+                    EditorBodyKind.ComposeMarkdown -> ComposeNoteBody(
+                        document, isEditing, focusBody, onFocusApplied, onEditBody, updateFocus,
+                        null, inlineAction, onAcceptSuggestion = {},
+                    )
                 }
                 Spacer(Modifier.height(96.dp))
             }

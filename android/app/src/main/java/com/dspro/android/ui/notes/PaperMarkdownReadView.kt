@@ -78,17 +78,7 @@ internal fun PaperMarkdownReadView(
     val style = canonicalPaperBodyStyle(
         MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground),
     )
-    val renderer = remember(colors, c) {
-        NoteLineRenderer(
-            c.accent,
-            codeBlockSurface(colors),
-            inlineCodeBg(colors),
-            inlineCodeFg(colors),
-            colors.primary,
-            colors.onSurfaceVariant,
-            colors.onSurfaceVariant.copy(alpha = 0.4f),
-        )
-    }
+    val renderer = rememberNoteLineRenderer(fenceFadeAlpha = 0.4f)
     val segments = remember(markdown) { MarkdownSyntaxCore.splitReadSegments(markdown) }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current

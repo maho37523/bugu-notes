@@ -161,12 +161,7 @@ internal fun NoteBlockFlowBody(
     val readLineMetrics = remember { mutableStateMapOf<String, BlockReadLineMetrics>() }
     var pendingFocus by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val overlaySettled = com.dspro.android.ui.LocalOverlayTransitionSettled.current; val c = Dsh.colors
-    val bodyRenderer = remember(colors, c) {
-        NoteLineRenderer(
-            c.accent, codeBlockSurface(colors), inlineCodeBg(colors), inlineCodeFg(colors),
-            colors.primary, colors.onSurfaceVariant, colors.onSurfaceVariant.copy(alpha = 0.48f),
-        )
-    }
+    val bodyRenderer = rememberNoteLineRenderer()
     var dragFingerInFlow by remember { mutableStateOf(Offset.Zero) }
     var dragStartFingerYInWindow by remember { mutableFloatStateOf(0f) }
     var dragMovedEnough by remember { mutableStateOf(false) }

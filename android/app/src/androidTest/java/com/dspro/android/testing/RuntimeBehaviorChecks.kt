@@ -27,11 +27,26 @@ internal object RuntimeBehaviorChecks {
     private const val SEARCH_MARKER = "RT04A-搜索"
     private const val FOLDER_MARKER = "RT04ADeep"
     private const val NOTE_MARKER = "RTPhase04a-note-body"
+    private const val EDITOR_PLAIN = "RT04B-纯文"
+    private const val EDITOR_MD_TITLE = "RT04B-表格编辑"
+    private val EDITOR_MD_BODY = """
+        # RT04B-标题
+
+        **RT04B-强调** 与列表：
+
+        - RT04B-项一
+        - RT04B-项二
+
+        | RT04B-列A | RT04B-列B |
+        | --- | --- |
+        | 1 | 2 |
+    """.trimIndent()
 
     fun run(runner: Instrumentation, phase: String): String = runBlocking {
         when (phase.ifBlank { "lifecycle_create" }) {
             "lifecycle_restart" -> verifyAfterProcessRestart(runner)
             "phase04a_navigation" -> verifyPhase04aNavigation(runner)
+            "phase04b_editor" -> verifyPhase04bEditor(runner)
             else -> createSaveReopenAndNavigate(runner)
         }
     }
@@ -541,6 +556,117 @@ internal object RuntimeBehaviorChecks {
 
     private fun Ui.capture(tag: String) {
         shell("screencap -p /sdcard/Download/rt04a-$tag.png")
+    }
+
+    private fun Ui.capture04b(tag: String) {
+        shell("screencap -p /sdcard/Download/rt04b-$tag.png")
+    }
+
+    private suspend fun verifyPhase04bEditor(runner: Instrumentation): String {
+        withUi(runner) {
+            launchCold()
+            awaitHomeReady()
+            seedPhase04bFixtures(runner)
+            delay(600)
+            launchCold()
+            awaitHomeReady()
+            awaitContains(EDITOR_MD_TITLE)
+            tapContains(EDITOR_MD_TITLE)
+            await("笔记正文")
+            capture04b("01-md-read")
+            awaitContains("RT04B-标题")
+            awaitContains("RT04B-强调")
+            val readBody = checkNotNull(find { it.contentDescription?.toString() == "笔记正文" }) { "Body semantics missing" }
+            tap(readBody)
+            delay(600)
+            val field = withTimeoutOrNull(15_000) {
+                var found: AccessibilityNodeInfo? = null
+                while (found == null) {
+                    found = findEditableNoteField()
+                    delay(120)
+                }
+                found
+            }
+            checkNotNull(field) { "Markdown/table note did not enter edit" }
+            capture04b("02-md-edit")
+            val append = "\n\nRT04B-追加"
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    EDITOR_MD_BODY + append,
+                )
+            }
+            check(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { "Failed to append markdown body" }
+            delay(500)
+            tap("返回目录")
+            awaitHomeReady()
+            delay(700)
+            awaitContains(EDITOR_MD_TITLE)
+            tapContains(EDITOR_MD_TITLE)
+            await("笔记正文")
+            awaitContains("RT04B-追加")
+            capture04b("03-md-saved")
+            tap("返回目录")
+            awaitHomeReady()
+            createNoteFromHome()
+            val plainBody = checkNotNull(find { it.contentDescription?.toString() == "笔记正文" })
+            tap(plainBody)
+            delay(400)
+            val plainField = withTimeoutOrNull(12_000) {
+                var found: AccessibilityNodeInfo? = null
+                while (found == null) {
+                    found = findEditableNoteField()
+                    delay(120)
+                }
+                found
+            }
+            checkNotNull(plainField) { "Plain compose field missing" }
+            plainField.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val plainText = "$EDITOR_PLAIN\n\nRT04B-纯文-内容"
+            val plainArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, plainText)
+            }
+            check(plainField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, plainArgs)) { "Plain SET_TEXT failed" }
+            delay(400)
+            capture04b("04-plain-edit")
+            tap("返回目录")
+            awaitHomeReady()
+            delay(900)
+            val plainList = listOf(EDITOR_PLAIN, "RT04B-纯文", "无标题").firstOrNull { label ->
+                withTimeoutOrNull(8_000) {
+                    while (find {
+                        val text = it.text?.toString().orEmpty()
+                        val desc = it.contentDescription?.toString().orEmpty()
+                        label in text || label in desc
+                    } == null) delay(120)
+                    true
+                } == true
+            }
+            checkNotNull(plainList) { "Saved plain note missing from library" }
+            tapContains(plainList)
+            await("笔记正文")
+            awaitContains("RT04B-纯文-内容")
+            capture04b("05-plain-saved")
+            assertMarkdownPersisted(runner)
+        }
+        return "phase04b read/edit markdown+table, plain text save/reopen"
+    }
+
+    private fun seedPhase04bFixtures(runner: Instrumentation) {
+        val repo = (runner.targetContext.applicationContext as DsApplication).container.notesRepository
+        runBlocking {
+            if (repo.notes.first().none { it.title == EDITOR_MD_TITLE }) {
+                repo.createNote(title = EDITOR_MD_TITLE, content = EDITOR_MD_BODY)
+            }
+        }
+    }
+
+    private fun assertMarkdownPersisted(runner: Instrumentation) {
+        val notes = (runner.targetContext.applicationContext as DsApplication).container.notesRepository
+        val stored = runBlocking { notes.notes.first().firstOrNull { it.title == EDITOR_MD_TITLE }?.content.orEmpty() }
+        check("RT04B-追加" in stored) { "Markdown note missing append marker" }
+        check("# RT04B-标题" in stored) { "Markdown heading source lost" }
+        check("| RT04B-列A" in stored) { "Table source lost" }
     }
 
     private suspend fun Ui.awaitContains(label: String, timeoutMs: Long = 25_000) {
