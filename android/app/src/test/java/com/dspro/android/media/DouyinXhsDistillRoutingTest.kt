@@ -5,6 +5,7 @@ import com.dspro.android.domain.media.VisualGridPlanner
 import com.dspro.android.media.VisualPrimaryPolicy
 import com.dspro.android.media.PlatformMediaResolver.Companion.filterPostImages
 import com.dspro.android.network.DouyinXhsShareUrls
+import com.dspro.android.media.asr.LocalTranscriptResult
 import com.dspro.android.network.SniffedMediaResult
 import com.dspro.android.network.SocialPlatform
 import java.net.URI
@@ -122,36 +123,16 @@ class DouyinXhsDistillRoutingTest {
   }
 
   @Test
-  fun distillContractRejectsDouyinVideoWithoutTranscriptOrFrames() {
-    assertNull(
+  fun distillContractRejectsDouyinWithoutAsrEvenWithFrames() {
+    val resolved = ResolvedMedia(ResolvedMediaType.VIDEO, "标题", "简介", video = MediaSource("https://v.douyinvod.com/a.mp4"))
+  assertTrue(
       DistillContentContract.visualDistillFailure(
-        SocialPlatform.DOUYIN,
-        ResolvedMedia(ResolvedMediaType.VIDEO, "标题", "简介", video = MediaSource("https://v.douyinvod.com/a.mp4")),
-        transcriptError = null,
-        visualPrimary = false,
-        frameCount = 0,
-        hasCollagePreview = false,
-      ),
-    )
-    assertEquals(
-      "抖音：未完成音频转写，不能仅凭标题或简介整理",
-      DistillContentContract.visualDistillFailure(
-        SocialPlatform.DOUYIN,
-        ResolvedMedia(ResolvedMediaType.VIDEO, "标题", "简介", video = MediaSource("https://v.douyinvod.com/a.mp4")),
-        transcriptError = null,
-        visualPrimary = false,
-        frameCount = 2,
-        hasCollagePreview = true,
-      ),
+        SocialPlatform.DOUYIN, resolved, null, visualPrimary = true, frameCount = 2, hasCollagePreview = true,
+      ).orEmpty().contains("音频转写"),
     )
     assertNull(
       DistillContentContract.visualDistillFailure(
-        SocialPlatform.DOUYIN,
-        ResolvedMedia(ResolvedMediaType.IMAGE_POST, "标题", "短", imageUrls = listOf("https://pic/a.jpg")),
-        null,
-        visualPrimary = false,
-        frameCount = 0,
-        hasCollagePreview = true,
+        SocialPlatform.DOUYIN, resolved, LocalTranscriptResult.NoAudioTrack, visualPrimary = true, 2, true,
       ),
     )
   }

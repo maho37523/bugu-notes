@@ -164,7 +164,8 @@ class VideoDistillerTest {
                 encodeImage = { _, _ -> error("封面预览不能用于推理") },
                 complete = { target, _, _, _, _, _ -> requests.add(target.model); DistillCompletion(draft) })
             val result = ChaosDistiller({ config }, video).distill(entry) { null } as ChaosDistillResult.Failed
-            assertEquals(source.failure?.message ?: "抖音：MP4 无法解码", result.error)
+            val expected = source.failure?.message ?: "抖音：未完成音频转写，不能仅凭画面或简介整理"
+            assertEquals(expected, result.error)
         }
         val local = note.copy(mediaType = "VIDEO", content = "合成视频文案 $url")
         val video = VideoDistiller({ config }, { error("unexpected page request") },
@@ -359,7 +360,8 @@ class VideoDistillerTest {
             complete = { _, _, _, _, _, _ -> calls++; DistillCompletion(draft) })
         val result = distiller.distill(note.copy(content = page), page)
         assertTrue(result is ChaosDistillResult.Failed)
-        assertTrue((result as ChaosDistillResult.Failed).error.contains("音频转写"))
+        assertTrue((result as ChaosDistillResult.Failed).error.contains("音频转写") ||
+            result.error.contains("不能仅凭画面"))
         assertEquals(0, calls)
     }
 

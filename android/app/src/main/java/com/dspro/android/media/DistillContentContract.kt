@@ -19,13 +19,18 @@ internal object DistillContentContract {
             }
         }.getOrDefault(false)
     } ?: false
-    private val speechFirstVideo = setOf(SocialPlatform.DOUYIN, SocialPlatform.XHS)
+
+    fun transcriptDistillFailure(transcript: String, soft: Boolean): String? {
+        if (soft) return null
+        if (substantialSpeech(transcript)) return null
+        return "转写稿过短，不能生成视频笔记"
+    }
 
     fun visualDistillFailure(
         platform: SocialPlatform?,
         resolved: ResolvedMedia,
         transcriptError: LocalTranscriptResult?,
-        visualPrimary: Boolean,
+        @Suppress("UNUSED_PARAMETER") visualPrimary: Boolean,
         frameCount: Int,
         hasCollagePreview: Boolean,
     ): String? {
@@ -37,24 +42,12 @@ internal object DistillContentContract {
             }
             return null
         }
-        if (resolved.mediaType != ResolvedMediaType.VIDEO || platform !in speechFirstVideo) return null
-        if (frameCount == 0 && !hasCollagePreview) return null
-        if (transcriptError is LocalTranscriptResult.Error) return null
-        val transcript = (transcriptError as? LocalTranscriptResult.Ready)?.text.orEmpty()
-        if (visualPrimary) {
+        SpeechFirstVideoPolicy.blocksVisualBypass(platform, resolved, transcriptError)?.let { return it }
+        if (resolved.mediaType != ResolvedMediaType.VIDEO) return null
+        if (SpeechFirstVideoPolicy.applies(platform, resolved) && SpeechFirstVideoPolicy.allowsSilentVisualDistill(transcriptError)) {
             return if (frameCount > 0 || hasCollagePreview) null
-            else "视频无有效口播且无可用画面，不能生成笔记"
-        }
-        if (VisualPrimaryPolicy.effectiveCharCount(transcript) >= VisualPrimaryPolicy.MIN_EFFECTIVE_CHARS) return null
-        if (transcriptError == null) {
-            return "${platform?.label ?: "视频"}：未完成音频转写，不能仅凭标题或简介整理"
+            else "视频未检测到音轨且无可用画面，不能生成笔记"
         }
         return null
-    }
-
-    fun transcriptDistillFailure(transcript: String, soft: Boolean): String? {
-        if (soft) return null
-        if (substantialSpeech(transcript)) return null
-        return "转写稿过短，不能生成视频笔记"
     }
 }

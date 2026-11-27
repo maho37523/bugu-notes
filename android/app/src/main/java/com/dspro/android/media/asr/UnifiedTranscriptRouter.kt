@@ -34,45 +34,14 @@ internal class UnifiedTranscriptRouter(
                 if (key != null && reference != null) cache?.rememberCapture(key, reference)
                 return LocalTranscriptResult.Ready(cached)
             }
-        // A capture reference stays stable when a refreshed media URL has a different signature.
-        // Each reused chunk is verified against the actual decoded WAV.
         val resumeKey = reference ?: key
-        var fallback = false
-        var cloudFailure: LocalTranscriptResult? = null
-        var localResult: LocalTranscriptResult? = null
-        if (config.useCloud && source != null) {
-            progress(DistillProgress(DistillStage.TRANSCRIBING_CLOUD))
-            val result = cloud(config, source, resumeKey) { update ->
-                progress(
-                    DistillProgress(
-                        stage = DistillStage.TRANSCRIBING_CLOUD,
-                        processedMs = update.processedMs,
-                        totalMs = update.totalMs,
-                        parallelism = update.parallelism,
-                        estimatedTotal = update.estimatedTotal,
-                        completedChunks = update.completedChunks,
-                        totalChunks = update.totalChunks,
-                        cloudPhase = update.phase,
-                        cloudDetail = update.detail,
-                    ),
-                )
-            }
-            when (result) {
-                is LocalTranscriptResult.Error, LocalTranscriptResult.Unavailable -> {
-                    if (!config.fallback) return result
-                    cloudFailure = result
-                    fallback = true
-                    progress(
-                        DistillProgress(
-                            stage = DistillStage.TRANSCRIBING_LOCAL,
-                            fallback = true,
-                            cloudDetail = "云端转写失败，已切换本地转写…",
-                        ),
-                    )
-                }
-                else -> localResult = result
-            }
-        }
+        val cloudLeg = if (config.useCloud && source != null) {
+            runCloudTranscriptLeg(config, source, resumeKey, progress, cloud)
+        } else CloudTranscriptLeg()
+        if (cloudLeg.cloudFailure != null && !cloudLeg.fallback) return cloudLeg.cloudFailure
+        var localResult = cloudLeg.localResult
+        val fallback = cloudLeg.fallback
+        if (localResult == null) progress(DistillProgress(DistillStage.TRANSCRIBING_LOCAL, fallback = fallback))
         val result = localResult ?: local.fetch(source, reference.takeIf { remoteAddress == null }) { fraction ->
             progress(
                 DistillProgress(
@@ -87,6 +56,7 @@ internal class UnifiedTranscriptRouter(
                 clearCloudCheckpoints(config, resumeKey)
             }
         }
+        val cloudFailure = cloudLeg.cloudFailure
         return if (cloudFailure != null && result in listOf(LocalTranscriptResult.ModelNotInstalled, LocalTranscriptResult.Unavailable)) {
             val reason = (cloudFailure as? LocalTranscriptResult.Error)?.message ?: "云端转写暂不可用"
             LocalTranscriptResult.Error("$reason。离线模型不可用")

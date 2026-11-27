@@ -108,18 +108,21 @@ class SpeakerAnchorSamplingAndRoutingTest {
         }
     }
 
-    @Test fun noAudioOrEmptyTranscriptRunsExistingVisualFallback() = runBlocking {
-        for (result in listOf(LocalTranscriptResult.NoAudioTrack, LocalTranscriptResult.Empty, LocalTranscriptResult.Ready("嗯"))) {
-            val panorama = files.newFile()
-            val distiller = VideoDistiller({ config }, { error("unexpected page text") },
-                localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> result },
-                anchors = { _, _ -> error("silence has no speech anchors") },
-                prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(panorama)) },
-                encodeImage = { file, _ -> file.name },
-                complete = { _, _, _, images, _, _ -> assertEquals(listOf(panorama.name), images); draft })
-            assertTrue(distiller.distill(local, null) is ChaosDistillResult.Done)
-            assertFalse(panorama.exists())
-        }
+    @Test fun onlyNoAudioTrackUsesVisualFallbackForLocalImports() = runBlocking {
+        val panorama = files.newFile()
+        val distiller = VideoDistiller({ config }, { error("unexpected page text") },
+            localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.NoAudioTrack },
+            anchors = { _, _ -> error("silence has no speech anchors") },
+            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(panorama)) },
+            encodeImage = { file, _ -> file.name },
+            complete = { _, _, _, images, _, _ -> assertEquals(listOf(panorama.name), images); draft })
+        assertTrue(distiller.distill(local, null) is ChaosDistillResult.Done)
+        assertFalse(panorama.exists())
+        val blocked = VideoDistiller({ config }, { error("unexpected page text") },
+            localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Empty },
+            prepareVisuals = { _, _, _ -> error("must not slice") },
+            complete = { _, _, _, _, _, _ -> draft })
+        assertTrue(blocked.distill(local, null) is ChaosDistillResult.Failed)
     }
 
     @Test fun cloudFailureUsesLocalOnlyWhenEnabledAndCacheSkipsBothEngines() = runBlocking {
