@@ -8,9 +8,11 @@ import subprocess
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import check
+import delivery
+import android_runtime
 
 
 class Guardrails(unittest.TestCase):
@@ -101,6 +103,30 @@ class Guardrails(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Symlink/outside'):
                 check.project_files(self.root)
 
+    def test_unauthorized_production_dependency_fails(self):
+        gradle = self.write(
+            'android/app/build.gradle.kts',
+            'dependencies {\n    implementation("com.evil:lib:1.0")\n}\n',
+        )
+        with self.assertRaisesRegex(ValueError, 'unauthorized production dependency'):
+            check.check_production_dependencies(self.root)
+
+    def test_fallback_migration_api_fails(self):
+        kt = self.write(
+            'android/app/src/main/java/Demo.kt',
+            'fun x() { fallbackToDestructiveMigration() }\n',
+        )
+        with self.assertRaisesRegex(ValueError, 'fallbackToDestructiveMigration'):
+            check.check_database_redlines(self.root)
+
+    def test_new_oversized_file_fails_without_baseline_entry(self):
+        metrics = {
+            'android/app/src/main/java/Big.kt': {'lines': 701, 'empty_catch': 0, 'legacy_terms': 0},
+        }
+        stored = {'file_line_limits': {}, 'empty_catch_by_file': {}, 'legacy_terms_by_file': {}}
+        errors = check.check_ratchet_metrics(self.root, metrics, stored)
+        self.assertTrue(any('701 lines exceeds new-file cap' in item for item in errors))
+
     def test_missing_offline_distribution_cannot_pass(self):
         for name in ['jdk/bin/java', 'jdk/bin/javac', 'sdk/platforms/android-35/android.jar']:
             self.write(name, 'synthetic')
@@ -127,6 +153,75 @@ class Guardrails(unittest.TestCase):
         self.assertTrue(all(s['status'] == 'not_run' for s in summary['steps'][2:]))
         # This synthetic isolated directory contains only a.md; clean the fixture.
         shutil.rmtree(summary['isolated_directory'])
+
+    def test_delivery_blocks_when_gradle_fails(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command and command[0].endswith('gradlew'):
+                return subprocess.CompletedProcess(command, 1)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(delivery, 'resolve_java_home', return_value=Path('/tmp/synthetic-jdk21')):
+            with patch('delivery.subprocess.run', side_effect=fake_run):
+                self.assertEqual(delivery.deliver(offline=True, quick_only=False, runtime=False), 1)
+        joined = [' '.join(c) for c in calls]
+        self.assertFalse(any('migration019' in cmd for cmd in joined))
+
+    def test_quick_only_does_not_run_regressions(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch('delivery.subprocess.run', side_effect=fake_run):
+            delivery.deliver(offline=False, quick_only=True, runtime=False)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('quick', calls[0])
+
+    def test_runtime_failure_keeps_deterministic_pass(self):
+        def fake_run(command, **kwargs):
+            return subprocess.CompletedProcess(command, int(command[-2:] == ['verify', 'core']))
+
+        output = io.StringIO()
+        with (
+            contextlib.redirect_stdout(output),
+            patch.object(delivery, 'resolve_java_home', return_value=self.root),
+            patch('delivery.subprocess.run', side_effect=fake_run),
+        ):
+            self.assertEqual(delivery.deliver(offline=True, quick_only=False, runtime=True), 1)
+        self.assertIn('DELIVERY: PASS (deterministic only)', output.getvalue())
+        self.assertIn('RUNTIME: FAIL', output.getvalue())
+
+    def test_runtime_wrapper_forwards_subcommand(self):
+        result = subprocess.run(
+            ['bash', 'tools/dev_verify.sh', 'runtime', 'observe', 'logcat', '--help'],
+            cwd=delivery.ROOT, capture_output=True, text=True, check=True,
+        )
+        self.assertIn('--output', result.stdout)
+
+    def test_runtime_logcat_uses_requested_output(self):
+        output = self.root / 'logcat.txt'
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(android_runtime, 'resolve_sdk', return_value=self.root),
+            patch.object(android_runtime, 'connect_session') as connect,
+        ):
+            self.assertEqual(android_runtime.main(['observe', 'logcat', '--output', str(output)]), 0)
+        self.assertEqual(
+            connect.return_value.method_calls,
+            [call.verify_smoke_identity(), call.logcat_dump(output)],
+        )
+
+    def test_offline_device_is_not_smoke_serial(self):
+        with patch.object(android_runtime, 'adb_devices', return_value={'10.0.0.5:5555': 'offline'}):
+            self.assertIsNone(android_runtime.pick_smoke_serial(Path('/tmp/synthetic-adb'), android_runtime.DEFAULT_AVD))
+
+    def test_runtime_refuses_non_bugusmoke_avd_name(self):
+        with self.assertRaises(android_runtime.AndroidRuntimeError):
+            android_runtime.ensure_avd(Path('/tmp/synthetic-sdk'), 'DshPhone34')
 
 
 if __name__ == '__main__':

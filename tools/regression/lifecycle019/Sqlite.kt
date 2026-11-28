@@ -8,7 +8,8 @@ interface SupportSQLiteDatabase {
     fun insert(table: String, conflict: Int, values: ContentValues): Long
     fun compileStatement(sql: String): SupportSQLiteStatement
 }
-interface SupportSQLiteStatement {
+interface SupportSQLiteStatement : java.io.Closeable {
+    override fun close() {}
     fun clearBindings()
     fun bindString(index: Int, value: String)
     fun bindLong(index: Int, value: Long)

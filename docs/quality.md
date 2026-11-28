@@ -16,11 +16,11 @@ quick 检查文档链接/锚点、变更文档空白、Git 工作差异和暂存
 
 报告写 `.engineering/reports/<时间>/summary.json`、inputs.json 和逐项日志，包含起始提交、工作文件哈希、隔离路径、命令、退出码和时间。文件已修改但未提交时，以 inputs.json 为准确执行输入，不能只引用 HEAD。机器状态 passed/failed/not_run/blocked 分别对应通过/失败/未执行/环境受阻，非全部通过返回非零。环境前置受阻同样返回非零；quick 失败时直接报告，不创建完整基线报告。
 
-baseline 需要已有 JDK 21、SDK 35 / Build Tools 35.0.1、Gradle 8.9 离线分发及 ~/.gradle 缓存。当前默认使用既有 Mac 路径，可用 JAVA_HOME/ANDROID_HOME 指定已有工具；历史 runner 不支持其他 Gradle 缓存位置，入口会明确受阻。运行时可能需要工具权限写缓存锁；这不是允许安装新依赖。
+baseline 需要已有 JDK 21、SDK 35 / Build Tools 35.0.1、Gradle 8.9 离线分发及依赖缓存。用 `JAVA_HOME`、`ANDROID_HOME`（或 `ANDROID_SDK_ROOT`）、`GRADLE_USER_HOME` 指定已有工具和缓存；默认值沿用本机路径。运行时可能需要权限写缓存锁，不会下载新依赖。报告保存主包、测试包 SHA-256，并将同源生成的当前 schema 与项目最新导出逐字节比较。同一台机器更换 Gradle 缓存只证明该缓存配置可复跑。
 
 ## 文档验证
 
-检查新文档的本地链接、文件路径、版本、功能状态、当前/目标架构及命令来源；检查 Markdown 空白。要求执行 `git diff --check`，但当前缺失 Git 元数据，不能将失败或空结果报告为通过；可补充独立的行尾空白检查。未初始化 Git 前，无法提供真实提交差异。
+检查新文档的本地链接、文件路径、版本、功能状态、当前/目标架构及命令来源；检查 Markdown 空白。有Git元数据时执行 `git diff --check` 并核对实际差异；缺少Git元数据时才补充独立的行尾空白检查，如实记录无法提供提交差异，不把失败或空结果报告为通过。
 
 无 Git 时先保留拟改文档的前副本，再比较本轮差异；核对所有本地链接存在、标题锚点有效、变更文档无行尾空白且以换行结束。对保护范围内源码和资产比较前后 SHA-256。临时副本用于检查本轮修改，不能替代长期版本历史或用户数据备份。
 
@@ -55,7 +55,7 @@ baseline 需要已有 JDK 21、SDK 35 / Build Tools 35.0.1、Gradle 8.9 离线�
 ./gradlew --offline :app:assembleDebug :app:lintDebug
 ```
 
-离线缓存缺失时会失败，不代表可自动安装依赖。输出路径 `android/app/build/outputs/apk/debug/app-debug.apk`。不存在已确认的正式发布/签名流水线。未发现独立类型检查、ktlint、Detekt、常规 src/test 或 src/androidTest 测试源；不得编造对应命令。
+离线缓存缺失时会失败，不代表可自动安装依赖。输出路径 `android/app/build/outputs/apk/debug/app-debug.apk`。不存在已确认的正式发布/签名流水线。Kotlin/Java 编译负责类型检查，目前也有 JVM 与 Android 框架测试源。
 
 ## 既有回归入口
 
@@ -76,7 +76,7 @@ R02 已实际复现 `test_room_migration_v6.py` 的重复列失败，修复重�
 
 ## 自动化与版本保护的实施边界
 
-当前已有本地 Git 基线、保护归档恢复验证、统一检查入口和既有回归；没有远端 CI、依赖锁定/校验或独立历史 schema 导出。实施范围见 [R01—R04](exec-plans/000-project-reboot.md)。没有引入新依赖、格式化框架或工具链升级；远端和 CI 待平台明确后复用本地入口。
+当前已有本地 Git 基线、保护归档恢复验证、统一检查入口、既有回归和当前 Room schema 导出。历史 schema 使用可追溯的合成起点，原始导出仍不齐。没有远端 CI、依赖锁定或依赖归档；远端和 CI 待平台与权限明确后复用本地入口。
 
 ## 必须补齐的验收
 
@@ -96,3 +96,55 @@ R02 已实际复现 `test_room_migration_v6.py` 的重复列失败，修复重�
 本轮 Android 15 / 4 KB 与 Android 17 / 16 KB 实际运行均通过；基线 `.engineering/reports/20261107-123141-568382/summary.json`、设备报告 `.engineering/reports/startup35-final/summary.json` 和 `.engineering/reports/startup17-final/summary.json`。原包和重建包哈希相同，用户真机闪退未复现，不能据此称已修复；OPPO、真实旧库、IME、在线与全部历史升级链仍未确认。
 
 后续 USB 真机日志已将启动故障定位到旧临时草稿悬空 folderId。修复仅限 SQL 8→9 读取，新增原包失败/修复通过的 Android 17 及 JDBC 负例，完整基线 `.engineering/reports/20261107-125956-652818/summary.json` 通过；Android 15/17 `startup35-dangling-fixed` / `startup17-dangling-fixed` 通过。用户明确批准后，备份并校验现有 APK/数据库/附件，再在 OPPO Android 17 覆盖修复包，进程、前台 Activity 和新增异常检查通过。该后续证据取代前段“真机根因未确认”的历史状态，不取代用户实际内容和完整体验验收。详见 [启动修复任务](exec-plans/T-20261107-v040-startup-crash.md)。
+
+## v0.5.0 订阅连接验证补充
+
+baseline 构建增加 `:app:assembleDebugAndroidTest`，编译自定义 Android 框架 Instrumentation 测试包，无新增 JUnit 或其他依赖。该测试包只用于专用合成 AVD，不随用户主 APK 打包，也不安装到真实手机；框架运行器和外部脚本同时限制虚拟设备/专用 AVD 名称，并拒绝已有账号凭据。
+
+network021 现在调用 `tools/regression/chatgpt/run.sh`：实际临时 RSA 签名、授权回调/PKCE/state/nonce、账号隔离/模型目录、令牌刷新并发与取消、退出/存储失败、官方主机和 Responses 终态等均用合成 fixture，不发真实模型请求。Android 运行检查另用 `tools/regression/chatgpt/android_callback.py`：生产 loopback、Android JCA 和真实 EncryptedSharedPreferences 隔离，测试后清除合成凭据。完整命令和限制见 [回归说明](../tools/regression/README.md)。真实浏览器登录、套餐资格及在线推理不能用这些结果替代。
+
+## 创作工作区候选检查增量
+
+schema10候选新增实际9→10 additive SQL与旧记录保留回归；8→10包含目录转换的Android合成升级仍单独运行。editor018增加列表/配对/IME组合透传、长ASCII串显示断行的UTF16往返映射；lifecycle019增加附件版本/副本引用、知识库scope/排除/固定快照及记忆启用隔离；network021增加目录能力、真实档位/预算编码、记忆到请求、reference不提升system及发送范围覆盖。
+
+同源Android框架测试可用 `android_callback.py --workspace-data`：只在BuguSmoke虚拟设备上运行临时in-memory Room、私有合成文件与FileProvider，检查复制导入、便携ZIP、备份恢复后的附件/历史及源文件不变。测试临时根与源/输出均由测试创建并精确清理，不在真实应用或手机执行。`android_startup.py --creation-home --expected-schema 10` 启用新首页断言，历史调用默认仍schema9/资料库入口。版本和结果见创作任务，不引用旧报告冒充最终验证。
+
+## v0.6.2 合成设备增量
+
+`android_callback.py --refinement-ui` 在既有 BuguSmoke AVD 双重身份检查后运行原生全文输入测试，覆盖全局/反向选区、真实触点与跨段手柄、组合协议、配对/列表续项和撤销；不能代替真实中文IME候选验收。`android_startup.py --refinement-home --expected-schema 10` 检查新版首页，旧版本分支断言保留。`tools/regression/refinement_ui.py --seed-synthetic` 仅接收 BuguSmokeV062 专用AVD与模拟器序列号，构造固定v062资料检查保存/标签/选择器取消、双向页面/工具手势、文件夹搜索与聊天键盘；不发送推理。输入文件哈希、设备报告、截图、限制及允许下载的隔离工具来源见 [v0.6.2任务](exec-plans/T-20261108-v062-implementation.md)。
+
+## v0.6.3 编辑器检查
+
+在既有隔离设备入口运行 `android_callback.py --attachment-editor candidate`，检查窄屏原生附件块、同名文件点击、相邻文字光标、旧引用、缺失附件、长图和中文组合协议。`--attachment-editor baseline` 用同一合成输入核对归档 v0.6.2 的活动行附件行为。`--workspace-data` 同时检查过期、取消和元数据写入失败的副本清理。
+
+`tools/regression/attachment_editor_ui.py` 仅针对已核验的 BuguSmoke 合成 AVD。使用 `--adb`、`--serial`、`--avd`、`--report`，检查手动历史、保存失败、窄屏滚动和系统选择器，保存报告、XML 与截图。真实中文输入法的候选行为须单独验收。参见 [v0.6.3 实施任务](exec-plans/T-20261109-v063-implementation.md)。
+
+
+## Android 真机反馈首批检查
+
+`network021` 增加订阅纯文本、实际引用范围和切换目标的判定用例，`lifecycle019` 验证同项目移动和图片版本复制，`editor018` 验证逐次缩放、撤销、纯图标题和导出。合成设备用 `android_callback.py --attachment-editor candidate` 检查原生触摸与取消，`--workspace-data` 检查便携 ZIP 与业务备份，`attachment_editor_ui.py --feedback` 检查页面、主题、移动重试及图片导入。设备与线上验收边界见 [实施任务](exec-plans/T-20261109-android-feedback-implementation.md)。
+
+
+## Android 真机反馈 P4–P7 检查
+
+`migration019` 加入 10→11 实际 SQL 对照及旧消息保留。lifecycle019 覆盖会话设置、写入归属、提醒工作日与夏令时、旧 ZIP 和 schema 11 往返。network021 覆盖 Kimi 两轮协议、MiMo 可空工具字段、终态、生成快照及参数范围。
+
+合成 Android 设备用 `android_callback.py --background-features --synthetic-tls <临时测试证书>` 验证本机 HTTPS SSE、前台服务、后台持久化和系统精确通知。只在核验的 `BuguSmoke` AVD 内申请测试权限。真机、真实账号、在线推理和分发仍按 [P4–P7 实施任务](exec-plans/T-20261109-android-feedback-p4-p7.md) 的验收边界执行。
+
+### 质量整改验证边界
+
+新增附件容量、归属与保全回归纳入既有 lifecycle019 和 Android `--workspace-data`；不另建测试框架。完整 baseline 必须重新运行，测试数据只在隔离库/目录及 BuguSmoke AVD。引用原 32 项矩阵和全量执行文档的细分条件，自动化成功不覆盖未执行的真实导航、通知、旋转、进程重开和外部验收。最新报告与首次失败见 [实施记录](exec-plans/T-20261116-quality-closure-implementation.md)。
+
+`lifecycle019` 运行从当前表和生产迁移推导的合成 1—10 起点，逐个升级到 11；历史原始库和逐版本 Android Room 升级需单独验证。`quality_closure_ui.py` 在专用合成 AVD 上检查来源链、旋转/Activity 重建、协作抽屉、归档、未发送草稿与手动版本故障重试。`--background-features` 使用专用环回证书核对拒绝不受信任的证书和不匹配的主机名，并验证前后台发送与两类通知的实际点按。运行条件和用法见 [回归入口](../tools/regression/README.md)。
+
+`android_callback.py --editor-collaboration --synthetic-tls <临时测试证书>` 使用同一合成环回服务，覆盖抽屉、上下文范围、回复写入、撤销和独立对话存笔记。UTF-16 选区运算及独立对话草稿保护分别由 `editor018` 和 `lifecycle019` 补充。
+
+第二阶段使用现有 migration019、lifecycle019 和合成设备 `--editor-collaboration` 入口，覆盖 11→12 升级、会话绑定和重开、备份恢复及目录搜索过滤。证据见 [实施记录](exec-plans/T-20261119-note-collaboration-binding.md)。
+
+## v0.7.0 门禁
+
+完整基线运行 `./gradlew --offline testDebugUnitTest assembleDebug` 及 Lint、测试包和既有回归。四组 JVM 测试覆盖帧去重与网格、补全窗口与脏检查、算式/日期边界、Room 12→13 保留旧记录。现有协议模拟加入三协议短请求、取消及 JSON 围栏；持久化回归加入混沌分流、转正和预览备份。合成设备入口为 [chaos_v070.py](../tools/regression/chaos_v070.py)。验收结果见 [实施记录](exec-plans/T-20261119-delta-v070.md)。
+
+## v0.7.1 混沌修复门禁
+
+JVM 增加分享 URL 与 HTML 元数据、环回重定向及 GZIP、有链接与短念头分流、主模型回退与失败详情、生产 Room 13→14 迁移。持久化回归覆盖失败及跳过状态的 ZIP 往返、转正时的协作归属和延后完成的媒体复制。见 [v0.7.1 修复记录](exec-plans/T-20261120-delta-v071.md)。

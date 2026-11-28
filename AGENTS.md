@@ -1,17 +1,41 @@
-# 布谷笔记工程协作
+# 素笺工程规范
 
-目标：在保留现有笔记、对话、项目和本地数据兼容性的基础上，建立可验证、可长期维护的工程。
+## 1. 项目定位与技术底座
 
-- 先读 [当前状态](docs/current-state.md)、[架构](ARCHITECTURE.md)、[产品边界](docs/product.md)。资产见 [清单](docs/assets.md)，验证见 [质量说明](docs/quality.md)，后续工作见 [重启计划](docs/exec-plans/000-project-reboot.md)，实际决策见 [ADR 索引](docs/decisions/README.md)。
-- 每次会话按 [开发与交接规则](docs/workflow.md) 开工、验证和交接；先看 [任务索引](docs/exec-plans/README.md)，认领明确范围后再编辑。项目文件必须足以让新会话接手，不把聊天记录当唯一依据。
-- 用户于 2026-11-06 明确开启工程基础实施阶段：允许文档、资产保护、本地版本管理、必要检查工具及测试修复；该授权本身不包含新功能、业务行为、依赖或架构变更。构建和回归仅用隔离副本、现有离线依赖与合成测试数据，不启动真实应用、不迁移真实数据。产品开发仍须用户明确开启。
-- 2026-11-07 用户要求按版本开发文档开始开发，已针对 [v0.3.0 多厂商 API 版本](docs/exec-plans/T-20261107-v31-implementation.md) 开启产品开发；此前工程基础阶段限制仍适用于其他未授权产品工作。按该任务的依赖和验收执行；设备安装、真实凭据、付费在线测试、公开发布及真实数据操作不因此获准。
-- 不把历史方案、演示或发布记录当作当前验证结果；无证据的状态写「未确认」。不擅自换栈或引入架构模式。
-- 保护应用身份、数据库迁移、备份格式、附件及品牌原图；不读取或输出真实密钥。应用启动有回收站清理，恢复备份会替换数据，验证应使用隔离副本和测试数据。
-- 文档修改检查相对链接、状态与版本一致性，执行 `git diff --check`；无 Git 元数据时如实报告并补做文档空白检查。代码阶段的既有命令及限制统一查阅质量说明。
-- 日常先运行 `python3 tools/check.py quick`；首次基线、检查工具或回归体系变化执行 `python3 tools/check.py baseline`，结果与跳过项写入任务。命令、环境与限制以质量说明为准，不把本机通过扩展为设备或在线通过。
-- 本次工程基础任务已授权建立本地 Git 仓库与可恢复提交基线；保留未知的原历史来源，不伪造远端。其他任务未授权时不自动初始化、提交或切换分支；不自动推送、发布或修改全局 Git 配置。
-- 开工保留磁盘上已有修改；遇到他人修改、任务范围重叠或来源不明的差异，先核对，不用覆盖、重置、清理或暂存来消除差异。无 Git 时记录「未确认」，不把全部文件判为新建文件。
-- 同一工作目录同一时刻只安排一个写入会话；其他会话只读或在经授权的隔离工作副本工作。任务记录不是自动锁；无法确认是否有人写入时先停下重叠编辑。集成由明确的一个会话负责，合并后重新验证。
-- 文档中的历史授权和未来计划不是本次授权。用户明确开启后，只推进所授权范围；涉及真实数据替换、应用身份/升级签名、备份兼容或设计原件损坏风险时，先完成可审查方案和回退准备，再请求批准。
-- Codex 负责环境核对、命令、文件修改、版本操作及技术验证，不把终端操作交给用户。用户负责产品取舍、体验和最终验收；每次结束用普通中文说明完成内容、实际验证、已有功能影响及待决定事项。
+- 素笺是本地优先的原生 Android 笔记、对话与项目工作区。生产应用位于 `android/`（`com.dspro.android`）；`prototype/` 为独立 Web 演示。
+- 工具链：Gradle 8.9、AGP 8.7.3、Kotlin/Compose 2.0.21、KSP 2.0.21-1.0.28；JDK 21 构建，Java/Kotlin 17，minSdk 26，compileSdk/targetSdk 35。
+- 栈：Jetpack Compose、Material 3、Room 2.6.1、Coroutines/Flow、原生 Android SDK；数据库 `dsh_notes.db`，schema 以仓库导出为准。
+- 禁止未经授权的新增重型第三方依赖；功能地图见 [ARCHITECTURE.md](ARCHITECTURE.md#feature-map)。
+
+## 2. 核心架构地图
+
+路径相对于 `android/app/src/main/java/com/dspro/android/`。
+
+| 职责 | 入口 |
+| --- | --- |
+| 应用编排 | `AppContainer.kt`、`ui/DshApp.kt` |
+| 本地数据 | `data/notes/`（Room、迁移、附件、业务 ZIP） |
+| AI 连接 | `data/UnifiedAiConnection.kt`、`DeepSeekClient.kt`、`data/chatgpt/` |
+| 黑洞与捕获 | `ai/ChaosEngineService.kt`、`data/notes/BlackHoleCapture.kt`、`media/VideoDistiller.kt` |
+| 编辑器 | `ui/notes/NoteEditorScreen.kt`、`ContinuousNoteEditor.kt`、`LiveMarkdownEditor.kt` |
+
+## 3. 代码与 UI 红线
+
+- Room：保留完整迁移链与 `exportSchema = true`；禁止 `fallbackToDestructiveMigration` 与破坏性重建。
+- 凭据与备份：不追踪 `.engineering/`、密钥库与 `local.properties`；业务 ZIP 排除 API 凭据。
+- 纸张主题在浅/深色下保持语义色对比度；保留原始 Markdown、IME 组合输入、撤销与自动保存。
+- WebView 生命周期在主线程；网络与媒体解码在后台并按生命周期取消。
+- 快脑与提纯请求须用户授权，遵守既有 Token/图像预算（见历史任务与 `docs/quality.md`）。
+- **禁止借口型注释**：不用注释为绕过架构或临时 workaround 辩护；修根因或改 API。
+- **改新轨必拔旧轨**：同一波次清理被替换的平行实现与临时补丁。
+- **产品命名**：未经明确产品决策，不得擅自替换已确定的用户可见功能名称；`tools/check.py` 的 `LEGACY_UI_TERMS` 用于拦截「案头」等退役用语回流主源码与 `strings.xml`。
+
+## 4. 交付与构建门禁
+
+- 开工阅读 [current-state](docs/current-state.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[product](docs/product.md)、[exec-plans](docs/exec-plans/README.md)、[quality](docs/quality.md)。
+- 开工核对 Git 差异并运行 `python3 tools/check.py quick` 或 `bash tools/dev_verify.sh quick`（含棘轮门禁；不代表完整交付）。
+- **唯一正式交付（本机同源）**：`bash tools/dev_verify.sh check`（离线缓存可用时加 `--offline`），含 JVM 测试、Lint、六项核心回归与导航/UI 契约。隔离副本发布基线：`python3 tools/check.py baseline`。
+- `tools/check_baseline.json` 仅能通过 `python3 tools/check.py quick --ratchet` 向下收紧，禁止自动放宽。
+- 未经授权禁止 reset/clean 全量暂存/提交/推送/改全局 Git 配置。
+- 真机安装与 logcat：`bash tools/dev_verify.sh install` / `logcat dump`（需明确授权）。
+- 用中文说明变更、验证结果、行为影响与待决项；历史记录只作查证。

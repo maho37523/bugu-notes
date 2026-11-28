@@ -22,19 +22,22 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AttachmentEntity::class,
         ChatDraftEntity::class,
         TemporaryChatDraftEntity::class,
+        NoteReminderEntity::class,
+        NoteTranscriptEntity::class,
     ],
-    version = 9,
-    exportSchema = false,
+    version = 16,
+    exportSchema = true,
 )
 abstract class NotesDatabase : RoomDatabase() {
     abstract fun notesDao(): NotesDao
+    abstract fun transcriptDao(): TranscriptDao
     abstract fun projectsDao(): ProjectsDao
     abstract fun chatDao(): ChatDao
     abstract fun memoryDao(): MemoryDao
     abstract fun attachmentDao(): AttachmentDao
 
     companion object {
-        const val SCHEMA_VERSION = 9
+        const val SCHEMA_VERSION = 16
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE notes ADD COLUMN projectId TEXT")
@@ -135,9 +138,88 @@ abstract class NotesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_sessions ADD COLUMN generationSettings TEXT")
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN protocolTarget TEXT")
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN attemptId TEXT")
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN failureReason TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS note_reminders (id TEXT NOT NULL PRIMARY KEY, noteId TEXT NOT NULL, enabled INTEGER NOT NULL, minuteOfDay INTEGER NOT NULL, weekdays INTEGER NOT NULL, date TEXT, text TEXT NOT NULL, revision TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_note_reminders_noteId ON note_reminders(noteId)")
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN knowledgeFolderId TEXT")
+                db.execSQL("ALTER TABLE projects ADD COLUMN knowledgeExcludedIdsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_sessions ADD COLUMN boundNoteId TEXT DEFAULT NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chat_sessions_boundNoteId ON chat_sessions(boundNoteId)")
+                bindLegacyNoteCollaborations(db)
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN isChaosEntry INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE notes ADD COLUMN mediaType TEXT NOT NULL DEFAULT 'TEXT'")
+                db.execSQL("ALTER TABLE notes ADD COLUMN localMediaUri TEXT")
+                db.execSQL("ALTER TABLE notes ADD COLUMN distilledCollagePath TEXT")
+                db.execSQL("ALTER TABLE notes ADD COLUMN summary80 TEXT")
+                db.execSQL("ALTER TABLE notes ADD COLUMN derivedJson TEXT")
+                db.execSQL("ALTER TABLE notes ADD COLUMN contentHash TEXT")
+                db.execSQL("ALTER TABLE notes ADD COLUMN distillStatus TEXT NOT NULL DEFAULT 'NONE'")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN distillError TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN isDeleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE notes SET isDeleted = 1 WHERE deletedAt IS NOT NULL")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `note_transcripts` (
+                        `noteId` TEXT NOT NULL,
+                        `rawText` TEXT NOT NULL,
+                        `segmentsJson` TEXT,
+                        `sourceType` TEXT NOT NULL,
+                        `modelName` TEXT,
+                        `durationMs` INTEGER NOT NULL,
+                        `charCount` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`noteId`),
+                        FOREIGN KEY(`noteId`) REFERENCES `notes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_transcripts_noteId` ON `note_transcripts` (`noteId`)")
+            }
+        }
+
         fun create(context: Context): NotesDatabase =
             Room.databaseBuilder(context, NotesDatabase::class.java, "dsh_notes.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+                    MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+                    MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
+                )
                 .build()
     }
 }

@@ -21,8 +21,27 @@ class ProjectsRepository(private val database: NotesDatabase) {
             createdAt = now,
             updatedAt = now,
         )
-        dao.upsert(project)
-        return project
+        val folderId = UUID.randomUUID().toString()
+        val linked = project.copy(knowledgeFolderId = folderId)
+        database.withTransaction {
+            dao.upsert(linked)
+            database.notesDao().upsertFolder(FolderEntity(folderId, "知识库", projectId = project.id))
+        }
+        return linked
+    }
+
+    suspend fun setKnowledge(projectId: String, folderId: String?, excludedIds: Set<String>) = database.withTransaction {
+        val project = requireNotNull(dao.getProject(projectId)) { "项目不存在" }
+        if (folderId != null) {
+            val folder = requireNotNull(database.notesDao().getFolder(folderId)) { "知识库文件夹不存在" }
+            require(folder.projectId == projectId && folder.archivedAt == null) { "知识库必须是当前项目的有效文件夹" }
+        }
+        excludedIds.forEach { id ->
+            val folder = database.notesDao().getFolder(id)
+            val note = database.notesDao().getNote(id)
+            require(folder?.projectId == projectId || note?.projectId == projectId) { "排除资料不属于当前项目" }
+        }
+        dao.upsert(project.copy(knowledgeFolderId = folderId, knowledgeExcludedIdsJson = JSONArray(excludedIds.toList()).toString(), updatedAt = System.currentTimeMillis()))
     }
 
     suspend fun update(project: ProjectEntity) {

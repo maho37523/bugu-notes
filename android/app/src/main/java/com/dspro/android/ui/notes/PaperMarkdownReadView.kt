@@ -1,0 +1,209 @@
+package com.dspro.android.ui.notes
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import com.dspro.android.ui.Dsh
+import com.dspro.android.ui.EditorMarkdownCodeCard
+import com.dspro.android.ui.codeBlockSurface
+import com.dspro.android.ui.inlineCodeBg
+import com.dspro.android.ui.inlineCodeFg
+import com.dspro.android.ui.subtleBorderColor
+
+internal class BlockReadLineMetrics(
+    val heightPx: Float,
+    private val spanBottomPx: List<Pair<Int, Float>>,
+    private val spanTopPx: List<Pair<Int, Float>>,
+) {
+    fun lineBottomForOffset(charOffset: Int): Float {
+        val hit = spanBottomPx.lastOrNull { it.first <= charOffset }
+        return hit?.second ?: heightPx
+    }
+
+    fun lineTopForOffset(charOffset: Int): Float {
+        val hit = spanTopPx.lastOrNull { it.first <= charOffset }
+        return hit?.second ?: 0f
+    }
+}
+
+@Composable
+internal fun PaperMarkdownReadView(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    onEditAt: (Int) -> Unit,
+    onToggleTask: (lineStartOffset: Int) -> Unit,
+    onLineMetrics: ((BlockReadLineMetrics) -> Unit)? = null,
+    onParagraphAnchorOffsets: ((List<Pair<Int, Float>>) -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val c = Dsh.colors
+    val style = canonicalPaperBodyStyle(
+        MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground),
+    )
+    val renderer = rememberNoteLineRenderer(fenceFadeAlpha = 0.4f)
+    val segments = remember(markdown) { MarkdownSyntaxCore.splitReadSegments(markdown) }
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    var totalHeightPx by remember(markdown) { mutableFloatStateOf(0f) }
+    val spanBottoms = remember(markdown) { mutableListOf<Pair<Int, Float>>() }
+    val spanTops = remember(markdown) { mutableListOf<Pair<Int, Float>>() }
+    val anchorSamples = remember(markdown) { mutableListOf<Pair<Int, Float>>() }
+
+    fun recordSpanTop(startOffset: Int, topPx: Float) {
+        spanTops.removeAll { it.first == startOffset }
+        spanTops += startOffset to topPx
+        spanTops.sortBy { it.first }
+        anchorSamples.removeAll { it.first == startOffset }
+        anchorSamples += startOffset to topPx
+        anchorSamples.sortBy { it.first }
+    }
+
+    fun recordSpanBottom(startOffset: Int, bottomPx: Float) {
+        spanBottoms.removeAll { it.first == startOffset }
+        spanBottoms += startOffset to bottomPx
+        spanBottoms.sortBy { it.first }
+        anchorSamples.removeAll { it.first == startOffset }
+        anchorSamples += startOffset to bottomPx
+        anchorSamples.sortBy { it.first }
+    }
+
+    LaunchedEffect(totalHeightPx, spanBottoms.toList(), spanTops.toList()) {
+        if (onLineMetrics != null) {
+            onLineMetrics(BlockReadLineMetrics(totalHeightPx, spanBottoms.toList(), spanTops.toList()))
+        }
+    }
+    LaunchedEffect(anchorSamples.toList()) {
+        onParagraphAnchorOffsets?.invoke(anchorSamples.toList())
+    }
+
+    Column(modifier.onGloballyPositioned { totalHeightPx = it.size.height.toFloat() }) {
+        segments.forEachIndexed { index, segment ->
+            val prev = segments.getOrNull(index - 1)
+            val gap = when {
+                segment is ReadSegment.TaskItem && prev is ReadSegment.TaskItem -> 2.dp
+                segment is ReadSegment.TaskItem || prev is ReadSegment.TaskItem -> 6.dp
+                else -> 4.dp
+            }
+            if (index > 0) Spacer(Modifier.height(gap))
+            when (segment) {
+                is ReadSegment.TextChunk -> if (segment.text.isEmpty()) Unit else {
+                    var layout by remember(segment.text) { mutableStateOf<TextLayoutResult?>(null) }
+                    val styleKey = remember(style) {
+                        listOf(style.color, style.fontSize, style.fontFamily, style.lineHeight, style.fontWeight)
+                    }
+                    val read = remember(segment.text, renderer, styleKey) {
+                        wrapLongAsciiRuns(renderer.render(segment.text, -1), segment.text)
+                    }
+                    Text(
+                        read.text,
+                        Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                val top = coords.positionInParent().y
+                                recordSpanTop(segment.startOffset, top)
+                                val bottom = top + coords.size.height
+                                val lastLine = layout?.lineCount?.minus(1)?.coerceAtLeast(0) ?: 0
+                                val lineBottom = layout?.let { top + it.getLineBottom(lastLine) } ?: bottom
+                                recordSpanBottom(segment.startOffset + segment.text.length, lineBottom)
+                            }
+                            .pointerInput(segment, markdown) {
+                                detectTapGestures {
+                                    val display = layout?.getOffsetForPosition(it)?.coerceAtLeast(0) ?: 0
+                                    val absolute = segment.startOffset + read.offsetMapping.transformedToOriginal(display)
+                                    onEditAt(absolute)
+                                }
+                            },
+                        style = style,
+                        onTextLayout = { layout = it },
+                    )
+                }
+                is ReadSegment.TaskItem -> TaskReadRow(
+                    segment,
+                    style,
+                    colors,
+                    renderer,
+                    haptic,
+                    onToggleTask,
+                    onEditAt,
+                    ::recordSpanTop,
+                    ::recordSpanBottom,
+                )
+                is ReadSegment.CodeBlock -> {
+                    val bottomPad = with(density) { 4.dp.toPx() }
+                    val editOffset = remember(segment, markdown) {
+                        MarkdownSyntaxCore.codeBlockBodyEditOffset(markdown, segment)
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                val top = coords.positionInParent().y
+                                recordSpanTop(segment.startOffset, top)
+                                recordSpanBottom(segment.endOffset, top + coords.size.height + bottomPad)
+                            },
+                    ) {
+                        EditorMarkdownCodeCard(
+                            segment.language,
+                            segment.code,
+                            onBodyClick = { onEditAt(editOffset) },
+                        )
+                    }
+                }
+                is ReadSegment.Divider -> {
+                    val pad = 8.dp
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = pad)
+                            .clickable { onEditAt(segment.startOffset) }
+                            .onGloballyPositioned { coords ->
+                                val top = coords.positionInParent().y
+                                recordSpanTop(segment.startOffset, top)
+                                recordSpanBottom(segment.startOffset + 1, top + coords.size.height)
+                            },
+                    ) {
+                        HorizontalDivider(thickness = 0.5.dp, color = subtleBorderColor(colors))
+                    }
+                }
+            }
+        }
+    }
+}

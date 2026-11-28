@@ -1,3 +1,6 @@
 <resources>
-    <string name="app_name">布谷笔记</string>
+    <string name="app_name">素笺</string>
+    <string name="notification_generation_running">素笺 · 正在生成</string>
+    <string name="notification_generation_completed">素笺 · 回答完成</string>
+    <string name="notification_reminders">素笺 · 笔记闹钟</string>
 </resources>

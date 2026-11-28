@@ -8,14 +8,14 @@
 
 | 类型 | 实际路径 | 用途与状态 | 保留方式 |
 | --- | --- | --- | --- |
-| 原生品牌原图 | [android/app/src/main/assets/brand/bugu_logo_original.png](../android/app/src/main/assets/brand/bugu_logo_original.png) | 原图；当前品牌输入 | 原样保留，不覆盖；衍生图另存，来源授权待确认 |
-| 原生品牌原图 | [android/app/src/main/assets/brand/bugu_title_original.png](../android/app/src/main/assets/brand/bugu_title_original.png) | 原图；当前品牌输入 | 原样保留，不覆盖；衍生图另存，来源授权待确认 |
-| 原生展示资源 | [android/app/src/main/res/drawable-nodpi/bugu_title.png](../android/app/src/main/res/drawable-nodpi/bugu_title.png) | 标题展示；现存资源 | 保留路径与原图关系，迁移前验证资源引用 |
-| 原生启动图标 | [android/app/src/main/res/mipmap-hdpi/ic_launcher.png](../android/app/src/main/res/mipmap-hdpi/ic_launcher.png) | 各密度启动图标；现存资源 | 成套保留，禁止只迁移单一密度 |
-| 原生启动图标 | [android/app/src/main/res/mipmap-mdpi/ic_launcher.png](../android/app/src/main/res/mipmap-mdpi/ic_launcher.png) | 各密度启动图标；现存资源 | 成套保留，禁止只迁移单一密度 |
-| 原生启动图标 | [android/app/src/main/res/mipmap-xhdpi/ic_launcher.png](../android/app/src/main/res/mipmap-xhdpi/ic_launcher.png) | 各密度启动图标；现存资源 | 成套保留，禁止只迁移单一密度 |
-| 原生启动图标 | [android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png](../android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png) | 各密度启动图标；现存资源 | 成套保留，禁止只迁移单一密度 |
-| 原生启动图标 | [android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png](../android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png) | 各密度启动图标；现存资源 | 成套保留，禁止只迁移单一密度 |
+| 原生品牌原图 | [android/app/src/main/assets/brand/bugu_logo_original.png](../android/app/src/main/assets/brand/bugu_logo_original.png) | 原布谷品牌设计原件 | 原样保留，不覆盖；衍生图另存，来源授权待确认 |
+| 原生品牌原图 | [android/app/src/main/assets/brand/bugu_title_original.png](../android/app/src/main/assets/brand/bugu_title_original.png) | 原布谷品牌设计原件 | 原样保留，不覆盖；衍生图另存，来源授权待确认 |
+| 原生展示资源 | [design/brand-legacy/bugu_title.png](../design/brand-legacy/bugu_title.png) | 原布谷标题展示 | 历史派生资源，按原字节保留 |
+| 原生启动图标 | [design/brand-legacy/launcher-hdpi.png](../design/brand-legacy/launcher-hdpi.png) | 原布谷启动图标 | 全密度历史派生资源，按原字节成套保留 |
+| 原生启动图标 | [design/brand-legacy/launcher-mdpi.png](../design/brand-legacy/launcher-mdpi.png) | 原布谷启动图标 | 全密度历史派生资源，按原字节成套保留 |
+| 原生启动图标 | [design/brand-legacy/launcher-xhdpi.png](../design/brand-legacy/launcher-xhdpi.png) | 原布谷启动图标 | 全密度历史派生资源，按原字节成套保留 |
+| 原生启动图标 | [design/brand-legacy/launcher-xxhdpi.png](../design/brand-legacy/launcher-xxhdpi.png) | 原布谷启动图标 | 全密度历史派生资源，按原字节成套保留 |
+| 原生启动图标 | [design/brand-legacy/launcher-xxxhdpi.png](../design/brand-legacy/launcher-xxxhdpi.png) | 原布谷启动图标 | 全密度历史派生资源，按原字节成套保留 |
 | Web 图片及图标 | [prototype/assets/apple-touch-icon.png](../prototype/assets/apple-touch-icon.png) | 独立演示素材；不等于原生资源 | 保留演示与品牌历史，不自动替换原生资产 |
 | Web 图片及图标 | [prototype/assets/demo-chart.png](../prototype/assets/demo-chart.png) | 独立演示素材；不等于原生资源 | 保留演示与品牌历史，不自动替换原生资产 |
 | Web 图片及图标 | [prototype/assets/icon-192.png](../prototype/assets/icon-192.png) | 独立演示素材；不等于原生资源 | 保留演示与品牌历史，不自动替换原生资产 |
@@ -57,14 +57,16 @@
 | 历史产品/版本文档 | [docs/14-bugu-notes-v0.2.1-plan.md](../docs/14-bugu-notes-v0.2.1-plan.md) | 调研、架构、旧审计、计划与发布记录 | 保留日期/版本，不重写成当前事实；由新入口引用 |
 | 历史产品/版本文档 | [docs/15-bugu-notes-v0.2.1-release.md](../docs/15-bugu-notes-v0.2.1-release.md) | 调研、架构、旧审计、计划与发布记录 | 保留日期/版本，不重写成当前事实；由新入口引用 |
 
+当前 Android 标识使用 [素笺透明 Canvas 徽标](../android/app/src/main/java/com/dspro/android/ui/components/SujianBrandMark.kt)。字体与授权见 [实施记录](exec-plans/T-20261119-sujian-android.md)。
+
 ## 工程、数据与保护边界
 
 | 实际路径 | 用途与状态 | 保留方式 |
 | --- | --- | --- |
-| [android/app/src/main/java/com/dspro/android/ui/Theme.kt](../android/app/src/main/java/com/dspro/android/ui/Theme.kt) | 当前原生浅/深色配色 | 代码内设计 token；本阶段不改，不用旧 Web 配色覆盖 |
+| [android/app/src/main/java/com/dspro/android/ui/Theme.kt](../android/app/src/main/java/com/dspro/android/ui/Theme.kt) | 当前原生浅/深色配色 | Android 主题色板和三套字体映射 |
 | [prototype/styles.css](../prototype/styles.css) | Web token、响应式与动效 | 演示样式原样保留 |
 | [android/app/src/main/java/com/dspro/android/data/notes](../android/app/src/main/java/com/dspro/android/data/notes) | 实体、DAO、Repository、内嵌 1→8 迁移、备份与导入 | 整套保护；详细边界见架构，不单独搬动迁移或备份 |
-| [android/app/src/main/java/com/dspro/android/data/MockData.kt](../android/app/src/main/java/com/dspro/android/data/MockData.kt) | Android 任务/插件等模拟数据 | 保留且明确演示身份，不当真实用户数据 |
+| （已移除）原 `data/MockData.kt` | 历史 Android 演示种子 | 源码已删除；演示数据仅在 `prototype/` 保留 |
 | [prototype/app.js](../prototype/app.js) | Web 状态、种子数据及模拟交互 | 保留独立原型边界 |
 | [tools/regression](../tools/regression) | 编辑器、生命周期、网络及历史回归，含测试替身与数据 | 保留当前和历史套件；不因版本目录旧而删除 |
 | [android/tools/regression](../android/tools/regression) | ZIP 与迁移补充回归 | 保留；迁移脚本兼容风险见质量说明 |
@@ -93,3 +95,13 @@
 - 检查范围内未发现真实数据库文件、正式签名文件、独立设计源文件或后端部署配置；它们是否存在于其他位置未确认。
 - v0.2.1 APK 校验及签名历史记录引用 [发布记录](15-bugu-notes-v0.2.1-release.md)，当前核对程度见 [current-state](current-state.md)。
 - 工程新文档入口见 [AGENTS](../AGENTS.md)、[架构](../ARCHITECTURE.md)、[产品](product.md)、[质量](quality.md)、[决策](decisions/README.md)、[执行计划](exec-plans/000-project-reboot.md)。
+
+## v0.5.0 官方登录按钮资产
+
+新增 [OpenAI 官方白色 ChatGPT SVG](../design/vendor/openai/chatgpt-logo-white.svg)，原件不改，来源及使用范围见 [SOURCE](../design/vendor/openai/SOURCE.md)。SHA-256 `568ce2e8701934856aaafc0ed1c3d0300f6c2ff384d0ae743dd1dea08570e12c`。对应 [Android vector](../android/app/src/main/res/drawable/ic_chatgpt_sign_in.xml) 保留 21×21 viewport 和同一路径，只用于官方登录按钮；原有 25 项布谷品牌/设计资产未变。第三方标志不按项目 MIT 重新授权。
+
+## 2026-11-07 用户暗色素材
+
+新增标题及 Logo 的原件副本、来源与用途见 [暗色品牌来源](../design/brand-dark/SOURCE.md)。桌面原图和原有25项保护资产不变；应用仅在暗色模式切换标题/设置品牌图，不更改启动器图标或应用身份。实际视觉证据见 [创作任务](exec-plans/T-20261107-creation-workspace.md)。
+
+Android 真机反馈首批的侧栏在深浅主题都使用现有浅色标题图及同尺寸浅底。旧暗色标题资源和设计原件保留。参见 [首批实施任务](exec-plans/T-20261109-android-feedback-implementation.md)。

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dspro.android.DsApplication
 import com.dspro.android.data.notes.FolderEntity
+import com.dspro.android.data.notes.LibraryNoteRow
 import com.dspro.android.data.notes.NoteEntity
 import com.dspro.android.data.notes.TagEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -57,6 +58,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     val currentFolder: StateFlow<String?> = folderFilter
     val currentTag: StateFlow<String?> = tagFilter
     val currentProject: StateFlow<String?> = projectFilter
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val libraryNoteRows: StateFlow<List<LibraryNoteRow>> = projectFilter
+        .flatMapLatest { projectId -> repository.observeLibraryNoteRows(projectId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val pickerItems: StateFlow<List<NoteListItem>> = combine(repository.notes, folders, allTags, repository.noteTags, projectFilter) { notes, folderRows, tagRows, refs, projectId ->
@@ -179,7 +185,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteNote(id: String) {
-        viewModelScope.launch { repository.deleteNote(id) }
+        viewModelScope.launch { repository.moveNoteToTrash(id) }
     }
 
     fun togglePin(note: NoteEntity) {

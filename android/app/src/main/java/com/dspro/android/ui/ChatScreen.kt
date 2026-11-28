@@ -1,6 +1,5 @@
 package com.dspro.android.ui
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,19 +7,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
@@ -38,69 +42,219 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role as SemanticRole
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import com.dspro.android.data.ThinkingEffort
+import androidx.compose.ui.text.style.TextAlign
+import com.dspro.android.data.notes.ContextSnapshotService
+import com.dspro.android.background.GenerationToolStatus
+import com.dspro.android.data.notes.WorkspaceAction
+import com.dspro.android.data.notes.WorkspaceActionTrace
+import com.dspro.android.ui.notes.NoteCollaborationEdit
+import com.dspro.android.ui.notes.NoteCollaborationCapture
+import kotlinx.coroutines.launch
 import com.dspro.android.data.ChatMessage
 import com.dspro.android.data.MsgStatus
 import com.dspro.android.data.Role
 
 private const val MAX_QUOTE_LENGTH = 4000
 
-enum class ChatAction { Copy, Regenerate, Share, Speak, Like, Dislike, SaveNote, Remember }
+enum class ChatAction { Copy, Regenerate, Share, Speak, Like, Dislike, SaveNote, AppendNote, AppendContextNote, Remember }
+
+internal class EditorReplyActions(
+    val hasSelection: Boolean,
+    val onApply: (NoteCollaborationEdit, String) -> Unit,
+)
 
 @Composable
-fun ChatScaffold(
+internal fun NoteCollaborationChat(
+    captured: NoteCollaborationCapture,
     sessionId: Long,
+    messages: List<ChatMessage>,
+    input: String,
+    onInputChange: (String) -> Unit,
+    streaming: Boolean,
+    busy: Boolean,
+    provider: String,
+    modelLabel: String,
+    apiConfigured: Boolean,
+    onConfigure: () -> Unit,
+    onOpenModelPicker: () -> Unit,
+    onNewTopic: () -> Unit,
+    onSend: (Boolean) -> Unit,
+    onStop: () -> Unit,
+    onSources: (ChatMessage) -> Unit,
+    onCopy: (String) -> Unit,
+    onReasoningToggle: (Long) -> Unit,
+    onApply: (NoteCollaborationEdit, String, Boolean) -> Unit,
+) {
+    var useSelection by remember(captured) { mutableStateOf(captured.selection != null) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("AI 协作", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(
+                onClick = { keyboard?.hide(); onOpenModelPicker() },
+                enabled = !busy && !streaming,
+                modifier = Modifier.widthIn(max = 200.dp),
+            ) {
+                Text(modelLabel.ifBlank { "选择模型" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                Icon(Icons.Outlined.ExpandMore, "选择模型", Modifier.size(16.dp))
+            }
+            IconButton(onClick = { keyboard?.hide(); onNewTopic() }, enabled = !busy && sessionId != 0L) {
+                Icon(Icons.Outlined.AddComment, "新开话题", Modifier.size(20.dp))
+            }
+        }
+        ChatConversation(
+            sessionId = sessionId, messages = messages, listState = listState,
+            input = input, onInputChange = onInputChange, isStreaming = streaming, busy = busy,
+            onSend = { onSend(useSelection) }, onStop = onStop,
+            onLatest = { if (messages.isNotEmpty()) scope.launch { listState.animateScrollToItem(messages.lastIndex) } },
+            onOpenSources = onSources, onOpenNote = null,
+            onMessageAction = { msg, action -> if (action == ChatAction.Copy) onCopy(msg.text) },
+            onReasoningToggle = onReasoningToggle,
+            provider = provider, onQuote = {}, apiConfigured = apiConfigured,
+            onConfigureApi = onConfigure,
+            editorActions = EditorReplyActions(useSelection) { action, reply -> onApply(action, reply, useSelection) },
+            editorContext = {
+                val text = if (useSelection) requireNotNull(captured.excerpt) else captured.fullText
+                val count = remember(text) { text.codePointCount(0, text.length) }
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PaperMetaChip(
+                        text = if (useSelection) "✂️ 已锁定选中片段（${count} 字）" else "📄 已关联当前笔记全文（${count} 字）",
+                        modifier = Modifier.weight(1f, fill = false).padding(vertical = 4.dp),
+                        onClick = if (useSelection && !busy && !streaming) ({ useSelection = false }) else null,
+                    )
+                    if (useSelection) TextButton(
+                        onClick = { useSelection = false },
+                        enabled = !busy && !streaming,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                    ) { Text("📄 改为关联全文", style = MaterialTheme.typography.labelSmall) }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun ChatScaffold(
     title: String,
+    onBack: () -> Unit,
+    backLabel: String,
+    onNewChat: () -> Unit,
+    busy: Boolean,
+    status: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    Column(Modifier.fillMaxSize().background(colors.paperBackground).statusBarsPadding().imePadding()) {
+        Row(
+            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = PaperTokens.ScreenPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = {
+                    focus.clearFocus(force = true)
+                    keyboard?.hide()
+                    onBack()
+                },
+                enabled = !busy,
+                modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onBackground),
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel, Modifier.size(19.dp))
+            }
+            Text(title, Modifier.weight(1f).padding(horizontal = 4.dp).fillMaxWidth(), color = colors.onBackground,
+                style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton(onClick = {
+                focus.clearFocus(force = true)
+                keyboard?.hide()
+                onNewChat()
+            }, enabled = !busy, modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onBackground),
+            ) {
+                Icon(Icons.Outlined.Add, "新建对话", Modifier.size(21.dp))
+            }
+        }
+        PaperDivider()
+        status()
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+    }
+}
+@Composable
+internal fun ChatConversation(
+    sessionId: Long,
     messages: List<ChatMessage>,
     listState: LazyListState,
     input: String,
     onInputChange: (String) -> Unit,
+    toolStatus: GenerationToolStatus? = null,
     isStreaming: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    onLatest: () -> Unit = {},
     onOpenSources: (ChatMessage) -> Unit,
-    onOpenNote: (String) -> Unit,
+    onOpenNote: ((String) -> Unit)?,
+    onOpenNoteId: ((String) -> Unit)? = null,
+    noteCitationAccessible: (String) -> Boolean = { true },
+    contextNoteIdFor: (ChatMessage) -> String? = { null },
     onMessageAction: (ChatMessage, ChatAction) -> Unit,
     onReasoningToggle: (Long) -> Unit,
-    onAttach: () -> Unit,
-    onMore: () -> Unit,
-    model: String,
+    onAddContext: (() -> Unit)? = null,
     provider: String,
-    onModelSelect: (String) -> Unit,
-    effort: ThinkingEffort,
-    onEffortSelect: (ThinkingEffort) -> Unit,
-    attachment: String?,
-    onClearAttachment: () -> Unit,
-    noteTitles: List<String>,
-    onPickNote: () -> Unit,
-    onClearNote: () -> Unit,
-    onRemoveNote: (Int) -> Unit,
-    quotedText: String?,
-    onClearQuote: () -> Unit,
+    attachment: String? = null,
+    onClearAttachment: () -> Unit = {},
+    noteTitles: List<String> = emptyList(),
+    onRemoveNote: (Int) -> Unit = {},
+    quotedText: String? = null,
+    onClearQuote: () -> Unit = {},
     onQuote: (String) -> Unit,
     apiConfigured: Boolean,
     onConfigureApi: () -> Unit,
-    onBack: () -> Unit = {},
     busy: Boolean = false,
+    editorActions: EditorReplyActions? = null,
+    editorContext: @Composable (() -> Unit)? = null,
+    noteScope: @Composable (() -> Unit)? = null,
+    modelLabel: String = "",
+    onOpenModelPicker: (() -> Unit)? = null,
 ) {
     val c = Dsh.colors
+    val keyboard = LocalSoftwareKeyboardController.current
+    val connectionHint = when (provider) {
+        "chatgpt" -> "尚未连接可用的 ChatGPT 订阅账号"
+        "moonshot-cn" -> "尚未选择账号可用的 Kimi 模型"
+        else -> "还没有配置 API Key"
+    }
     var quoteSource by remember(sessionId) { mutableStateOf<String?>(null) }
     quoteSource?.let { source ->
         QuoteSelectionSheet(
@@ -113,81 +267,170 @@ fun ChatScaffold(
         )
     }
     Column(
-        Modifier
-            .fillMaxSize()
-            .background(c.main)
-            .imePadding()
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.paperBackground).paperGrain(c.onSurface),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        SimpleTopBar(title, onBack = onBack, onMenu = null, action = {
-            DshIconButton(Icons.Outlined.MoreHoriz, "对话操作", onMore, size = 44.dp, tint = c.subtle)
-        })
-        if (!apiConfigured) {
-            ApiBanner(onClick = onConfigureApi)
+        if (!apiConfigured && messages.isNotEmpty()) {
+            ApiBanner(onConfigureApi, connectionHint)
         }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.weight(1f).fillMaxWidth().dismissKeyboardOnTap { keyboard?.hide() }, contentAlignment = Alignment.TopCenter) {
             MessageList(
                 messages = messages,
+                toolStatus = toolStatus,
                 listState = listState,
                 onOpenSources = onOpenSources,
                 onOpenNote = onOpenNote,
+                onOpenNoteId = onOpenNoteId,
+                noteCitationAccessible = noteCitationAccessible,
+                contextNoteIdFor = contextNoteIdFor,
                 onMessageAction = onMessageAction,
                 onSelectQuote = { quoteSource = it },
                 onReasoningToggle = onReasoningToggle,
-                modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth(),
+                editorActions = editorActions,
+                busy = busy,
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
             )
+            if (messages.isEmpty() && sessionId == 0L && editorActions == null) {
+                EmptyInspirationChat(
+                    enabled = input.isBlank() && !busy && !isStreaming,
+                    onPrompt = onInputChange,
+                    onConfigure = onConfigureApi.takeUnless { apiConfigured },
+                    modifier = Modifier.align(BiasAlignment(0f, -0.28f)),
+                )
+            } else if (messages.isEmpty() && !apiConfigured) {
+                Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.Lock, null, Modifier.size(21.dp), tint = c.muted)
+                    Spacer(Modifier.height(12.dp))
+                    Text(connectionHint, color = c.muted, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = onConfigureApi) { Text("打开设置") }
+                }
+            }
+            if (listState.canScrollForward) {
+                val colors = MaterialTheme.colorScheme
+                Surface(
+                    onClick = onLatest,
+                    shape = CircleShape,
+                    color = colors.surfaceContainerHigh,
+                    contentColor = colors.onSurface,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = PaperTokens.ScreenPadding, bottom = 8.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(16.dp))
+                        Text("回到最新", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
         }
 
+        editorContext?.invoke()
         Composer(
             input = input,
             onInputChange = onInputChange,
             isStreaming = isStreaming,
             onSend = onSend,
             onStop = onStop,
-            onAttach = onAttach,
-            model = model,
-            provider = provider,
-            onModelSelect = onModelSelect,
-            effort = effort,
-            onEffortSelect = onEffortSelect,
+            onAddContext = onAddContext,
             attachment = attachment,
             onClearAttachment = onClearAttachment,
             noteTitles = noteTitles,
-            onPickNote = onPickNote,
-            onClearNote = onClearNote,
             onRemoveNote = onRemoveNote,
             quotedText = quotedText,
             onClearQuote = onClearQuote,
-            onConfigureApi = onConfigureApi,
             busy = busy,
+            embedded = editorActions != null,
+            modelLabel = modelLabel,
+            onOpenModelPicker = onOpenModelPicker,
+            noteScope = noteScope,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EmptyInspirationChat(
+    enabled: Boolean,
+    onPrompt: (String) -> Unit,
+    onConfigure: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.widthIn(max = 440.dp).padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(12.dp))
+        Text("铺开素笺，接住一点灵感", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(14.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            val prompts = listOf(
+                "梳理当前项目笔记" to "帮我梳理当前项目的笔记，提炼共同主题和接下来可以推进的事项。",
+                "头脑风暴结构大纲" to "和我一起头脑风暴，先厘清主题和读者，再搭一份结构大纲。",
+                "自由灵感问答" to "我想聊一个还没成形的想法。请先问我一个问题，帮我把想法说清楚。",
+            )
+            val scheme = MaterialTheme.colorScheme
+            prompts.forEach { (label, prompt) ->
+                Surface(
+                    onClick = { onPrompt(prompt) }, enabled = enabled, shape = PaperTokens.PillShape,
+                    color = scheme.surfaceContainerLow, border = cardBorder(scheme, false),
+                    modifier = Modifier.paperPressable(enabled = enabled),
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp))
+                }
+            }
+        }
+        if (onConfigure != null) TextButton(onClick = onConfigure) { Text("配置模型连接") }
     }
 }
 
 @Composable
 private fun MessageList(
     messages: List<ChatMessage>,
+    toolStatus: GenerationToolStatus?,
     listState: LazyListState,
     onOpenSources: (ChatMessage) -> Unit,
-    onOpenNote: (String) -> Unit,
+    onOpenNote: ((String) -> Unit)?,
+    onOpenNoteId: ((String) -> Unit)?,
+    noteCitationAccessible: (String) -> Boolean,
+    contextNoteIdFor: (ChatMessage) -> String?,
     onMessageAction: (ChatMessage, ChatAction) -> Unit,
     onSelectQuote: (String) -> Unit,
     onReasoningToggle: (Long) -> Unit,
+    editorActions: EditorReplyActions?,
+    busy: Boolean,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = PaperTokens.ScreenPadding, end = PaperTokens.ScreenPadding, top = 18.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        items(messages, key = { it.id }) { msg ->
+        itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
+            val assistantTrace = remember(msg.id, msg.contextSnapshot) { WorkspaceActionTrace.decode(msg.contextSnapshot) }
+            val turnSnapshot = if (msg.role == Role.ASSISTANT) msg.contextSnapshot?.takeIf { assistantTrace.isEmpty() }
+                ?: messages.getOrNull(index - 1)?.takeIf { it.role == Role.USER }?.contextSnapshot else null
             MessageItem(
                 msg = msg,
+                toolStatus = toolStatus?.label?.takeIf { toolStatus.messageId == msg.id },
+                turnSnapshot = turnSnapshot,
+                hasReply = messages.getOrNull(index + 1)?.role == Role.ASSISTANT,
                 onOpenSources = onOpenSources,
                 onOpenNote = onOpenNote,
+                onOpenNoteId = onOpenNoteId,
+                noteCitationAccessible = noteCitationAccessible,
+                contextNoteId = contextNoteIdFor(msg),
                 onMessageAction = onMessageAction,
                 onSelectQuote = onSelectQuote,
                 onReasoningToggle = onReasoningToggle,
+                editorActions = editorActions,
+                busy = busy,
             )
         }
     }
@@ -196,65 +439,60 @@ private fun MessageList(
 @Composable
 private fun MessageItem(
     msg: ChatMessage,
+    toolStatus: String? = null,
+    turnSnapshot: String?,
+    hasReply: Boolean,
     onOpenSources: (ChatMessage) -> Unit,
-    onOpenNote: (String) -> Unit,
+    onOpenNote: ((String) -> Unit)?,
+    onOpenNoteId: ((String) -> Unit)?,
+    noteCitationAccessible: (String) -> Boolean,
+    contextNoteId: String?,
     onMessageAction: (ChatMessage, ChatAction) -> Unit,
     onSelectQuote: (String) -> Unit,
     onReasoningToggle: (Long) -> Unit,
+    editorActions: EditorReplyActions?,
+    busy: Boolean,
 ) {
     val c = Dsh.colors
     if (msg.role == Role.USER) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Column(horizontalAlignment = Alignment.End) {
+            Column(Modifier.fillMaxWidth(0.82f), horizontalAlignment = Alignment.End) {
                 msg.quoteText?.let { quote ->
                     QuoteCard(quote, Modifier.widthIn(max = 320.dp).padding(bottom = 6.dp))
                 }
-                Surface(color = c.userBubble, shape = RoundedCornerShape(16.dp)) {
+                if (msg.text.isNotBlank()) Surface(color = c.userBubble, shape = PaperTokens.ShapeLg) {
                     SelectionContainer {
                         MarkdownText(
                             text = msg.text,
                             color = MaterialTheme.colorScheme.onSurface,
-                            baseSize = 14.sp,
                             onWikiLink = onOpenNote,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                            compact = true,
+                            paragraphBottomPadding = false,
+                            modifier = Modifier.padding(14.dp),
                         )
                     }
                 }
                 msg.attachment?.let { name ->
                     Spacer(Modifier.height(6.dp))
-                    DshPill(
+                    PaperMetaChip(
                         text = name,
                         leading = { Icon(Icons.Outlined.Description, null, Modifier.size(12.dp), tint = c.muted) },
                     )
                 }
-                msg.noteRef?.let { name ->
+                msg.noteRef?.takeIf { editorActions == null }?.let { name ->
                     Spacer(Modifier.height(6.dp))
-                    DshPill(
+                    PaperMetaChip(
                         text = "引用笔记 · $name",
                         leading = { Icon(Icons.Outlined.Description, null, Modifier.size(12.dp), tint = c.muted) },
                     )
                 }
-                msg.contextSnapshot?.let { raw ->
-                    val snapshotInfo = runCatching {
-                        val notes = org.json.JSONObject(raw).optJSONArray("notes") ?: return@runCatching null
-                        val titles = buildList {
-                            for (i in 0 until notes.length()) {
-                                val item = notes.getJSONObject(i)
-                                val source = when (item.optString("source", "note")) { "note" -> "笔记"; else -> item.optString("source", "笔记") }
-                                add("$source · ${item.optString("title")}" + if (item.optBoolean("truncated")) "（部分内容已截断）" else "")
-                            }
-                        }
-                        titles.takeIf { it.isNotEmpty() }
-                    }.getOrNull()
-                    snapshotInfo?.let { labels ->
-                        Spacer(Modifier.height(5.dp))
-                        Text("请求使用的笔记快照：${labels.joinToString("、")}", color = c.subtle, fontSize = 9.5.sp, maxLines = 3)
-                    }
+                if (!hasReply && msg.contextSnapshot != null) {
+                    ReplyContext(msg.contextSnapshot, onOpenNoteId)
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(msg.time, color = c.subtle, fontSize = 10.sp)
-                    if (msg.text.isNotBlank()) {
+                    Text(msg.time, color = c.subtle, style = MaterialTheme.typography.labelSmall)
+                    if (editorActions == null && msg.text.isNotBlank()) {
                         ActionIcon(Icons.Outlined.FormatQuote, "选取引用") { onSelectQuote(msg.text) }
                     }
                 }
@@ -264,47 +502,25 @@ private fun MessageItem(
     }
 
     Column(Modifier.fillMaxWidth()) {
-        if (msg.reasoning != null) {
-            DshPill(
-                text = if (msg.reasoningSeconds > 0) "思考了 ${msg.reasoningSeconds} 秒" else "思考过程",
-                leading = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(12.dp), tint = c.subtle) },
-                trailing = {
-                    Icon(
-                        if (msg.reasoningExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        null,
-                        Modifier.size(13.dp),
-                        tint = c.subtle,
-                    )
-                },
-                onClick = { onReasoningToggle(msg.id) },
-            )
+        if (editorActions == null) Text("✦", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(bottom = 6.dp))
+        if (!msg.reasoning.isNullOrBlank()) {
+            ReplyDisclosure("思考过程", Icons.Outlined.AutoAwesome, msg.reasoningExpanded,
+                onToggle = { onReasoningToggle(msg.id) })
             if (msg.reasoningExpanded) {
-                Row(
-                    Modifier
-                        .padding(top = 8.dp, bottom = 2.dp)
-                        .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-                        .animateContentSize()
-                ) {
-                    Box(
-                        Modifier
-                            .width(2.dp)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(c.hairlineStrong)
-                    )
-                    Spacer(Modifier.width(9.dp))
-                    Text(
-                        msg.reasoning,
-                        color = c.subtle,
-                        fontSize = 11.5.sp,
-                        lineHeight = 18.sp,
-                    )
+                SelectionContainer {
+                    Text(msg.reasoning, color = c.muted, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 8.dp, top = 6.dp, bottom = 6.dp))
                 }
             }
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(6.dp))
+        }
+        if (editorActions == null) {
+            WorkspaceProcessBar(msg.contextSnapshot, toolStatus, onOpenNoteId)
+            ReplyContext(turnSnapshot, onOpenNoteId)
         }
         if (msg.sources.isNotEmpty()) {
-            DshPill(
+            PaperMetaChip(
                 text = "已联网搜索 · ${msg.sources.size} 个真实来源",
                 leading = { Icon(Icons.Outlined.Search, null, Modifier.size(12.dp), tint = c.accent) },
                 trailing = { Icon(Icons.Outlined.ExpandMore, null, Modifier.size(13.dp), tint = c.subtle) },
@@ -314,36 +530,36 @@ private fun MessageItem(
         }
 
         if (msg.searchStatus.isNotBlank() && !msg.searching) {
-            Text(msg.searchStatus, color = c.muted, fontSize = 10.5.sp, modifier = Modifier.padding(bottom = 5.dp))
+            Text(msg.searchStatus, color = c.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 5.dp))
         }
         if (msg.error != null) {
             if (msg.text.isNotEmpty()) {
                 SelectionContainer {
-                    MarkdownText(text = msg.text, color = MaterialTheme.colorScheme.onSurface, onWikiLink = onOpenNote)
+                    AssistantMarkdown(msg.text, onOpenNote, onOpenNoteId, noteCitationAccessible)
                 }
                 Spacer(Modifier.height(6.dp))
             }
             ErrorCard(msg.error)
         } else if (msg.searching) {
-            Text(msg.searchStatus.ifBlank { "正在联网搜索…" }, color = c.muted, fontSize = 11.sp)
-        } else if (msg.status == MsgStatus.THINKING && msg.text.isEmpty()) {
+            Text(msg.searchStatus.ifBlank { "正在联网搜索…" }, color = c.muted, style = MaterialTheme.typography.labelMedium)
+        } else if (msg.status == MsgStatus.THINKING && msg.text.isEmpty() && toolStatus == null) {
             TypingRow()
         } else {
             Row(Modifier.fillMaxWidth()) {
                 SelectionContainer(Modifier.weight(1f)) {
-                    MarkdownText(
-                        text = msg.text,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        onWikiLink = onOpenNote,
-                    )
+                    if (editorActions != null) {
+                        MarkdownText(text = msg.text, onWikiLink = onOpenNote, compact = true)
+                    } else {
+                        AssistantMarkdown(msg.text, onOpenNote, onOpenNoteId, noteCitationAccessible)
+                    }
                 }
                 if (msg.status == MsgStatus.STREAMING) {
-                    Text("▍", color = c.accent, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
+                    Text("▍", color = c.accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
                 }
             }
             if (msg.status == MsgStatus.STOPPED) {
                 Spacer(Modifier.height(6.dp))
-                Text("已停止", color = c.subtle, fontSize = 10.sp)
+                Text("已停止", color = c.subtle, style = MaterialTheme.typography.labelSmall)
             }
         }
 
@@ -355,11 +571,11 @@ private fun MessageItem(
                 Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("来源 ${msg.sources.size}", color = c.subtle, fontSize = 10.5.sp, modifier = Modifier.weight(1f))
+                Text("来源 ${msg.sources.size}", color = c.subtle, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
                 Text(
                     "查看全部",
                     color = c.accent,
-                    fontSize = 10.5.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.clickable { onOpenSources(msg) },
                 )
             }
@@ -371,35 +587,48 @@ private fun MessageItem(
 
         if (msg.memory.isNotEmpty()) {
             Spacer(Modifier.height(9.dp))
-            DshPill(
+            PaperMetaChip(
                 text = "使用了 ${msg.memory.size} 条记忆",
                 leading = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(12.dp), tint = c.subtle) },
             )
         }
 
-        if (msg.status == MsgStatus.DONE || msg.status == MsgStatus.STOPPED) {
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (msg.text.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = { onSelectQuote(msg.text) },
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-                    ) {
-                        Icon(Icons.Outlined.FormatQuote, null, Modifier.size(16.dp), tint = c.accent)
-                        Spacer(Modifier.width(5.dp))
-                        Text("选取引用", color = c.accent, fontSize = 12.sp)
+        val finished = msg.status == MsgStatus.DONE || msg.status == MsgStatus.STOPPED
+        if (editorActions != null) {
+            if (finished && msg.error == null && msg.text.isNotBlank()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { editorActions.onApply(NoteCollaborationEdit.Replace, msg.text) },
+                        contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text(if (editorActions.hasSelection) "替换选中片段" else "替换全文",
+                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
-                    Spacer(Modifier.width(4.dp))
+                    TextButton(onClick = { editorActions.onApply(NoteCollaborationEdit.Insert, msg.text) },
+                        contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text(if (editorActions.hasSelection) "插入到选区后" else "追加到末尾", color = c.muted)
+                    }
                     ActionIcon(Icons.Outlined.ContentCopy, "复制") { onMessageAction(msg, ChatAction.Copy) }
                 }
-                if (msg.status == MsgStatus.DONE) {
-                    ActionIcon(Icons.Outlined.Refresh, "重新生成") { onMessageAction(msg, ChatAction.Regenerate) }
-                    Box {
+            }
+        } else if (finished) {
+            if (msg.text.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                InspirationReplyBar(
+                    partial = msg.status == MsgStatus.STOPPED,
+                    contextNoteId = contextNoteId,
+                    busy = busy,
+                    onCopy = { onMessageAction(msg, ChatAction.Copy) },
+                    onSave = { onMessageAction(msg, ChatAction.SaveNote) },
+                    onAppendContext = contextNoteId?.let { { onMessageAction(msg, ChatAction.AppendContextNote) } },
+                    onAppendExisting = { onMessageAction(msg, ChatAction.AppendNote) },
+                    onRegenerate = if (msg.status == MsgStatus.DONE) ({ onMessageAction(msg, ChatAction.Regenerate) }) else null,
+                    more = {
                         var menuOpen by remember { mutableStateOf(false) }
                         ActionIcon(Icons.Outlined.MoreHoriz, "更多回复操作") { menuOpen = true }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(text = { Text("选取引用") },
+                                leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) },
+                                onClick = { menuOpen = false; onSelectQuote(msg.text) })
                             listOf(
-                                Triple(ChatAction.SaveNote, Icons.Outlined.BookmarkAdd, "保存为笔记"),
                                 Triple(ChatAction.Remember, Icons.Outlined.AutoAwesome, "记住这条"),
                                 Triple(ChatAction.Like, Icons.Outlined.ThumbUp, if (msg.liked == true) "取消有帮助" else "有帮助"),
                                 Triple(ChatAction.Dislike, Icons.Outlined.ThumbDown, if (msg.liked == false) "取消没帮助" else "没帮助"),
@@ -411,11 +640,10 @@ private fun MessageItem(
                                 )
                             }
                         }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
+                    },
+                )
                 if (msg.versionCount > 1) {
-                    Text("${msg.version}/${msg.versionCount}", color = c.subtle, fontSize = 10.sp)
+                    Text("${msg.version}/${msg.versionCount}", color = c.subtle, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -423,20 +651,190 @@ private fun MessageItem(
 }
 
 @Composable
-private fun ErrorCard(message: String) {
-    val c = Dsh.colors
+private fun ReplyDisclosure(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onToggle, shape = CircleShape, color = colors.surfaceContainer) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(icon, null, Modifier.size(13.dp), tint = colors.primary)
+            Text(label, style = MaterialTheme.typography.labelSmall)
+            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                if (expanded) "收起" else "展开", Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun AssistantMarkdown(
+    text: String,
+    onWikiLink: ((String) -> Unit)?,
+    onOpenNoteId: ((String) -> Unit)?,
+    noteCitationAccessible: (String) -> Boolean,
+) {
+    MarkdownText(
+        text = text,
+        onWikiLink = onWikiLink,
+        onNoteCitation = onOpenNoteId,
+        noteCitationAccessible = noteCitationAccessible,
+        compact = true,
+    )
+}
+
+@Composable
+private fun WorkspaceProcessBar(raw: String?, liveStatus: String?, openNote: ((String) -> Unit)?) {
+    val actions = remember(raw) { WorkspaceActionTrace.decode(raw) }
+  if (liveStatus != null) {
+        Text(
+            liveStatus,
+            color = MaterialTheme.colorScheme.paperSecondaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+        return
+    }
+    if (actions.isEmpty()) return
+    val noteCount = remember(actions) { actions.flatMap { it.notes }.distinctBy { it.id }.size }
+    var expanded by remember(raw) { mutableStateOf(false) }
+    val summary = remember(actions, noteCount) {
+        when {
+            actions.size == 1 -> actions.single().label
+            noteCount > 0 -> "已查阅 $noteCount 篇笔记"
+            else -> "已完成 ${actions.size} 步工具操作"
+        }
+    }
+    Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ReplyDisclosure(
+            if (expanded) summary else "$summary · 点击展开",
+            Icons.Outlined.Description,
+            expanded,
+            onToggle = { expanded = !expanded },
+        )
+        if (expanded) {
+            for (action in actions) {
+                WorkspaceProcessStep(action, openNote)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceProcessStep(action: WorkspaceAction, openNote: ((String) -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.padding(start = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(action.label, style = MaterialTheme.typography.labelSmall, color = colors.paperSecondaryText)
+        for (note in action.notes) {
+            if (openNote == null) {
+                Text(note.title, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2)
+            } else {
+                TextButton(onClick = { openNote(note.id) }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
+                    Text(note.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InspirationReplyBar(
+    partial: Boolean,
+    contextNoteId: String?,
+    busy: Boolean,
+    onCopy: () -> Unit,
+    onSave: () -> Unit,
+    onAppendContext: (() -> Unit)?,
+    onAppendExisting: () -> Unit,
+    onRegenerate: (() -> Unit)?,
+    more: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = Color(0xFFFFF0EC),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, Color(0x33D92D20)),
+        shape = PaperTokens.ShapeSm,
+        color = colors.surfaceContainer.copy(alpha = 0.55f),
+        border = BorderStroke(0.5.dp, Dsh.colors.hairline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onSave, enabled = !busy, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("存为新笔记", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            }
+            onAppendContext?.let {
+                TextButton(onClick = it, enabled = !busy, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("追加到当前笔记", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("复制", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(onClick = onAppendExisting, enabled = !busy, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("加入已有", color = colors.onSurfaceVariant.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+            }
+            onRegenerate?.let {
+                TextButton(onClick = it, enabled = !busy, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("重新生成", color = colors.onSurfaceVariant.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (partial) {
+                Text("部分回答", color = colors.onSurfaceVariant.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp))
+            }
+            more()
+        }
+    }
+}
+
+@Composable
+private fun ReplyContext(raw: String?, onOpenNoteId: ((String) -> Unit)?) {
+    val snapshot = remember(raw) {
+        raw?.let { runCatching { ContextSnapshotService.decodeJson(it) }.getOrNull() }
+    } ?: return
+    val excerpt = snapshot.excerptSource
+    if (snapshot.notes.isEmpty() && excerpt == null) return
+    var expanded by remember(raw) { mutableStateOf(false) }
+    val count = snapshot.notes.size
+    Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ReplyDisclosure(if (count == 0) "已引用笔记片段" else "已引用 $count 篇笔记",
+            Icons.Outlined.Description, expanded, onToggle = { expanded = !expanded })
+        if (expanded) {
+            for (note in snapshot.notes) {
+                val suffix = if (note.truncated) " · 已截断" else ""
+                val label = "${note.title} · ${note.folderPath ?: "原笔记"}$suffix"
+                if (onOpenNoteId != null) TextButton(onClick = { onOpenNoteId(note.id) }) { Text(label, maxLines = 2) }
+                else Text(label, style = MaterialTheme.typography.bodySmall)
+            }
+            if (excerpt != null) {
+                val label = "片段来源 · ${excerpt.title}"
+                if (onOpenNoteId != null) TextButton(onClick = { onOpenNoteId(excerpt.noteId) }) { Text(label) }
+                else Text(label, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorCard(message: String) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.errorContainer,
+        contentColor = colors.onErrorContainer,
+        shape = PaperTokens.ShapeSm,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(16.dp), tint = Color(0xFFD92D20))
+            Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(16.dp), tint = colors.error)
             Spacer(Modifier.width(8.dp))
             Column {
-                Text("请求失败", color = Color(0xFFB42318), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                Text(message, color = Color(0xFFB42318).copy(alpha = 0.8f), fontSize = 10.sp, lineHeight = 15.sp)
+                Text("请求失败", style = MaterialTheme.typography.labelLarge)
+                Text(message, style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -451,7 +849,7 @@ private fun TypingRow() {
                 Box(Modifier.size(4.dp).clip(CircleShape).background(c.subtle))
             }
         }
-        Text("正在思考…", color = c.subtle, fontSize = 11.sp)
+        Text("正在思考…", color = c.subtle, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -469,30 +867,32 @@ private fun QuoteSelectionSheet(
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = c.main,
+        shape = PaperTokens.SheetShape,
+        containerColor = c.surfaceContainer,
     ) {
         Column(
             Modifier.align(Alignment.CenterHorizontally)
-                .widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp),
+                .widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding)
+                .padding(bottom = PaperTokens.ScreenPadding),
         ) {
-            Text("选取引用", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("选取引用", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 "长按消息原文并拖动选区手柄，选好后加入输入框。",
-                color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                color = c.muted, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
             )
             Surface(
-                color = c.surface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, c.hairline),
+                color = c.background,
+                shape = PaperTokens.ShapeMd,
                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             ) {
                 BasicTextField(
                     value = value,
                     onValueChange = { value = it },
                     readOnly = true,
-                    textStyle = TextStyle(
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 14.sp, lineHeight = 23.sp,
+                        lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.35f,
                     ),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 320.dp)
                         .padding(14.dp),
@@ -500,7 +900,7 @@ private fun QuoteSelectionSheet(
             }
             if (selected.length > MAX_QUOTE_LENGTH) {
                 Text("最多引用 $MAX_QUOTE_LENGTH 个字符，请缩小选区。", color = MaterialTheme.colorScheme.error,
-                    fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -527,7 +927,7 @@ private fun QuoteCard(text: String, modifier: Modifier = Modifier, onRemove: (()
     var expanded by remember(text) { mutableStateOf(false) }
     Surface(
         color = c.accentSoft,
-        shape = RoundedCornerShape(12.dp),
+        shape = PaperTokens.ShapeSm,
         modifier = modifier,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -539,7 +939,7 @@ private fun QuoteCard(text: String, modifier: Modifier = Modifier, onRemove: (()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.FormatQuote, null, Modifier.size(14.dp), tint = c.accent)
                     Spacer(Modifier.width(5.dp))
-                    Text("引用片段", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("引用片段", color = c.accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.width(4.dp))
                     Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                         null, Modifier.size(13.dp), tint = c.accent)
@@ -547,8 +947,7 @@ private fun QuoteCard(text: String, modifier: Modifier = Modifier, onRemove: (()
                 Text(
                     text = text,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = if (expanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (expanded) Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState()) else Modifier,
@@ -570,189 +969,178 @@ private fun Composer(
     isStreaming: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onAttach: () -> Unit,
-    model: String,
-    provider: String,
-    onModelSelect: (String) -> Unit,
-    effort: ThinkingEffort,
-    onEffortSelect: (ThinkingEffort) -> Unit,
+    onAddContext: (() -> Unit)?,
     attachment: String?,
     onClearAttachment: () -> Unit,
     noteTitles: List<String>,
-    onPickNote: () -> Unit,
-    onClearNote: () -> Unit,
     onRemoveNote: (Int) -> Unit,
     quotedText: String?,
     onClearQuote: () -> Unit,
-    onConfigureApi: () -> Unit,
     busy: Boolean,
+    embedded: Boolean,
+    modelLabel: String,
+    onOpenModelPicker: (() -> Unit)?,
+    noteScope: @Composable (() -> Unit)? = null,
 ) {
     val c = Dsh.colors
+    val scheme = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
-    val modelLabel = when (model) {
-        "deepseek-flash" -> "DeepSeek-V4.1-Flash"
-        "deepseek-v4-pro" -> "DeepSeek-V4-Pro"
-        else -> model
-    }
-    var modelMenu by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Surface(
-            modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
-            color = c.main,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, c.hairlineStrong),
-            shadowElevation = 3.dp,
-        ) {
-            Column(Modifier.padding(9.dp)) {
-                if (attachment != null) {
-                    Row(Modifier.padding(start = 3.dp, bottom = 6.dp)) {
-                        DshPill(
-                            text = attachment,
-                            leading = { Icon(Icons.Outlined.Description, null, Modifier.size(12.dp), tint = c.muted) },
-                            trailing = { Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = c.subtle) },
-                            onClick = if (busy) null else onClearAttachment,
-                        )
-                    }
+    var inputFocused by remember { mutableStateOf(false) }
+    val dockBorder = if (inputFocused) BorderStroke(PaperTokens.FocusBorder, scheme.primary) else cardBorder(scheme, false)
+    val canSend = !busy && (input.isNotBlank() || attachment != null || noteTitles.isNotEmpty() || !quotedText.isNullOrBlank())
+    val inputField: @Composable (Modifier) -> Unit = { modifier ->
+        BasicTextField(
+            value = input,
+            onValueChange = onInputChange,
+            readOnly = busy,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = {
+                if (canSend && !isStreaming) {
+                    keyboard?.hide()
+                    onSend()
                 }
-                if (noteTitles.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 3.dp, bottom = 6.dp)) {
-                        noteTitles.forEachIndexed { index, title ->
-                            DshPill(
-                                text = title,
-                                leading = { Icon(Icons.Outlined.Description, null, Modifier.size(12.dp), tint = c.accent) },
-                                trailing = { Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = c.subtle) },
-                                onClick = if (busy) null else ({ onRemoveNote(index) }),
-                            )
-                        }
-                    }
-                }
-                if (quotedText != null) {
-                    QuoteCard(
-                        text = quotedText,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        onRemove = if (busy) null else onClearQuote,
+            }),
+            maxLines = if (embedded) 3 else 5,
+            modifier = modifier
+                .heightIn(min = 48.dp, max = if (embedded) 88.dp else 142.dp)
+                .onFocusChanged { inputFocused = it.isFocused },
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    if (input.isEmpty()) Text(
+                        if (quotedText.isNullOrBlank()) "发消息" else "围绕引用继续提问…",
+                        color = MaterialTheme.colorScheme.paperSecondaryText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    inner()
                 }
-                BasicTextField(
-                    value = input,
-                    onValueChange = onInputChange,
-                    readOnly = busy,
-                    textStyle = TextStyle(
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp,
-                    ),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        if (!busy && !isStreaming && (input.isNotBlank() || attachment != null || noteTitles.isNotEmpty())) {
-                            keyboard?.hide()
-                            onSend()
-                        }
-                    }),
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp, max = 120.dp),
-                    decorationBox = { inner ->
-                        Box(Modifier.padding(horizontal = 3.dp, vertical = 7.dp)) {
-                            if (input.isEmpty()) {
-                                Text(
-                                    if (quotedText != null) "围绕引用继续提问…" else "发消息，@ 引用笔记",
-                                    color = c.subtle,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Outlined.Add, "添加", Modifier.size(18.dp), tint = c.muted)
+            },
+        )
+    }
+    val sendButton: @Composable () -> Unit = {
+        FilledIconButton(
+            onClick = {
+                if (isStreaming) onStop() else if (canSend) {
+                    keyboard?.hide()
+                    onSend()
+                }
+            },
+            enabled = isStreaming || canSend,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContainerColor = c.chipBg,
+                disabledContentColor = c.subtle,
+            ),
+        ) {
+            Icon(
+                if (isStreaming) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
+                if (isStreaming) "停止" else "发送",
+                Modifier.size(18.dp),
+            )
+        }
+    }
+    Column(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = PaperTokens.ScreenPadding, vertical = PaperTokens.CompactPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (noteScope != null) Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.CenterStart) { noteScope() }
+        Surface(Modifier.fillMaxWidth(), color = scheme.surfaceContainerLow, shape = PaperTokens.ShapeLg, border = dockBorder) {
+        Column {
+            if (attachment != null || noteTitles.isNotEmpty() || !quotedText.isNullOrBlank()) {
+                LazyRow(
+                    Modifier.fillMaxWidth().padding(top = 5.dp).height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (attachment != null) item(key = "attachment") {
+                        ComposerContextPill(attachment, Icons.Outlined.Description, "移除附件", !busy, onClearAttachment)
                     }
-                    IconButton(onClick = onPickNote, enabled = !busy, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Outlined.AlternateEmail, "引用笔记", Modifier.size(17.dp), tint = if (noteTitles.isNotEmpty()) c.accent else c.muted)
+                    itemsIndexed(noteTitles, key = { index, _ -> "note:$index" }) { index, title ->
+                        ComposerContextPill(title, Icons.Outlined.Description, "移除引用笔记", !busy) { onRemoveNote(index) }
                     }
-                    Spacer(Modifier.weight(1f))
-                    Box {
-                        Row(
-                            Modifier.heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !busy) { modelMenu = true }
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(if (provider == "deepseek") "DeepSeek · $modelLabel · ${effort.label}" else "${when (provider) { "openai" -> "OpenAI"; "anthropic" -> "Claude"; "aliyun" -> "阿里云百炼"; else -> "自定义" }} · $modelLabel", color = c.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(12.dp), tint = c.subtle)
-                        }
-                        DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
-                            Text("模型", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
-                            if (provider == "deepseek") listOf(
-                                "deepseek-flash" to "DeepSeek-V4.1-Flash",
-                                "deepseek-v4-pro" to "DeepSeek-V4-Pro",
-                            ).forEach { (id, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(if (model == id) "✓  $label" else label) },
-                                    onClick = { onModelSelect(id) },
-                                )
-                            }
-                            if (provider == "deepseek") {
-                                HorizontalDivider()
-                                Text("思考强度", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
-                                ThinkingEffort.entries.forEach { level ->
-                                    DropdownMenuItem(
-                                        text = { Text(if (effort == level) "✓  ${level.label}" else level.label) },
-                                        onClick = { onEffortSelect(level); modelMenu = false },
-                                    )
-                                }
-                            } else DropdownMenuItem(text = { Text("更改服务商或模型") }, onClick = { modelMenu = false; onConfigureApi() })
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    val enabled = isStreaming || (!busy && (input.isNotBlank() || attachment != null || noteTitles.isNotEmpty()))
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (enabled) c.accent else c.chipBg)
-                            .clickable(enabled = enabled) {
-                                if (isStreaming) onStop() else if (!busy) {
-                                    keyboard?.hide(); onSend()
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (isStreaming) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
-                            if (isStreaming) "停止" else "发送",
-                            Modifier.size(17.dp),
-                            tint = if (enabled) Color.White else c.subtle,
-                        )
+                    if (!quotedText.isNullOrBlank()) item(key = "quote") {
+                        ComposerContextPill(quotedText, Icons.Outlined.FormatQuote, "移除引用片段", !busy, onClearQuote)
                     }
                 }
             }
-        }
+            if (embedded) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.Bottom) {
+                    inputField(Modifier.weight(1f))
+                    sendButton()
+                }
+            } else {
+                inputField(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (onAddContext != null) {
+                        IconButton(onClick = { keyboard?.hide(); onAddContext() }, enabled = !busy) {
+                            Icon(Icons.Outlined.Add, "资料 / 附件", Modifier.size(21.dp), tint = c.muted)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (onOpenModelPicker != null) {
+                        Surface(
+                            onClick = { keyboard?.hide(); onOpenModelPicker() },
+                            enabled = !busy && !isStreaming,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.widthIn(max = 224.dp),
+                        ) {
+                            Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(modelLabel.ifBlank { "选择模型" }, style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.Outlined.ExpandMore, "选择模型", Modifier.size(15.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    sendButton()
+                }
+            }
+        } }
+    }
+}
+@Composable
+private fun ComposerContextPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    removeLabel: String,
+    enabled: Boolean,
+    onRemove: () -> Unit,
+) {
+    val c = Dsh.colors
+    Row(
+        Modifier.height(30.dp).widthIn(max = 190.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(enabled = enabled, onClickLabel = removeLabel, role = SemanticRole.Button, onClick = onRemove)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(icon, null, Modifier.size(13.dp), tint = c.muted)
+        Text(label.replace('\n', ' '), Modifier.weight(1f, fill = false), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+        Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = c.muted)
     }
 }
 
 @Composable
-private fun ApiBanner(onClick: () -> Unit) {
+private fun ApiBanner(onClick: () -> Unit, message: String) {
     val c = Dsh.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(c.accentSoft)
-            .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Outlined.Lock, null, Modifier.size(13.dp), tint = c.accent)
-        Spacer(Modifier.width(7.dp))
-        Text("还没有配置 API Key", color = c.accent, fontSize = 10.5.sp, modifier = Modifier.weight(1f))
-        Text("打开设置", color = c.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+    Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = PaperTokens.ScreenPadding),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = c.subtle)
+        Text(message, color = c.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+        TextButton(onClick = onClick) { Text("打开设置") }
     }
 }
 

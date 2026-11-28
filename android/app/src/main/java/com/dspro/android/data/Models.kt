@@ -35,6 +35,8 @@ data class ChatMessage(
     val contextSnapshot: String? = null,
     val searching: Boolean = false,
     val searchStatus: String = "",
+    val protocolTarget: String? = null,
+    val attemptId: String? = null,
 )
 
 data class Session(
@@ -47,6 +49,8 @@ data class Session(
     val folderId: String? = null,
     val deleted: Boolean = false,
     val updatedAt: Long = 0,
+    val generationSettings: String? = null,
+    val boundNoteId: String? = null,
 )
 
 data class AutomationTask(

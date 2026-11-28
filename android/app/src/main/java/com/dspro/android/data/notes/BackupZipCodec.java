@@ -17,6 +17,7 @@ public final class BackupZipCodec {
     public static final int MAX_ENTRIES = 10_000;
     public static final int MAX_ENTRY_BYTES = 25 * 1024 * 1024;
     public static final long MAX_PAYLOAD_BYTES = 125L * 1024 * 1024;
+    public static final long MAX_ATTACHMENT_BYTES = 100L * 1024 * 1024;
     private BackupZipCodec() {}
 
     public static Map<String, byte[]> read(InputStream input) throws IOException {
@@ -44,12 +45,19 @@ public final class BackupZipCodec {
         return entries;
     }
 
-    public static void write(OutputStream output, byte[] manifest, Map<String, File> files) throws IOException {
-        if (manifest.length > MAX_ENTRY_BYTES || files.size() > MAX_ENTRIES) throw new IOException("Backup is too large");
-        long total = manifest.length;
+    public static void validate(byte[] manifest, Map<String, File> files) throws IOException {
+        if (manifest.length > MAX_ENTRY_BYTES || files.size() > MAX_ENTRIES) throw new IOException("备份清单超过 25 MiB 或附件数量超过 10,000 个");
+        long total = 0;
         for (File file : files.values()) {
-            if (file.length() > MAX_ENTRY_BYTES || (total += file.length()) > MAX_PAYLOAD_BYTES) throw new IOException("Backup is too large");
+            if (!file.isFile() || file.length() > MAX_ENTRY_BYTES) throw new IOException("附件不存在或超过 25 MiB");
+            total += file.length();
+            if (total > MAX_ATTACHMENT_BYTES) throw new IOException("附件合计超过 100 MiB");
         }
+        if (total + manifest.length > MAX_PAYLOAD_BYTES) throw new IOException("备份载荷超过 125 MiB");
+    }
+
+    public static void write(OutputStream output, byte[] manifest, Map<String, File> files) throws IOException {
+        validate(manifest, files);
         try (ZipOutputStream zip = new ZipOutputStream(output)) {
             zip.putNextEntry(new ZipEntry("manifest.json")); zip.write(manifest); zip.closeEntry();
             byte[] buffer = new byte[8192];

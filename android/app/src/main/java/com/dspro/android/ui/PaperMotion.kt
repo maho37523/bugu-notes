@@ -1,0 +1,279 @@
+package com.dspro.android.ui
+
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+
+@Immutable
+data class PaperMotionSpec(
+    val microMs: Int,
+    val fastMs: Int,
+    val standardMs: Int,
+)
+
+@Stable
+class PaperMotionTokens(
+    private val animatorScale: Float,
+) {
+    val spec = PaperMotionSpec(
+        microMs = PaperMotionPolicy.resolveDurationMs(PaperMotionPolicy.MICRO_MS, animatorScale),
+        fastMs = PaperMotionPolicy.resolveDurationMs(PaperMotionPolicy.FAST_MS, animatorScale),
+        standardMs = PaperMotionPolicy.resolveDurationMs(PaperMotionPolicy.STANDARD_MS, animatorScale),
+    )
+
+    fun durationMs(token: Int): Int = PaperMotionPolicy.resolveDurationMs(token, animatorScale)
+
+    fun floatSpec(token: Int): TweenSpec<Float> = tween(
+        durationMillis = durationMs(token),
+        easing = PaperEaseOut,
+    )
+
+    fun colorSpec(token: Int): TweenSpec<Color> = tween(
+        durationMillis = durationMs(token),
+        easing = PaperEaseOut,
+    )
+
+    fun crossfadeTransform(): ContentTransform {
+        val ms = durationMs(PaperMotionPolicy.STANDARD_MS)
+        if (ms <= 0) return EnterTransition.None togetherWith ExitTransition.None
+        val easing = PaperEaseOut
+        return fadeIn(tween(durationMillis = ms, easing = easing)) togetherWith
+            fadeOut(tween(durationMillis = ms, easing = easing))
+    }
+}
+
+internal object AnimatorScaleCache {
+    @Volatile private var cached: Float? = null
+
+    fun read(context: Context): Float = cached ?: refresh(context)
+
+    fun refresh(context: Context): Float =
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f).also { cached = it }
+
+    fun resetForTest() {
+        cached = null
+    }
+}
+
+@Composable
+fun rememberAnimatorScale(): Float {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var scale by remember { mutableFloatStateOf(AnimatorScaleCache.read(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) scale = AnimatorScaleCache.refresh(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return scale
+}
+
+@Composable
+fun rememberPaperMotionTokens(): PaperMotionTokens {
+    val scale = rememberAnimatorScale()
+    return remember(scale) { PaperMotionTokens(scale) }
+}
+
+@Composable
+fun Modifier.paperPressable(
+    enabled: Boolean = true,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    hapticOnRelease: Boolean = false,
+): Modifier {
+    val motion = rememberPaperMotionTokens()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    val target = if (enabled && pressed) PaperMotionPolicy.PRESS_SCALE else 1f
+    val scale by animateFloatAsState(
+        targetValue = PaperMotionPolicy.clampPressScale(target),
+        animationSpec = motion.floatSpec(PaperMotionPolicy.MICRO_MS),
+        label = "paperPressScale",
+    )
+    LaunchedEffect(pressed, hapticOnRelease) {
+        if (hapticOnRelease && !pressed && enabled) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+@Composable
+fun Modifier.paperAnimateContentSize(): Modifier {
+    val motion = rememberPaperMotionTokens()
+    if (motion.durationMs(PaperMotionPolicy.FAST_MS) <= 0) return this
+    return animateContentSize(
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+    )
+}
+
+@Composable
+fun paperFastVerticalExpand(): EnterTransition {
+    val motion = rememberPaperMotionTokens()
+    val ms = motion.durationMs(PaperMotionPolicy.FAST_MS)
+    if (ms <= 0) return EnterTransition.None
+    return expandVertically(
+        animationSpec = tween(ms, easing = FastOutSlowInEasing),
+        expandFrom = Alignment.Top,
+    ) + fadeIn(tween(ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun paperFastVerticalExpandFromBottom(): EnterTransition {
+    val motion = rememberPaperMotionTokens()
+    val ms = motion.durationMs(PaperMotionPolicy.FAST_MS)
+    if (ms <= 0) return EnterTransition.None
+    return expandVertically(
+        animationSpec = tween(durationMillis = ms, easing = FastOutSlowInEasing),
+        expandFrom = Alignment.Bottom,
+    ) + fadeIn(tween(durationMillis = ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun paperFastVerticalShrinkToBottom(): ExitTransition {
+    val motion = rememberPaperMotionTokens()
+    val ms = motion.durationMs(PaperMotionPolicy.FAST_MS)
+    if (ms <= 0) return ExitTransition.None
+    return shrinkVertically(
+        animationSpec = tween(durationMillis = ms, easing = FastOutSlowInEasing),
+        shrinkTowards = Alignment.Bottom,
+    ) + fadeOut(tween(durationMillis = ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun paperFastVerticalShrink(): ExitTransition {
+    val motion = rememberPaperMotionTokens()
+    val ms = motion.durationMs(PaperMotionPolicy.FAST_MS)
+    if (ms <= 0) return ExitTransition.None
+    return shrinkVertically(
+        animationSpec = tween(ms, easing = FastOutSlowInEasing),
+        shrinkTowards = Alignment.Top,
+    ) + fadeOut(tween(ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun rememberPaperSlideContentSpec(forward: Boolean): AnimatedContentTransitionScope<*>.() -> ContentTransform {
+    val motion = rememberPaperMotionTokens()
+    val slidePx = with(LocalDensity.current) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
+    return remember(forward, motion, slidePx) {
+        { PaperContentTransforms.tab(forward, motion.durationMs(PaperMotionPolicy.STANDARD_MS), slidePx) }
+    }
+}
+@Composable fun paperTabTransitionSpec(forward: Boolean) = rememberPaperSlideContentSpec(forward)
+
+@Composable
+fun paperPageTransitionSpec(
+    forward: Boolean,
+): AnimatedContentTransitionScope<String>.() -> ContentTransform {
+    val motion = rememberPaperMotionTokens()
+    val slidePx = with(LocalDensity.current) { PaperMotionPolicy.SLIDE_DP.dp.roundToPx() }
+    return remember(forward, motion, slidePx) {
+        {
+            val ms = motion.durationMs(PaperMotionPolicy.STANDARD_MS)
+            if (forward) PaperContentTransforms.pagePush(ms, slidePx) else PaperContentTransforms.pagePop(ms, slidePx)
+        }
+    }
+}
+
+@Composable
+fun rememberPaperUndoBarEnter(): EnterTransition {
+    val ms = rememberPaperMotionTokens().durationMs(PaperMotionPolicy.FAST_MS)
+    return if (ms <= 0) EnterTransition.None else fadeIn(tween(ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun rememberPaperUndoBarExit(): ExitTransition {
+    val ms = rememberPaperMotionTokens().durationMs(PaperMotionPolicy.FAST_MS)
+    return if (ms <= 0) ExitTransition.None else fadeOut(tween(ms, easing = FastOutSlowInEasing))
+}
+
+@Composable
+fun rememberChaosCardTransitionSpec(): AnimatedContentTransitionScope<DistillStageKey>.() -> ContentTransform {
+    val ms = rememberPaperMotionTokens().durationMs(PaperMotionPolicy.STANDARD_MS)
+    val drift = with(LocalDensity.current) { 4.dp.roundToPx() }
+    return remember(ms, drift) {
+        {
+            if (ms <= 0) PaperContentTransforms.none()
+            else {
+                val fade = tween<Float>(ms, easing = FastOutSlowInEasing)
+                val slide = tween<IntOffset>(ms, easing = FastOutSlowInEasing)
+                (fadeIn(fade) + slideInVertically(slide) { drift }) togetherWith
+                    (fadeOut(fade) + slideOutVertically(slide) { -drift }) using SizeTransform(clip = true)
+            }
+        }
+    }
+}
+
+@Composable
+fun rememberAnimatedProgress(target: Float): Float {
+    val motion = rememberPaperMotionTokens()
+    val clamped = PaperMotionPolicy.clampProgress(target)
+    return animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = motion.floatSpec(PaperMotionPolicy.FAST_MS),
+        label = "paperProgress",
+    ).value
+}
+
+data class DistillStageKey(
+    val active: Boolean,
+    val needsAction: Boolean,
+    val stageName: String,
+)

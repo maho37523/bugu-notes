@@ -36,6 +36,10 @@ def main():
     parser.add_argument('--serial', required=True)
     parser.add_argument('--avd', required=True, help='Exact BuguSmoke* AVD name')
     parser.add_argument('--apk', required=True, type=Path)
+    parser.add_argument('--creation-home', action='store_true')
+    parser.add_argument('--refinement-home', action='store_true')
+    parser.add_argument('--expected-api', choices=['35', '37'])
+    parser.add_argument('--expected-schema', default='16', choices=['9', '10', '11', '12', '13', '14', '15', '16'])
     parser.add_argument('--previous', type=Path, help='Schema 8 APK for upgrade test')
     parser.add_argument('--dangling-draft-folder', action='store_true',
                         help='Reproduce legacy temporary drafts pointing to deleted folders')
@@ -81,9 +85,15 @@ def main():
         xml = adb('shell', 'cat', '/sdcard/bugu-smoke-window.xml')
         (report / (label + '-ui.xml')).write_text(xml + '\n')
         # v0.3 has the same library filters but no v0.4 "资料库" heading.
-        assert '笔记' in xml and '对话' in xml, 'Library filters did not render'
-        if not legacy:
-            assert '资料库' in xml, 'Library heading did not render'
+        if args.refinement_home and not legacy:
+            assert all(label in xml for label in ('编辑', '对话', '新建', '打开侧边栏')), 'Refinement navigation did not render'
+            assert '全文源码' not in xml and '完成本段' not in xml, 'Legacy editor controls remain'
+        elif args.creation_home and not legacy:
+            assert '编辑' in xml and '对话' in xml and '右侧资源管理器' in xml, 'Creation navigation did not render'
+        else:
+            assert '笔记' in xml and '对话' in xml, 'Library filters did not render'
+            if not legacy:
+                assert ('目录' in xml or '资料库' in xml), 'Library heading did not render'
         shot = subprocess.run([args.adb, '-s', args.serial, 'exec-out', 'screencap', '-p'],
                               capture_output=True, check=True, timeout=30)
         (report / (label + '.png')).write_bytes(shot.stdout)
@@ -91,11 +101,16 @@ def main():
         print('PASS', label, flush=True)
 
     try:
-        assert adb('emu', 'avd', 'name').splitlines()[0] == args.avd, 'AVD name mismatch'
+        avd_name = adb('shell', 'getprop', 'ro.boot.qemu.avd_name')
+        if not avd_name:
+            legacy = adb('shell', 'emu', 'avd', 'name', check=False)
+            avd_name = legacy.splitlines()[0].strip() if legacy.splitlines() else ''
+        assert avd_name == args.avd, f'AVD name mismatch: {avd_name!r}'
         assert adb('shell', 'getprop', 'ro.kernel.qemu') == '1', 'Not a virtual device'
         assert adb('shell', 'getprop', 'sys.boot_completed') == '1', 'Boot not complete'
         summary['android'] = adb('shell', 'getprop', 'ro.build.version.release')
         summary['api'] = adb('shell', 'getprop', 'ro.build.version.sdk')
+        assert args.expected_api is None or summary['api'] == args.expected_api, 'Actual system API mismatch'
         summary['page_size'] = adb('shell', 'getconf', 'PAGE_SIZE')
         summary['apk_sha256'] = hashlib.sha256(args.apk.read_bytes()).hexdigest()
         existing = adb('shell', 'pm', 'path', PACKAGE, check=False)
@@ -139,7 +154,7 @@ def main():
                 original_inactive = sql(inactive_query)
             adb('install', '-r', str(args.apk.resolve()))
             launch('upgrade')
-            assert sql('PRAGMA user_version;') == '9', 'Room did not migrate to schema 9'
+            assert sql('PRAGMA user_version;') == args.expected_schema, 'Room schema does not match candidate'
             rows = sql('SELECT id,content FROM notes ORDER BY id;')
             assert rows == 'NA|body A\nNB|body B\nNG|body global', rows
             folders = sql('SELECT count(*) FROM folders;')

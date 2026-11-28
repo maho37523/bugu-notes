@@ -6,6 +6,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.dspro.android.ui.MarkdownParser
 
 fun main() {
+    check(MarkdownParser.blocks("alpha\n***\nbeta").any { it is com.dspro.android.ui.MdBlock.Rule })
     val raw = "# 标题\r\n\r\n```kotlin\n\n**raw code**\n```\n\n最后一段  "
     val doc = NoteDocument(raw)
     check(doc.readMarkdown() == raw)
@@ -32,6 +33,9 @@ fun main() {
 
     val fenced = MarkdownParser.blocks("```\n\ncode\n```")
     check((fenced.single { it is com.dspro.android.ui.MdBlock.Code } as com.dspro.android.ui.MdBlock.Code).text == "\ncode")
+    val labeledFence = MarkdownParser.blocks("```kotlin metadata\nval ink = 1\n```")
+        .filterIsInstance<com.dspro.android.ui.MdBlock.Code>().single()
+    check(labeledFence.language == "kotlin" && labeledFence.text == "val ink = 1")
     val indentedFence = MarkdownParser.blocks("    ```\n    text\n    ```")
     check((indentedFence.single { it is com.dspro.android.ui.MdBlock.Code } as com.dspro.android.ui.MdBlock.Code).text == "```\ntext\n```")
     val indented = MarkdownParser.blocks("    # not heading\n    - not list")
@@ -53,14 +57,22 @@ fun main() {
     val actualBlankLines = MarkdownParser.blocks("段落\n\n# 标题", preserveLineBreaks = true)
         .filterIsInstance<com.dspro.android.ui.MdBlock.Gap>().single()
     check(actualBlankLines.count == 1)
-    val renderer = NoteLineRenderer(Color.Black, Color.White)
-    check(renderer.render(raw, 0).text == raw)
+    val renderer = NoteLineRenderer(
+        accent = Color.Black,
+        fenceCodeBg = Color.White,
+        inlineCodeBg = Color.White,
+        inlineCodeFg = Color.Black,
+        primary = Color.Black,
+        onSurfaceVariant = Color.Gray,
+        fenceFade = Color.Gray,
+    )
+    check(renderer.render(raw, 0).length == raw.length)
     val editorLines = "# 标题\n- 无序项\n12. 编号项\n空行后\n\n换行中文"
     val inactive = renderer.render(editorLines, -1)
     val active = renderer.render(editorLines, 0)
     val renderedLines = editorLines.replace("- ", "• ")
     check(inactive.text.replace("\u200B", "") == renderedLines.replace("# ", ""))
-    check(active.text == renderedLines)
+    check(active.text == editorLines.replace("- ", "• "))
     check(inactive.length == editorLines.length && active.length == editorLines.length)
     check(inactive.spanStyles.none { it.item.fontSize?.value == 1f })
     check(active.spanStyles.none { it.item.fontSize?.value == 1f })

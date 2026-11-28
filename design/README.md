@@ -8,12 +8,12 @@ M01 整理日期：2026-11-06。详细登记继续维护在 [资产清单](../do
 | --- | --- | --- |
 | 历史设计参考 | [reference/product-map.png](reference/product-map.png)、[reference/core-screens.png](reference/core-screens.png) | 根 README 与历史产品定义；仅移动，字节未变 |
 | 原生品牌原图 | [Android brand](../android/app/src/main/assets/brand) | 保留原 assets 路径；发布记录声明为原始素材，生成图具体派生算法未确认 |
-| 原生标题 | [bugu_title.png](../android/app/src/main/res/drawable-nodpi/bugu_title.png) | Components.kt 的 DshWordmark 使用 R.drawable.bugu_title |
-| 原生图标 | [res](../android/app/src/main/res) 下五个 mipmap 密度目录的 ic_launcher.png | Manifest 使用 @mipmap/ic_launcher，成套保留 |
+| 原生标题 | [bugu_title.png](brand-legacy/bugu_title.png) | 历史布谷词标，原样归档 |
+| 素笺启动图标与徽标 | [启动图标](../android/app/src/main/res/mipmap-anydpi/ic_launcher.xml)、[透明 Canvas 徽标](../android/app/src/main/java/com/dspro/android/ui/components/SujianBrandMark.kt) | 自适应启动图标和侧栏及关于页透明徽标。旧五密度 PNG 按原字节归档于 [历史品牌](brand-legacy) |
 | Web 图标、示例图和字体 | [prototype/assets](../prototype/assets) | index.html、app.js、styles.css、manifest.webmanifest、sw.js 保留原 URL |
 | Web 字体许可 | [OFL.txt](../prototype/assets/fonts/OFL.txt) | 与三个 Montserrat woff2 同行保存；不推定其他图片已获授权 |
 | Web 截图 | [prototype/screens](../prototype/screens) | 保留原型 README 引用，不当作当前 Android 截图 |
-| 原生配色和字体策略 | [Theme.kt](../android/app/src/main/java/com/dspro/android/ui/Theme.kt) | 配色单一维护位置；正文使用 SansSerif；不复制 token 为另一实现 |
+| 原生配色和字体策略 | [Theme.kt](../android/app/src/main/java/com/dspro/android/ui/Theme.kt) | 维护色板及霞鹜文楷、出版宋体和现代无衬线映射 |
 | Web 配色和字体策略 | [styles.css](../prototype/styles.css) | 独立历史原型；Montserrat 不自动迁入 Android |
 
 ## 文件元数据与完整性
@@ -24,13 +24,13 @@ M01 整理日期：2026-11-06。详细登记继续维护在 [资产清单](../do
 | --- | ---: | --- |
 | [android/app/src/main/assets/brand/bugu_logo_original.png](../android/app/src/main/assets/brand/bugu_logo_original.png) | 642848 | 1254×1254 |
 | [android/app/src/main/assets/brand/bugu_title_original.png](../android/app/src/main/assets/brand/bugu_title_original.png) | 479850 | 2172×724 |
-| [android/app/src/main/java/com/dspro/android/ui/Theme.kt](../android/app/src/main/java/com/dspro/android/ui/Theme.kt) | 6645 | — |
-| [android/app/src/main/res/drawable-nodpi/bugu_title.png](../android/app/src/main/res/drawable-nodpi/bugu_title.png) | 428361 | 1937×450 |
-| [android/app/src/main/res/mipmap-hdpi/ic_launcher.png](../android/app/src/main/res/mipmap-hdpi/ic_launcher.png) | 7294 | 72×72 |
-| [android/app/src/main/res/mipmap-mdpi/ic_launcher.png](../android/app/src/main/res/mipmap-mdpi/ic_launcher.png) | 4170 | 48×48 |
-| [android/app/src/main/res/mipmap-xhdpi/ic_launcher.png](../android/app/src/main/res/mipmap-xhdpi/ic_launcher.png) | 11304 | 96×96 |
-| [android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png](../android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png) | 22793 | 144×144 |
-| [android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png](../android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png) | 39229 | 192×192 |
+| [android/app/src/main/java/com/dspro/android/ui/Theme.kt](../android/app/src/main/java/com/dspro/android/ui/Theme.kt) | 10549 | — |
+| [design/brand-legacy/bugu_title.png](../design/brand-legacy/bugu_title.png) | 428361 | 1937×450 |
+| [design/brand-legacy/launcher-hdpi.png](../design/brand-legacy/launcher-hdpi.png) | 7294 | 72×72 |
+| [design/brand-legacy/launcher-mdpi.png](../design/brand-legacy/launcher-mdpi.png) | 4170 | 48×48 |
+| [design/brand-legacy/launcher-xhdpi.png](../design/brand-legacy/launcher-xhdpi.png) | 11304 | 96×96 |
+| [design/brand-legacy/launcher-xxhdpi.png](../design/brand-legacy/launcher-xxhdpi.png) | 22793 | 144×144 |
+| [design/brand-legacy/launcher-xxxhdpi.png](../design/brand-legacy/launcher-xxxhdpi.png) | 39229 | 192×192 |
 | [design/reference/core-screens.png](../design/reference/core-screens.png) | 198246 | 2200×1500 |
 | [design/reference/product-map.png](../design/reference/product-map.png) | 478089 | 1600×2020 |
 | [prototype/assets/apple-touch-icon.png](../prototype/assets/apple-touch-icon.png) | 9559 | 180×180 |
@@ -58,4 +58,4 @@ shasum -a 256 -c design/SHA256SUMS
 
 同时核对文档相对链接与 Web 静态资源引用；Android 资源通过离线 assembleDebug / lintDebug 尝试验证，结果必须区分通过与环境阻塞。没有专用资产自动化回归；现有编辑器回归只验证文本格式等逻辑，不替代视觉验收。
 
-不移动运行时资源、不改资源 ID、不改变颜色或字体、不建立符号链接、不复制原图制造第二维护源。后续若需要改变其他模块接口，停止并单独报告。图片授权来源、原图到图标的生成方法仍未确认。
+M01 保留了当时的运行时资源路径与设计原图。素笺升级后，当前 Android 矢量与字体由实施记录及校验清单维护，原图及旧版位图保留原字节。旧版图片授权来源与派生方法待确认。

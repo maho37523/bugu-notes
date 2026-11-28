@@ -11,11 +11,16 @@ for sql in ddl:
     if '`chat_drafts`' in sql or '`temporary_chat_drafts`' in sql: continue
     sql=sql.replace(', `contextSnapshot` TEXT', '')
     # Remove additions from every later version, including schema 8.
-    if '`notes`' in sql: sql=sql.replace(', `archivedAt` INTEGER', '')
+    if '`notes`' in sql:
+        sql=sql.replace(', `archivedAt` INTEGER', '')
+        for storage in ('isChaosEntry', 'mediaType', 'localMediaUri', 'distilledCollagePath', 'summary80', 'derivedJson', 'contentHash', 'distillStatus', 'distillError', 'isDeleted'):
+            sql = re.sub(rf', `{storage}` [^,)]*', '', sql)
     if '`chat_sessions`' in sql:
-        sql=sql.replace(', `folderId` TEXT', '').replace(', `deletedAt` INTEGER', '')
+        sql=sql.replace(', `folderId` TEXT', '').replace(', `deletedAt` INTEGER', '').replace(', `boundNoteId` TEXT DEFAULT NULL', '')
     if '`chat_messages`' in sql:
         sql=sql.replace(", `sourcesJson` TEXT NOT NULL DEFAULT '[]'", '').replace(", `queriesJson` TEXT NOT NULL DEFAULT '[]'", '')
+    if '`projects`' in sql:
+        sql = sql.replace(', `knowledgeFolderId` TEXT', '').replace(", `knowledgeExcludedIdsJson` TEXT NOT NULL DEFAULT '[]'", '')
     db.execute(sql)
 assert not {'contextSnapshot', 'sourcesJson', 'queriesJson'} & {r[1] for r in db.execute('PRAGMA table_info(chat_messages)')}
 # Seed v5 data including null older snapshot-compatible fields.
@@ -33,7 +38,7 @@ assert db.execute('SELECT selectedNoteIdsJson,pendingAttachmentsJson FROM chat_d
 assert db.execute('SELECT count(*) FROM chat_drafts WHERE sessionId=99').fetchone()==(0,)
 print('PASS: generated Room v5 DDL + actual v5→v6 migration SQL preserves chat/noteRef and creates isolated drafts')
 # Apply the actual v6→v8 chain and verify defaults and preservation.
-migration7=(src/'NotesDatabase.kt').read_text().split('val MIGRATION_6_7',1)[1].split('fun create',1)[0]
+migration7=(src/'NotesDatabase.kt').read_text().split('val MIGRATION_6_7',1)[1].split('val MIGRATION_8_9',1)[0]
 statements7=re.findall(r'db.execSQL\("([^\"]+)"\)',migration7)
 for sql in statements7: db.execute(sql)
 assert {'archivedAt'} <= {r[1] for r in db.execute('PRAGMA table_info(notes)')}
@@ -54,8 +59,9 @@ db.execute(delete_session_sql, {'id':7})
 db.execute('COMMIT')
 assert db.execute('SELECT count(*) FROM chat_drafts WHERE sessionId=7').fetchone()==(0,)
 repository=(src/'ChatRepository.kt').read_text()
-assert 'database.withTransaction {\n            if (dao.getSession(draft.sessionId) == null) return@withTransaction' in repository
-# The missing-session branch is a no-op; subsequent draft save cannot recreate its deleted session.
+assert 'database.withTransaction {\n            val session = requireNotNull(dao.getSession(draft.sessionId))' in repository
+# A missing session now reports failure instead of pretending to save. The real
+# repository assertion runs in lifecycle019; retain this legacy SQL no-orphan check.
 db.execute('BEGIN')
 if db.execute('SELECT 1 FROM chat_sessions WHERE id=7').fetchone() is not None:
     db.execute("INSERT OR REPLACE INTO chat_drafts(sessionId,text,updatedAt) VALUES(7,'stale',40)")

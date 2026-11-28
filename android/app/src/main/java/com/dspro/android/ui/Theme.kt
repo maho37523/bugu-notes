@@ -1,9 +1,5 @@
 package com.dspro.android.ui
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -11,201 +7,267 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontStyle
+import com.dspro.android.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
 
-val DshGreen = Color(0xFF315B4A)
-val DshGreenPressed = Color(0xFF244638)
-val DshGreenSoft = Color(0xFFDCEFE5)
+enum class AppThemeStyle(val label: String) {
+    WARM_PAPER("晨雾纸感"),
+    CRISP_EDITORIAL("冷萃极简"),
+    CALM_BOTANICAL("林间青苔"),
+}
 
-data class DshPalette(
-    val sidebar: Color,
-    val main: Color,
-    val surface: Color,
-    val hairline: Color,
-    val hairlineStrong: Color,
-    val muted: Color,
-    val subtle: Color,
-    val navActive: Color,
-    val navActiveText: Color,
-    val userBubble: Color,
-    val codeBg: Color,
-    val chipBg: Color,
-    val accent: Color,
-    val accentSoft: Color,
+enum class AppDarkMode(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色"),
+    DARK("深色");
+
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        LIGHT -> false
+        DARK -> true
+    }
+}
+
+private val WenKaiFamily = FontFamily(Font(R.font.lxgw_wenkai_regular))
+@OptIn(ExperimentalTextApi::class)
+private val EditorialSerifFamily = FontFamily(
+    Font(R.font.noto_serif_sc_regular, FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontWeight.Normal, FontStyle.Normal)),
+    Font(R.font.noto_serif_sc_regular, FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontWeight.Bold, FontStyle.Normal)),
 )
 
-private val LightPalette = DshPalette(
-    sidebar = Color(0xFFF2F7F3),
-    main = Color(0xFFFFFEFC),
-    surface = Color(0xFFFFFEFC),
-    hairline = Color(0xFFDCE6DF),
-    hairlineStrong = Color(0xFFC4D2C8),
-    muted = Color(0xFF5B665D),
-    subtle = Color(0xFF68776D),
-    navActive = Color(0xFFDCEFE5),
-    navActiveText = Color(0xFF254B3A),
-    userBubble = Color(0xFFEAF2EB),
-    codeBg = Color(0xFFF0F4EF),
-    chipBg = Color(0xFFEAF2EB),
-    accent = DshGreen,
-    accentSoft = DshGreenSoft,
+enum class AppFontStyle(val label: String) {
+    WENKAI("霞鹜文楷"),
+    EDITORIAL_SERIF("出版宋体"),
+    SYSTEM_SANS("现代无衬线");
+
+    internal val titleFamily: FontFamily
+        get() = when (this) {
+            WENKAI -> WenKaiFamily
+            EDITORIAL_SERIF -> EditorialSerifFamily
+            SYSTEM_SANS -> FontFamily.SansSerif
+        }
+
+    internal val bodyFamily: FontFamily
+        get() = if (this == WENKAI) WenKaiFamily else FontFamily.SansSerif
+}
+
+data class AppThemeConfig(
+    val style: AppThemeStyle = AppThemeStyle.WARM_PAPER,
+    val darkMode: AppDarkMode = AppDarkMode.SYSTEM,
+    val fontStyle: AppFontStyle = AppFontStyle.WENKAI,
 )
 
-private val DarkPalette = DshPalette(
-    sidebar = Color(0xFF191E1A),
-    main = Color(0xFF20251F),
-    surface = Color(0xFF282D27),
-    hairline = Color(0xFF39443A),
-    hairlineStrong = Color(0xFF4A584C),
-    muted = Color(0xFFC1CDC1),
-    subtle = Color(0xFFAAB9AB),
-    navActive = Color(0xFF344A3C),
-    navActiveText = Color(0xFFDCEFE1),
-    userBubble = Color(0xFF303931),
-    codeBg = Color(0xFF303831),
-    chipBg = Color(0xFF303931),
-    accent = Color(0xFF9BD5B2),
-    accentSoft = Color(0xFF344A3C),
+@Immutable
+class DshPalette(
+    val background: Color,
+    val surfaceContainer: Color,
+    val onSurface: Color,
+    val onSurfaceVariant: Color,
+    val primary: Color,
+    val primaryContainer: Color,
+    val outlineVariant: Color,
+    val onPrimary: Color,
+) {
+    // Keep the existing component roles mapped to the same source as Material 3.
+    val main = background
+    val sidebar = surfaceContainer
+    val surface = surfaceContainer
+    val hairline = outlineVariant
+    val hairlineStrong = onSurfaceVariant.copy(alpha = 0.45f)
+    val muted = onSurfaceVariant
+    val subtle = onSurfaceVariant
+    val navActive = primaryContainer
+    val navActiveText = primary
+    val userBubble = surfaceContainer
+    val codeBg = surfaceContainer
+    val chipBg = surfaceContainer
+    val accent = primary
+    val accentSoft = primaryContainer
+
+    internal val surfaceContainerHigh = onSurface.copy(alpha = 0.035f).compositeOver(surfaceContainer)
+    internal val surfaceContainerHighest = onSurface.copy(alpha = 0.07f).compositeOver(surfaceContainer)
+}
+
+private val DarkOnAccent = Color(0xFF161411)
+private val LightOnAccent = Color(0xFFFDFBF8)
+
+private val WarmPaperLight = DshPalette(
+    background = Color(0xFFFAF8F5),
+    surfaceContainer = Color(0xFFF1EDE6),
+    onSurface = Color(0xFF24221F),
+    onSurfaceVariant = Color(0xFF857F77),
+    primary = Color(0xFFD14D28),
+    primaryContainer = Color(0x1FD14D28),
+    outlineVariant = Color(0x1224221F),
+    onPrimary = Color(0xFFFFFFFF),
+)
+private val WarmPaperDark = DshPalette(
+    background = Color(0xFF181715),
+    surfaceContainer = Color(0xFF23211E),
+    onSurface = Color(0xFFE6E2DA),
+    onSurfaceVariant = Color(0xFF8A847A),
+    primary = Color(0xFFE87A5A),
+    primaryContainer = Color(0x24E87A5A),
+    outlineVariant = Color(0x14E6E2DA),
+    onPrimary = Color(0xFF1A1412),
+)
+private val CrispEditorialLight = DshPalette(
+    background = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFF5F6F8),
+    onSurface = Color(0xFF111827),
+    onSurfaceVariant = Color(0xFF6B7280),
+    primary = Color(0xFF3B5BDB),
+    primaryContainer = Color(0x1A3B5BDB),
+    outlineVariant = Color(0xFFECEEF2),
+    onPrimary = LightOnAccent,
+)
+private val CrispEditorialDark = DshPalette(
+    background = Color(0xFF0F1115),
+    surfaceContainer = Color(0xFF181B21),
+    onSurface = Color(0xFFF3F4F6),
+    onSurfaceVariant = Color(0xFF9CA3AF),
+    primary = Color(0xFF748FFC),
+    primaryContainer = Color(0x24748FFC),
+    outlineVariant = Color(0xFF232730),
+    onPrimary = DarkOnAccent,
+)
+private val CalmBotanicalLight = DshPalette(
+    background = Color(0xFFF4F7F5),
+    surfaceContainer = Color(0xFFE9EFEA),
+    onSurface = Color(0xFF1D2922),
+    onSurfaceVariant = Color(0xFF65756B),
+    primary = Color(0xFF2D6A4F),
+    primaryContainer = Color(0x1F2D6A4F),
+    outlineVariant = Color(0x121D2922),
+    onPrimary = LightOnAccent,
+)
+private val CalmBotanicalDark = DshPalette(
+    background = Color(0xFF121714),
+    surfaceContainer = Color(0xFF1B231E),
+    onSurface = Color(0xFFE1E9E3),
+    onSurfaceVariant = Color(0xFF7F9185),
+    primary = Color(0xFF52B788),
+    primaryContainer = Color(0x2452B788),
+    outlineVariant = Color(0x14E1E9E3),
+    onPrimary = DarkOnAccent,
 )
 
-val LocalDshPalette = staticCompositionLocalOf { LightPalette }
-val LocalDshDark = staticCompositionLocalOf { false }
+internal fun AppThemeStyle.palette(dark: Boolean): DshPalette = when (this) {
+    AppThemeStyle.WARM_PAPER -> if (dark) WarmPaperDark else WarmPaperLight
+    AppThemeStyle.CRISP_EDITORIAL -> if (dark) CrispEditorialDark else CrispEditorialLight
+    AppThemeStyle.CALM_BOTANICAL -> if (dark) CalmBotanicalDark else CalmBotanicalLight
+}
+
+private val LocalDshPalette = compositionLocalOf { WarmPaperLight }
+private val LocalDshDark = compositionLocalOf { false }
 
 object Dsh {
     val colors: DshPalette
         @Composable get() = LocalDshPalette.current
     val dark: Boolean
         @Composable get() = LocalDshDark.current
+
 }
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF315B4A),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = DshGreenSoft,
-    onPrimaryContainer = Color(0xFF254B3A),
-    background = Color(0xFFFFFEFC),
-    onBackground = Color(0xFF272D28),
-    surface = Color(0xFFFFFEFC),
-    onSurface = Color(0xFF272D28),
-    surfaceVariant = Color(0xFFEAF2EB),
-    onSurfaceVariant = Color(0xFF526257),
-    outline = Color(0xFFC4D2C8),
-    outlineVariant = Color(0xFFDCE6DF),
-    error = Color(0xFFD92D20),
-)
+private fun workspaceColors(dark: Boolean, palette: DshPalette, inverse: DshPalette) =
+    (if (dark) darkColorScheme() else lightColorScheme()).run {
+        copy(
+            primary = palette.primary,
+            onPrimary = palette.onPrimary,
+            primaryContainer = palette.primaryContainer,
+            onPrimaryContainer = palette.onSurface,
+            secondary = palette.primary,
+            onSecondary = palette.onPrimary,
+            secondaryContainer = palette.primaryContainer,
+            onSecondaryContainer = palette.onSurface,
+            tertiary = palette.primary,
+            onTertiary = palette.onPrimary,
+            tertiaryContainer = palette.primaryContainer,
+            onTertiaryContainer = palette.onSurface,
+            background = palette.background,
+            onBackground = palette.onSurface,
+            surface = palette.background,
+            onSurface = palette.onSurface,
+            surfaceVariant = palette.onSurfaceVariant.copy(alpha = 0.10f).compositeOver(palette.background),
+            onSurfaceVariant = palette.onSurfaceVariant,
+            surfaceTint = palette.primary,
+            surfaceBright = if (dark) palette.surfaceContainerHighest else palette.background,
+            surfaceDim = if (dark) palette.background else palette.surfaceContainerHighest,
+            surfaceContainerLowest = palette.background,
+            surfaceContainerLow = palette.surfaceContainer,
+            surfaceContainer = palette.surfaceContainer,
+            surfaceContainerHigh = palette.surfaceContainerHigh,
+            surfaceContainerHighest = palette.surfaceContainerHighest,
+            inverseSurface = inverse.background,
+            inverseOnSurface = inverse.onSurface,
+            inversePrimary = inverse.primary,
+            outline = palette.onSurfaceVariant,
+            outlineVariant = palette.outlineVariant,
+        )
+    }
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF9BD5B2),
-    onPrimary = Color(0xFF173626),
-    primaryContainer = Color(0xFF344A3C),
-    onPrimaryContainer = Color(0xFFDCEFE1),
-    background = Color(0xFF20251F),
-    onBackground = Color(0xFFF1F4EF),
-    surface = Color(0xFF282D27),
-    onSurface = Color(0xFFF1F4EF),
-    surfaceVariant = Color(0xFF303931),
-    onSurfaceVariant = Color(0xFFC1CDC1),
-    outline = Color(0xFF4A584C),
-    outlineVariant = Color(0xFF39443A),
-    error = Color(0xFFF97066),
-)
-
-private val DshTypography = Typography(
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.4).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 17.sp,
-        lineHeight = 24.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 26.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 21.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 18.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 10.sp,
-        lineHeight = 15.sp,
-    ),
+private fun typography(font: AppFontStyle) = Typography(
+    titleLarge = TextStyle(fontFamily = font.titleFamily, fontWeight = FontWeight.Bold,
+        fontSize = 26.sp, lineHeight = 34.sp),
+    titleMedium = TextStyle(fontFamily = font.titleFamily, fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp, lineHeight = 24.sp),
+    titleSmall = TextStyle(fontFamily = font.titleFamily, fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp, lineHeight = 22.sp),
+    bodyLarge = TextStyle(fontFamily = font.bodyFamily, fontWeight = FontWeight.Normal,
+        fontSize = 16.5.sp, lineHeight = 28.sp, letterSpacing = 0.3.sp),
+    bodyMedium = TextStyle(fontFamily = font.bodyFamily, fontWeight = FontWeight.Normal,
+        fontSize = 14.sp, lineHeight = 21.sp),
+    bodySmall = TextStyle(fontFamily = font.bodyFamily, fontWeight = FontWeight.Normal,
+        fontSize = 12.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = font.bodyFamily, fontWeight = FontWeight.Medium,
+        fontSize = 12.sp, lineHeight = 18.sp),
+    labelSmall = TextStyle(fontFamily = font.bodyFamily, fontWeight = FontWeight.Normal,
+        fontSize = 11.sp, lineHeight = 16.sp),
 )
 
 private val DshShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp),
+    extraSmall = PaperTokens.ShapeXs,
+    small = PaperTokens.ShapeSm,
+    medium = PaperTokens.ShapeMd,
+    large = PaperTokens.ShapeLg,
+    extraLarge = PaperTokens.ShapeLg,
 )
 
 @Composable
 fun DshTheme(
-    darkTheme: Boolean = false,
+    style: AppThemeStyle,
+    darkTheme: Boolean,
+    fontStyle: AppFontStyle = AppFontStyle.WENKAI,
     content: @Composable () -> Unit,
 ) {
-    val palette = if (darkTheme) DarkPalette else LightPalette
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val activity = view.context.findActivity()
-            if (activity != null) {
-                activity.window.statusBarColor = android.graphics.Color.TRANSPARENT
-                activity.window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= 29) {
-                    activity.window.isStatusBarContrastEnforced = false
-                    activity.window.isNavigationBarContrastEnforced = false
-                }
-                WindowCompat.getInsetsController(activity.window, view).apply {
-                    isAppearanceLightStatusBars = !darkTheme
-                    isAppearanceLightNavigationBars = !darkTheme
-                }
-            }
-        }
+    val palette = style.palette(darkTheme)
+    val colorScheme = remember(style, darkTheme) {
+        workspaceColors(darkTheme, palette, style.palette(!darkTheme))
     }
     CompositionLocalProvider(
         LocalDshPalette provides palette,
         LocalDshDark provides darkTheme,
     ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
-            typography = DshTypography,
+            colorScheme = colorScheme,
+            typography = remember(fontStyle) { typography(fontStyle) },
             shapes = DshShapes,
             content = content,
         )
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
