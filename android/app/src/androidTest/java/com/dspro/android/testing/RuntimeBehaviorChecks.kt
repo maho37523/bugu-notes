@@ -54,6 +54,7 @@ internal object RuntimeBehaviorChecks {
             "phase04b_editor" -> verifyPhase04bEditor(runner)
             "phase04b_closure" -> verifyPhase04bClosure(runner)
             "phase04c_images" -> verifyPhase04cImages(runner)
+            "chaos_progress" -> ChaosProgressChecks.run(runner)
             else -> createSaveReopenAndNavigate(runner)
         }
     }

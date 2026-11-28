@@ -177,7 +177,7 @@ internal object DistillServiceChecks {
         it.foreground && it.service.className == "com.dspro.android.media.DistillForegroundService"
     }
 
-    private fun readRequest(socket: Socket): JSONObject {
+    internal fun readRequest(socket: Socket): JSONObject {
         val input = DataInputStream(socket.getInputStream().buffered())
         @Suppress("DEPRECATION")
         val headers = generateSequence { input.readLine()?.takeIf(String::isNotBlank) }.take(40).toList()

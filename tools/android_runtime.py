@@ -949,6 +949,19 @@ def pull_phase04b_artifacts(session: Session) -> None:
         session.adb_cmd('pull', f'/sdcard/Download/{name}', str(shots / name), check=False, timeout=60)
 
 
+def pull_chaos_progress_artifacts(session: Session) -> None:
+    if not session.report:
+        return
+    shots = session.report / 'chaos-progress'
+    shots.mkdir(parents=True, exist_ok=True)
+    listing = session.adb_cmd('shell', 'ls', '/sdcard/Download', check=False, timeout=30).stdout
+    for line in listing.splitlines():
+        name = line.strip().split('/')[-1]
+        if not name.startswith('chaos-progress-') or not name.endswith('.png'):
+            continue
+        session.adb_cmd('pull', f'/sdcard/Download/{name}', str(shots / name), check=False, timeout=60)
+
+
 def pull_phase04a_artifacts(session: Session) -> None:
     if not session.report:
         return
@@ -1112,6 +1125,10 @@ def cmd_verify_core(args: argparse.Namespace) -> int:
         session.launch_app()
         time.sleep(3)
         steps.append(run_behavior_instrumentation(session, phase='lifecycle_restart', artifact_name='behavior-restart.txt'))
+        session.launch_app()
+        time.sleep(2)
+        steps.append(run_behavior_instrumentation(session, phase='chaos_progress', artifact_name='behavior-chaos-progress.txt'))
+        pull_chaos_progress_artifacts(session)
         status = 'passed' if all(step.get('status') == 'passed' for step in steps) else 'failed'
         session.write_summary(status, steps)
         return 0 if status == 'passed' else 1
