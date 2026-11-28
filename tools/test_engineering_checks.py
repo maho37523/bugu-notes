@@ -8,7 +8,7 @@ import subprocess
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import check
 import delivery
@@ -180,6 +180,40 @@ class Guardrails(unittest.TestCase):
             delivery.deliver(offline=False, quick_only=True, runtime=False)
         self.assertEqual(len(calls), 1)
         self.assertIn('quick', calls[0])
+
+    def test_runtime_failure_keeps_deterministic_pass(self):
+        def fake_run(command, **kwargs):
+            return subprocess.CompletedProcess(command, int(command[-2:] == ['verify', 'core']))
+
+        output = io.StringIO()
+        with (
+            contextlib.redirect_stdout(output),
+            patch.object(delivery, 'resolve_java_home', return_value=self.root),
+            patch('delivery.subprocess.run', side_effect=fake_run),
+        ):
+            self.assertEqual(delivery.deliver(offline=True, quick_only=False, runtime=True), 1)
+        self.assertIn('DELIVERY: PASS (deterministic only)', output.getvalue())
+        self.assertIn('RUNTIME: FAIL', output.getvalue())
+
+    def test_runtime_wrapper_forwards_subcommand(self):
+        result = subprocess.run(
+            ['bash', 'tools/dev_verify.sh', 'runtime', 'observe', 'logcat', '--help'],
+            cwd=delivery.ROOT, capture_output=True, text=True, check=True,
+        )
+        self.assertIn('--output', result.stdout)
+
+    def test_runtime_logcat_uses_requested_output(self):
+        output = self.root / 'logcat.txt'
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(android_runtime, 'resolve_sdk', return_value=self.root),
+            patch.object(android_runtime, 'connect_session') as connect,
+        ):
+            self.assertEqual(android_runtime.main(['observe', 'logcat', '--output', str(output)]), 0)
+        self.assertEqual(
+            connect.return_value.method_calls,
+            [call.verify_smoke_identity(), call.logcat_dump(output)],
+        )
 
     def test_offline_device_is_not_smoke_serial(self):
         with patch.object(android_runtime, 'adb_devices', return_value={'10.0.0.5:5555': 'offline'}):

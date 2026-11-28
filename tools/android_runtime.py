@@ -1277,7 +1277,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ('screenshot', 'ui', 'logcat', 'record-start', 'record-stop'):
         po = observe_sub.add_parser(name)
         add_common(po)
-        if name in ('screenshot', 'record-stop'):
+        if name in ('screenshot', 'logcat', 'record-stop'):
             po.add_argument('--output', required=False)
     observe.set_defaults(func=cmd_observe_dispatch)
 

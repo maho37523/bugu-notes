@@ -105,7 +105,7 @@ def deliver(*, offline: bool, quick_only: bool, runtime: bool) -> int:
 
 
 def summarize(steps: list[StepResult], *, runtime_status: str = 'NOT_RUN') -> int:
-    failed = [step for step in steps if step.status == 'FAIL']
+    failed = [step for step in steps if step.status == 'FAIL' and step.name != 'runtime_verify']
     not_run = [step for step in steps if step.status == 'NOT_RUN']
     print('--- delivery summary ---', flush=True)
     for step in steps:

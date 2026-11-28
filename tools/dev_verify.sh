@@ -146,7 +146,7 @@ main() {
   case "$cmd" in
     quick) cmd_quick "$@" ;;
     check) cmd_check "$@" ;;
-    runtime) shift; cmd_runtime "$@" ;;
+    runtime) cmd_runtime "$@" ;;
     install) cmd_install ;;
     logcat) cmd_logcat "$@" ;;
     screencap) cmd_screencap "$@" ;;
