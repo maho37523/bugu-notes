@@ -271,7 +271,6 @@ internal object XhsPostClassifier {
                 mergeVideoSources(active.video, active.fallbackVideos, direct?.pageExtractJson, bind)
             } else listOfNotNull(active.video)
             val videos = TranscriptMediaCandidates.rankVideoSources(platform, merged)
-            active.audio?.let { add(it to true) }
             videos.forEach { add(it to false) }
         }
     }

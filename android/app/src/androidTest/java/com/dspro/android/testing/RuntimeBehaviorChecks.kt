@@ -440,18 +440,18 @@ internal object RuntimeBehaviorChecks {
     }
 
     private fun Ui.tapDeskWorkspace() {
-        val segment = find { it.contentDescription?.toString() == "案头，黑洞" }
+        val segment = find { it.contentDescription?.toString() == "笔记，黑洞" }
         if (segment != null) {
             val rect = Rect().also(segment::getBoundsInScreen)
             shell("input tap ${rect.left + rect.width() / 4} ${rect.centerY()}")
             return
         }
-        find { it.text?.toString() == "案头" && it.isVisibleToUser }?.let { tap(it) }
+        find { it.text?.toString() == "笔记" && it.isVisibleToUser }?.let { tap(it) }
             ?: shell("input tap 440 200")
     }
 
     private fun Ui.tapBlackHoleWorkspace() {
-        val segment = find { it.contentDescription?.toString() == "案头，黑洞" }
+        val segment = find { it.contentDescription?.toString() == "笔记，黑洞" }
         if (segment != null) {
             val rect = Rect().also(segment::getBoundsInScreen)
             shell("input tap ${rect.left + rect.width() * 3 / 4} ${rect.centerY()}")
@@ -561,7 +561,7 @@ internal object RuntimeBehaviorChecks {
         if (!it.isVisibleToUser) return@find false
         val desc = it.contentDescription?.toString().orEmpty()
         val text = it.text?.toString().orEmpty()
-        desc == "打开侧边栏" || desc == "搜索当前工作区" || text == "案头" || text == "灵感" || text == "新建"
+        desc == "打开侧边栏" || desc == "搜索当前工作区" || text == "笔记" || text == "灵感" || text == "新建"
     } != null
 
     private suspend fun Ui.awaitHomeReady(timeoutMs: Long = 90_000) {

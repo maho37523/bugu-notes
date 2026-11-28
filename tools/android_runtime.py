@@ -533,7 +533,7 @@ def run_phase04b_images(session: Session) -> dict:
         labels = set(session.ui_labels())
         if '新建' in labels:
             break
-        for jump in ('返回目录', '笔记', '案头'):
+        for jump in ('返回目录', '笔记'):
             if jump in labels:
                 with contextlib.suppress(AndroidRuntimeError):
                     session.tap_label(jump, exact=(jump == '返回目录'))
@@ -614,7 +614,7 @@ def ensure_home_workspace(session: Session) -> None:
         labels = set(session.ui_labels())
         if '新建' in labels or '搜索当前工作区' in labels:
             return
-        for jump in ('返回目录', '笔记', '案头'):
+        for jump in ('返回目录', '笔记'):
             if jump in labels:
                 with contextlib.suppress(AndroidRuntimeError):
                     session.tap_label(jump, exact=(jump == '返回目录'))
@@ -915,7 +915,7 @@ def run_phase04_experience_patrol(session: Session) -> dict:
     for label, shot in (
         ('灵感', 'patrol-02-inspiration.png'),
         ('对话', 'patrol-03-chats.png'),
-        ('案头', 'patrol-04-desk-return.png'),
+        ('笔记', 'patrol-04-notes-return.png'),
     ):
         with contextlib.suppress(AndroidRuntimeError):
             session.tap_label(label, exact=True)

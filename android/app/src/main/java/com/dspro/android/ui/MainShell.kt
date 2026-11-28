@@ -122,7 +122,7 @@ internal fun MainTopBar(
                         modifier = Modifier.align(Alignment.CenterStart), size = 40.dp, iconSize = 22.dp,
                         tint = colors.paperSecondaryText, paperPress = true)
                     PaperSegmentedControl(
-                        options = listOf("案头", "黑洞"),
+                        options = listOf("笔记", "黑洞"),
                         selectedIndex = if (blackHole) 1 else 0,
                         onSelected = { index -> onModeChange(index == 1) },
                         modifier = Modifier.align(Alignment.Center).width(segmentWidth.dp),
