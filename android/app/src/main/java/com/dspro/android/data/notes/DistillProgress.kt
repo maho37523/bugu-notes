@@ -1,5 +1,6 @@
 package com.dspro.android.data.notes
 
+import com.dspro.android.media.MediaDownloadProgressFormatter
 import com.dspro.android.media.asr.AsrProgressFormatter
 import com.dspro.android.media.asr.CloudAsrPhase
 
@@ -8,6 +9,10 @@ internal data class DistillProgress(
     val processedMs: Long? = null,
     val totalMs: Long? = null,
     val downloadPercent: Int? = null,
+    val downloadBytesRead: Long? = null,
+    val downloadTotalBytes: Long? = null,
+    val downloadBytesPerSecond: Long? = null,
+    val downloadEtaSeconds: Long? = null,
     val localPercent: Int? = null,
     val fallback: Boolean = false,
     val parallelism: Int? = null,
@@ -24,8 +29,14 @@ internal data class DistillProgress(
         else -> null
     }
     val label: String get() = when (stage) {
-        DistillStage.DOWNLOADING_AUDIO -> cloudDetail?.let { "$it…" }
-            ?: downloadPercent?.let { "正在下载播客音频 $it%…" } ?: stage.label
+        DistillStage.DOWNLOADING_AUDIO -> MediaDownloadProgressFormatter.formatLabel(
+            cloudDetail ?: stage.label.removeSuffix("…"),
+            downloadPercent,
+            downloadBytesRead,
+            downloadTotalBytes,
+            downloadBytesPerSecond,
+            downloadEtaSeconds,
+        )
         DistillStage.TRANSCRIBING_CLOUD -> AsrProgressFormatter.formatCloudLabel(
             processedMs, totalMs, parallelism, estimatedTotal, completedChunks, totalChunks, cloudPhase, cloudDetail,
         )

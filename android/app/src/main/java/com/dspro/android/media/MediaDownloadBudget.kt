@@ -2,10 +2,7 @@ package com.dspro.android.media
 
 import android.content.Context
 import android.os.StatFs
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import java.io.File
-import java.net.HttpURLConnection
 
 internal object MediaDownloadBudget {
     const val TRANSCRIPT_VOLUME_RESERVE_BYTES = 150_000_000L
@@ -44,37 +41,5 @@ internal object MediaDownloadBudget {
         bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
         bytes >= 1_000 -> "${bytes / 1_000} KB"
         else -> "$bytes B"
-    }
-}
-
-internal suspend fun downloadMediaBody(
-    response: HttpURLConnection, file: File, limit: Long,
-    progress: (Int?) -> Unit = {}, availableBytes: Long = limit,
-) {
-    val length = response.getHeaderField("Content-Length")?.toLongOrNull()?.takeIf { it > 0 }
-    MediaDownloadBudget.preflight(length, limit, availableBytes)?.let { check(false) { it } }
-    val context = currentCoroutineContext()
-    response.inputStream.use { input ->
-        file.outputStream().buffered().use { output ->
-            val buffer = ByteArray(64 * 1024)
-            var bytes = 0L
-            var previousPercent = -1
-            while (true) {
-                context.ensureActive()
-                val count = input.read(buffer)
-                if (count < 0) break
-                bytes += count
-                check(bytes <= limit) { MediaDownloadBudget.overLimitDuringDownload(bytes, limit, availableBytes) }
-                output.write(buffer, 0, count)
-                length?.let {
-                    val percent = (bytes * 100 / it).toInt().coerceAtMost(100)
-                    if (percent != previousPercent) {
-                        previousPercent = percent
-                        progress(percent)
-                    }
-                }
-            }
-            check(bytes > 0 && (length == null || length == bytes)) { "媒体下载不完整，请重试" }
-        }
     }
 }

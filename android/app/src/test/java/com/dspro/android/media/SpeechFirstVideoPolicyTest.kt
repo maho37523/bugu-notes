@@ -54,7 +54,7 @@ class SpeechFirstVideoPolicyTest {
             resolve = {
                 ResolvedMedia(ResolvedMediaType.VIDEO, "标题", "简介", video = MediaSource("https://v.douyinvod.com/v.mp4"))
             },
-            downloadTrack = { _, _, _ -> files.newFile("clip.mp4") },
+            downloadTrack = { _, _, _, _ -> files.newFile("clip.mp4") },
             transcriptRouter = UnifiedTranscriptRouter(
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("嗯嗯") },
                 loadConfig = { CloudAsrConfig(useCloud = false) },
@@ -81,7 +81,7 @@ class SpeechFirstVideoPolicyTest {
             resolve = {
                 ResolvedMedia(ResolvedMediaType.VIDEO, video = MediaSource("https://v.douyinvod.com/v.mp4"))
             },
-            downloadTrack = { _, _, _ -> files.newFile("clip.mp4") },
+            downloadTrack = { _, _, _, _ -> files.newFile("clip.mp4") },
             transcriptRouter = UnifiedTranscriptRouter(
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready(text) },
                 loadConfig = { CloudAsrConfig(useCloud = false) },
@@ -106,7 +106,7 @@ class SpeechFirstVideoPolicyTest {
             resolve = {
                 ResolvedMedia(ResolvedMediaType.VIDEO, video = MediaSource("https://sns-video.xhscdn.com/v.mp4"))
             },
-            downloadTrack = { _, _, _ -> files.newFile("clip.mp4") },
+            downloadTrack = { _, _, _, _ -> files.newFile("clip.mp4") },
             transcriptRouter = UnifiedTranscriptRouter(
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Empty },
                 loadConfig = { CloudAsrConfig(useCloud = false) },

@@ -72,7 +72,7 @@ internal class VideoDistiller(
     private val transcriptRouter: UnifiedTranscriptRouter = UnifiedTranscriptRouter(localTranscripts),
     private val resolvePodcast: suspend (String, String?) -> PodcastLink = { _, _ -> PodcastLink.Other },
     private val downloadPodcast: suspend (PodcastLink.Audio, (Int?) -> Unit) -> File = { _, _ -> error("播客下载不可用") },
-    private val downloadTrack: (suspend (MediaSource, SocialPlatform?, Boolean) -> File)? = null,
+    private val downloadTrack: (suspend (MediaSource, SocialPlatform?, Boolean, (MediaDownloadProgress) -> Unit) -> Any)? = null,
     private val anchors: suspend (String, Boolean) -> List<File> = { _, _ -> emptyList() },
     private val mediaDurationSeconds: suspend (String) -> Long = { 60L },
     private val loadPersistedTranscript: suspend (String) -> String? = { null },
@@ -145,8 +145,8 @@ internal class VideoDistiller(
                         checkCurrent(note)
                         val file = try {
                             onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO))
-                            downloadPodcast(podcast) {
-                                onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO, downloadPercent = it))
+                            downloadPodcast(podcast) { percent ->
+                                onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO, downloadPercent = percent))
                             }
                         } catch (error: CancellationException) {
                             throw error
@@ -284,11 +284,27 @@ internal class VideoDistiller(
                         )
                         return transcriptNote(note, startingConfig, url, resolved, share, cached, false, null, onStage)
                     }
-                    onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO, cloudDetail = "正在下载视频"))
+                    val downloadLabel = if (audioOnly) "正在下载独立音轨" else "正在下载视频"
+                    onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO, cloudDetail = downloadLabel))
                     val downloadStarted = System.nanoTime()
                     val idx = if (audioOnly) -1 else videoIdx++
+                    var remoteAudioOnly = audioOnly
                     val file = try {
-                        downloadTrack.invoke(track, platform, audioOnly)
+                        when (val loader = downloadTrack) {
+                            null -> error("download unavailable")
+                            else -> {
+                                val loaded = loader.invoke(track, platform, audioOnly) { download ->
+                                    onProgress(download.toDistillProgress(downloadLabel))
+                                }
+                                if (loaded is TranscriptTrackLoad) {
+                                    remoteAudioOnly = loaded.remoteAudioOnly
+                                    loaded.file
+                                } else {
+                                    @Suppress("UNCHECKED_CAST")
+                                    loaded as File
+                                }
+                            }
+                        }
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -319,14 +335,14 @@ internal class VideoDistiller(
                             "audioOnly" to audioOnly,
                         ),
                     )
-                    if (!audioOnly) downloaded = file
+                    if (!audioOnly && !remoteAudioOnly) downloaded = file
                     try {
                         checkCurrent(note)
                         val localSource = file.toURI().toASCIIString()
                         DistillTrace.i("distill_transcribe_start", mapOf("noteId" to DistillTrace.shortNoteId(note.id)))
                         val result = transcriptRouter.transcribe(localSource, note.id, address, key, onProgress)
                         if (result is LocalTranscriptResult.Ready && substantialSpeech(result.text)) {
-                            val trackSource = downloaded?.toURI()?.toASCIIString() ?: localSource.takeUnless { audioOnly }
+                            val trackSource = downloaded?.toURI()?.toASCIIString() ?: localSource.takeUnless { audioOnly || remoteAudioOnly }
                             if (SpeechFirstVideoPolicy.applies(platform, active) ||
                                 DistillMediaRouting.route(transcriptDurationSeconds(localSource, downloaded), result.text) ==
                                 DistillMediaRoute.TranscriptPrimary
@@ -346,7 +362,7 @@ internal class VideoDistiller(
                             break
                         }
                     } finally {
-                        if (audioOnly) file.delete()
+                        if (audioOnly || remoteAudioOnly) file.delete()
                     }
                 }
                 if (transcriptError == null && lastDownloadError != null) {

@@ -133,7 +133,7 @@ internal class PodcastLinkResolver(
                 if (type == "text/html" || "mpegurl" in type || type == "application/dash+xml") {
                     throw PodcastDownloadException(PODCAST_RESTRICTED)
                 }
-                downloadMediaBody(response, file, available - 32_000_000L, progress, availableBytes = available)
+                downloadMediaBody(response, file, available - 32_000_000L, legacyPercent = progress, availableBytes = available)
                 if (isEncryptedAudio(file)) throw PodcastDownloadException(PODCAST_RESTRICTED)
             }.also { if (restricted(it.uri)) throw PodcastDownloadException(PODCAST_RESTRICTED) }
             complete = true

@@ -109,4 +109,4 @@ Android 的显示品牌更新为「素笺」，沿用应用包名和既有数据
 ## 2026-11-28 笔记模块命名与媒体转写策略
 
 - **笔记｜黑洞**：目录顶栏分段控件的用户可见文案恢复为「笔记」与「黑洞」。`f57b81ead0b36`（Phase 04A）曾将「笔记」改成「案头」并同步改写 `tools/regression/chaos_v070.py` 契约，同时从 `tools/check.py` 的 `LEGACY_UI_TERMS` 移除「案头」，导致后续迭代缺少回流拦截。本轮已复原 UI、androidTest/runtime 工具契约，并把「案头」重新纳入退役用语门禁；`AGENTS.md` 要求未经产品决策不得再改功能名称。
-- **转写媒体获取**：不开展抖音等平台「额外独立音轨解析/新技术路线」探索；既有 `downloadCandidates` 在解析结果已提供 `ResolvedMedia.audio` 时仍会按原序尝试独立音频候选，并与排序后的视频流、`StreamingAudioDecoder` / 云端分片 ASR 及 v0.9.5 动态空间预算一并保留。
+- **转写媒体获取**：抖音远程抽轨已证明不划算，生产**不**自动尝试；见 [探测记录](exec-plans/T-20261128-douyin-remote-audio-probe.md)。默认整段 MP4 下载（带进度的体积/速度/剩余时间）→ 本地无损 M4A → 现有 ASR；独立音轨候选与 B 站字幕策略不变。实验室代码与 `remote_audio_probe`  instrumentation 保留。

@@ -40,6 +40,9 @@ class ChatGptInstrumentation : Instrumentation() {
     private var editorCollaboration = false
     private var runtimeBehavior = false
     private var runtimeBehaviorPhase = ""
+    private var remoteAudioProbe = false
+    private var remoteShareUrl = ""
+    private var remoteProbePhase = "short"
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         syntheticAvd = arguments?.getString("synthetic_avd").orEmpty()
@@ -55,11 +58,26 @@ class ChatGptInstrumentation : Instrumentation() {
         editorCollaboration = arguments?.getString("editor_collaboration") == "true"
         runtimeBehavior = arguments?.getString("runtime_behavior") == "true"
         runtimeBehaviorPhase = arguments?.getString("runtime_behavior_phase").orEmpty()
+        remoteAudioProbe = arguments?.getString("remote_audio_probe") == "true"
+        remoteShareUrl = arguments?.getString("share_url").orEmpty().ifBlank {
+            "https://v.douyin.com/PWI-8sSSm1Q/"
+        }
+        remoteProbePhase = arguments?.getString("probe_phase").orEmpty().ifBlank { "short" }
         start()
     }
     override fun onStart() {
         val result = Bundle()
         try {
+            if (remoteAudioProbe) {
+                try {
+                    result.putString("stream", "PASS: remote audio extract; ${RemoteAudioExtractChecks.run(this, remoteShareUrl, remoteProbePhase)}")
+                    finish(Activity.RESULT_OK, result)
+                } catch (failure: Throwable) {
+                    result.putString("stream", "FAIL: remote audio extract; ${failure.stackTraceToString()}")
+                    finish(Activity.RESULT_CANCELED, result)
+                }
+                return
+            }
             check(Build.HARDWARE in setOf("ranchu", "goldfish") && syntheticAvd.startsWith("BuguSmoke"))
             if (runtimeBehavior) {
                 val details = RuntimeBehaviorChecks.run(this, runtimeBehaviorPhase)

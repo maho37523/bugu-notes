@@ -57,7 +57,7 @@ class SpeakerAnchorSamplingAndRoutingTest {
                     video = MediaSource("https://example.org/video.mp4"),
                 )
             },
-            downloadTrack = { _, _, _ -> files.newFile("bili.mp4") },
+            downloadTrack = { _, _, _, _ -> files.newFile("bili.mp4") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ ->
                 transcribed = true
                 LocalTranscriptResult.Ready(text)
@@ -74,7 +74,7 @@ class SpeakerAnchorSamplingAndRoutingTest {
     @Test fun officialSubtitlesSkipDownloadsAndAsrEvenIfMediaIsResolvable() = runBlocking {
         val distiller = VideoDistiller({ config }, { error("unexpected page text") },
             resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = text, video = MediaSource("https://example.org/video.mp4")) },
-            downloadTrack = { _, _, _ -> error("unexpected download") },
+            downloadTrack = { _, _, _, _ -> error("unexpected download") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> error("unexpected ASR") },
             anchors = { _, _ -> error("no local video") },
             prepareVisuals = { _, _, _ -> error("unexpected visual fallback") },

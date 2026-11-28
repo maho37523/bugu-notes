@@ -7,11 +7,29 @@ import com.dspro.android.network.webUri
 import java.io.File
 import java.net.HttpURLConnection
 
+internal data class TranscriptTrackLoad(
+    val file: File,
+    val remoteAudioOnly: Boolean,
+)
+
 internal class TranscriptMediaDownloader(
     private val context: Context,
     private val http: HttpRedirectClient = HttpRedirectClient(),
 ) {
-    suspend fun downloadForTranscript(video: MediaSource, platform: SocialPlatform?, audioOnly: Boolean): File {
+    suspend fun loadForTranscript(
+        video: MediaSource,
+        platform: SocialPlatform?,
+        audioOnly: Boolean,
+        onDownload: (MediaDownloadProgress) -> Unit = {},
+    ): TranscriptTrackLoad =
+        TranscriptTrackLoad(downloadForTranscript(video, platform, audioOnly, onDownload), remoteAudioOnly = audioOnly)
+
+    suspend fun downloadForTranscript(
+        video: MediaSource,
+        platform: SocialPlatform?,
+        audioOnly: Boolean,
+        onDownload: (MediaDownloadProgress) -> Unit = {},
+    ): File {
         val uri = requireNotNull(webUri(video.url))
         val file = File.createTempFile("distill-track-", if (audioOnly) ".m4a" else ".mp4", context.cacheDir)
         var complete = false
@@ -38,7 +56,7 @@ internal class TranscriptMediaDownloader(
                     "distill_download_probe",
                     mapOf("declared" to declared, "limit" to limit, "type" to type.ifBlank { "unknown" }),
                 )
-                downloadMediaBody(connection, file, limit, availableBytes = available)
+                downloadMediaBody(connection, file, limit, progress = onDownload, availableBytes = available)
             }
             complete = true
             DistillTrace.i("distill_download_file", mapOf("bytes" to file.length(), "audioOnly" to audioOnly))

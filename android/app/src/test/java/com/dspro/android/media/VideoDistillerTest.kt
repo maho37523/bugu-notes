@@ -330,7 +330,7 @@ class VideoDistillerTest {
         var downloaded = false
         val distiller = VideoDistiller({ config }, { error("unexpected metadata fallback") },
             resolve = { error("page resolve must not run") },
-            downloadTrack = { source, _, _ ->
+            downloadTrack = { source, _, _, _ ->
                 downloaded = true
                 assertEquals(mediaUrl, source.url)
                 files.newFile("foreground.mp4")
@@ -378,7 +378,7 @@ class VideoDistillerTest {
                     fallbackVideos = listOf(MediaSource(fallback)),
                 )
             },
-            downloadTrack = { source, _, _ ->
+            downloadTrack = { source, _, _, _ ->
                 attempts += source.url
                 if (source.url == primary) error("HTTP 403")
                 files.newFile("douyin-backup.mp4")
@@ -406,7 +406,7 @@ class VideoDistillerTest {
                     fallbackVideos = listOf(MediaSource(fallback)),
                 )
             },
-            downloadTrack = { source, _, _ ->
+            downloadTrack = { source, _, _, _ ->
                 attempts += source.url
                 if (source.url == primary) error("HTTP 403")
                 files.newFile("backup.mp4")
@@ -429,7 +429,7 @@ class VideoDistillerTest {
             resolve = {
                 ResolvedMedia(ResolvedMediaType.IMAGE_POST, "纯文字标题", "这是一段足够长的纯文字正文", imageUrls = emptyList())
             },
-            downloadTrack = { _, _, _ -> downloads++; error("should not download") },
+            downloadTrack = { _, _, _, _ -> downloads++; error("should not download") },
             prepareVisuals = { _, _, _ -> DistillVisuals() },
             complete = { _, _, input, images, _, _ ->
                 distilled = true
@@ -453,7 +453,7 @@ class VideoDistillerTest {
                 resolved++
                 ResolvedMedia(ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT, "封面标题", "#热词")
             },
-            downloadTrack = { source, _, _ ->
+            downloadTrack = { source, _, _, _ ->
                 assertEquals(mediaUrl, source.url)
                 files.newFile("foreground.mp4")
             },

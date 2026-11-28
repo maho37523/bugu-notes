@@ -425,12 +425,12 @@ private fun ChaosCard(
                                     val capsuleProgress = progress?.takeIf { it.stage == note.stage }
                                     key(
                                         capsuleProgress?.cloudPhase,
-                                        capsuleProgress?.cloudDetail,
                                         capsuleProgress?.completedChunks,
                                         capsuleProgress?.totalChunks,
                                         capsuleProgress?.downloadPercent,
+                                        capsuleProgress?.downloadBytesRead to capsuleProgress?.downloadBytesPerSecond,
                                         capsuleProgress?.localPercent,
-                                        note.stage,
+                                        capsuleProgress?.label,
                                     ) {
                                         Text(
                                             capsuleProgress?.label ?: note.stage.label,

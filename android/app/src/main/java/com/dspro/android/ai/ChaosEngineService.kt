@@ -70,7 +70,7 @@ internal class ChaosEngineService(
         transcripts, resolver::resolve, prepareVisuals = ::prepareVisuals, checkCurrent = ::checkCurrent,
         transcriptRouter = transcriptRouter, resolvePodcast = podcast::resolve,
         downloadPodcast = { audio, progress -> podcast.download(audio, context.cacheDir.resolve("podcast_downloads"), progress) },
-        downloadTrack = transcriptDownloader::downloadForTranscript, anchors = SpeakerAnchorFrameExtractor(context)::extract,
+        downloadTrack = transcriptDownloader::loadForTranscript, anchors = SpeakerAnchorFrameExtractor(context)::extract,
         mediaDurationSeconds = slicer::durationSeconds,
         loadPersistedTranscript = notes::loadPersistedTranscriptText,
         onTranscriptCaptured = notes::persistTranscriptCapture),
