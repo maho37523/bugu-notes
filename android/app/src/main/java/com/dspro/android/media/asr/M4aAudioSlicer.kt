@@ -22,13 +22,17 @@ internal sealed class M4aSliceResult {
 internal object M4aAudioSlicer {
     const val TARGET_CHUNK_MS = 90_000L
 
-    suspend fun slice(source: File, outputDir: File): M4aSliceResult {
+    suspend fun slice(
+        source: File,
+        outputDir: File,
+        onSampleProgress: ((processedMs: Long, totalMs: Long?) -> Unit)? = null,
+    ): M4aSliceResult {
         if (!source.isFile || source.length() < 8) return fallback("not a file")
         if (!outputDir.isDirectory && !outputDir.mkdirs() && !outputDir.isDirectory) return fallback("output dir")
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(source.absolutePath)
-            return M4aSliceMux.sliceFromExtractor(extractor, outputDir)
+            return M4aSliceMux.sliceFromExtractor(extractor, outputDir, onSampleProgress = onSampleProgress)
         } catch (error: kotlin.coroutines.cancellation.CancellationException) {
             throw error
         } catch (error: Exception) {

@@ -30,6 +30,7 @@ import com.dspro.android.media.downloadPostCollage
 import com.dspro.android.media.previewBase64
 import com.dspro.android.media.asr.UnifiedTranscriptRouter
 import com.dspro.android.data.notes.DistillProgress
+import com.dspro.android.data.notes.DistillProgressSupport
 import com.dspro.android.media.PodcastLinkResolver
 import com.dspro.android.media.SpeakerAnchorFrameExtractor
 import com.dspro.android.media.TranscriptMediaDownloader
@@ -67,10 +68,17 @@ internal class ChaosEngineService(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val podcast = PodcastLinkResolver(http)
     private val distiller = ChaosDistiller(loadConfig, VideoDistiller(loadConfig, { LinkMetaExtractor.extract(it) },
-        transcripts, resolver::resolve, prepareVisuals = ::prepareVisuals, checkCurrent = ::checkCurrent,
+        transcripts, resolver::resolve,
+        prepareVisuals = { note, source, visual, progress ->
+            chaosPrepareVisuals(context, note, source, visual, slicer, media, http, progress, ::storePreview)
+        },
+        checkCurrent = ::checkCurrent,
         transcriptRouter = transcriptRouter, resolvePodcast = podcast::resolve,
         downloadPodcast = { audio, progress -> podcast.download(audio, context.cacheDir.resolve("podcast_downloads"), progress) },
-        downloadTrack = transcriptDownloader::loadForTranscript, anchors = SpeakerAnchorFrameExtractor(context)::extract,
+        downloadTrack = transcriptDownloader::loadForTranscript,
+        anchors = { source, hourly, onProgress ->
+            SpeakerAnchorFrameExtractor(context).extract(source, hourly, onProgress)
+        },
         mediaDurationSeconds = slicer::durationSeconds,
         loadPersistedTranscript = notes::loadPersistedTranscriptText,
         onTranscriptCaptured = notes::persistTranscriptCapture),
@@ -267,12 +275,10 @@ internal class ChaosEngineService(
         if (note.distillStatus != "PENDING" && dao.prepareDistillRetry(noteId, false) == 0) return
         if (noteId in cancelling) return
         val sharedTitle = note.pendingShareTitle()
-        progresses.update { it + (noteId to DistillProgress(DistillStage.PARSING_LINK)) }
+        reportProgress(noteId, DistillProgress(DistillStage.PARSING_LINK))
         when (val result = distiller.distill(note, direct, localVideo?.toString(), force,
-            onStage = { next ->
-                progresses.update { if (it[noteId]?.stage == next) it else it + (noteId to DistillProgress(next)) }
-            },
-            onProgress = { progress -> progresses.update { it + (noteId to progress) } },
+            onStage = { next -> reportProgress(noteId, DistillProgress(next)) },
+            onProgress = { progress -> reportProgress(noteId, progress) },
         ) { edge -> prepareImage(note, edge) }) {
             ChaosDistillResult.Skipped -> dao.setDistillStatus(noteId, "SKIPPED", sharedTitle = sharedTitle)
             is ChaosDistillResult.NeedsForegroundExtract ->
@@ -300,52 +306,8 @@ internal class ChaosEngineService(
         return uploadEdge?.let { previewBase64(preview, it, square = note.id.startsWith(SCREEN_CAPTURE_ID_PREFIX)) }
     }
 
-    private suspend fun prepareVisuals(note: NoteEntity, source: ResolvedMedia, visualPrimary: Boolean): DistillVisuals {
-        val local = note.localMediaUri
-        val visuals = if (source.mediaType == ResolvedMediaType.IMAGE_POST) {
-            val collage = downloadPostCollage(context, source.imageUrls, source.imageHeaders, http)
-            DistillVisuals(imageCollage = collage, error = "图文原图下载或解码失败".takeIf { collage == null })
-        } else {
-            val result = if (local != null) {
-                slicer.sliceLocalUri(context, media.uri(local), visualPrimary)
-            } else if (note.mediaType == "VIDEO") {
-                val uri = source.video?.url ?: return DistillVisuals(error = "请从相册重新分享视频")
-                slicer.sliceLocalUri(context, media.uri(uri), visualPrimary)
-            } else {
-                val platform = (ChaosDerived.sourceUrl(note.derivedJson) ?: LinkMetaExtractor.firstUrl(note.content))
-                    ?.let(GhostSnifferParser::streamPlatform)
-                val track = source.video ?: return DistillVisuals(error = "未解析到视频直链")
-                if (track.url.startsWith("file:")) slicer.sliceLocalUri(context, Uri.parse(track.url), visualPrimary)
-                else slicer.slice(track, platform, visualPrimary)
-            }
-            result.fold(
-                onSuccess = { DistillVisuals(it.subtitleWalls.map(::File), it.panoramas.map(::File),
-                    coverFrame = it.coverFramePath?.let(::File)) },
-                onFailure = { error ->
-                    val reason = if (error is IllegalStateException || error is IllegalArgumentException) error.message else null
-                    DistillVisuals(error = reason ?: "视频抽帧失败")
-                },
-            )
-        }
-        try {
-            val anchor = visuals.coverFrame
-            if (anchor != null && media.preview(UnifiedNotePayload.storedCoverPath(note.distilledCollagePath, note.mediaType)) == null) {
-                val dir = File(context.filesDir, "collages")
-                check(dir.mkdirs() || dir.isDirectory)
-                val preview = File(dir, "cover_${UUID.randomUUID()}.jpg")
-                try {
-                    anchor.copyTo(preview)
-                } catch (error: Throwable) {
-                    preview.delete()
-                    throw error
-                }
-                storePreview(note, local, preview)
-            }
-            return visuals
-        } catch (error: Throwable) {
-            visuals.release()
-            throw error
-        }
+    private fun reportProgress(noteId: String, next: DistillProgress) {
+        progresses.update { map -> map + (noteId to DistillProgressSupport.merge(map[noteId], next)) }
     }
 
     private fun NoteEntity.pendingShareTitle() =

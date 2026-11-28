@@ -62,7 +62,7 @@ class SpeakerAnchorSamplingAndRoutingTest {
                 transcribed = true
                 LocalTranscriptResult.Ready(text)
             },
-            prepareVisuals = { _, _, _ -> error("unexpected visual fallback") },
+            prepareVisuals = { _, _, _, _ -> error("unexpected visual fallback") },
             complete = { _, _, input, _, _, _ ->
                 assertTrue(transcribed)
                 assertTrue(text in input)
@@ -76,8 +76,8 @@ class SpeakerAnchorSamplingAndRoutingTest {
             resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = text, video = MediaSource("https://example.org/video.mp4")) },
             downloadTrack = { _, _, _, _ -> error("unexpected download") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> error("unexpected ASR") },
-            anchors = { _, _ -> error("no local video") },
-            prepareVisuals = { _, _, _ -> error("unexpected visual fallback") },
+            anchors = { _, _, _ -> error("no local video") },
+            prepareVisuals = { _, _, _, _ -> error("unexpected visual fallback") },
             complete = { target, _, input, images, _, _ ->
                 assertEquals("main", target.model)
                 assertTrue("[00:01]" in input && images.isEmpty())
@@ -90,8 +90,8 @@ class SpeakerAnchorSamplingAndRoutingTest {
         val image = files.newFile("temporary-stamped.jpg")
         val distiller = VideoDistiller({ config }, { error("unexpected page text") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready(text) },
-            anchors = { source, hourly -> assertEquals(local.localMediaUri, source); assertFalse(hourly); listOf(image) },
-            prepareVisuals = { _, _, _ -> error("ROI walls are only a fallback") },
+            anchors = { source, hourly, _ -> assertEquals(local.localMediaUri, source); assertFalse(hourly); listOf(image) },
+            prepareVisuals = { _, _, _, _ -> error("ROI walls are only a fallback") },
             encodeImage = { file, _ -> file.name },
             complete = { target, _, input, images, _, _ ->
                 assertEquals("", target.fastModel)
@@ -112,15 +112,15 @@ class SpeakerAnchorSamplingAndRoutingTest {
         val panorama = files.newFile()
         val distiller = VideoDistiller({ config }, { error("unexpected page text") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.NoAudioTrack },
-            anchors = { _, _ -> error("silence has no speech anchors") },
-            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(panorama)) },
+            anchors = { _, _, _ -> error("silence has no speech anchors") },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(panoramas = listOf(panorama)) },
             encodeImage = { file, _ -> file.name },
             complete = { _, _, _, images, _, _ -> assertEquals(listOf(panorama.name), images); draft })
         assertTrue(distiller.distill(local, null) is ChaosDistillResult.Done)
         assertFalse(panorama.exists())
         val blocked = VideoDistiller({ config }, { error("unexpected page text") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Empty },
-            prepareVisuals = { _, _, _ -> error("must not slice") },
+            prepareVisuals = { _, _, _, _ -> error("must not slice") },
             complete = { _, _, _, _, _, _ -> draft })
         assertTrue(blocked.distill(local, null) is ChaosDistillResult.Failed)
     }
@@ -158,8 +158,8 @@ class SpeakerAnchorSamplingAndRoutingTest {
         val calls = ConcurrentLinkedQueue<Pair<String, List<String>>>()
         val distiller = VideoDistiller({ config }, { error("unexpected page text") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready(text.repeat(230)) },
-            anchors = { _, _ -> listOf(frame) },
-            prepareVisuals = { _, _, _ -> error("unexpected video walls") },
+            anchors = { _, _, _ -> listOf(frame) },
+            prepareVisuals = { _, _, _, _ -> error("unexpected video walls") },
             encodeImage = { file, _ -> file.name },
             complete = { _, system, input, images, _, _ ->
                 calls.add(input to images)

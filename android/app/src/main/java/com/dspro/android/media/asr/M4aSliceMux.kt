@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import com.dspro.android.data.notes.DistillProgressThrottle
 import com.dspro.android.media.DistillTrace
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -18,6 +19,7 @@ internal object M4aSliceMux {
         outputDir: File,
         stopAfterMs: Long? = null,
         maxChunkMs: Long = M4aAudioSlicer.TARGET_CHUNK_MS,
+        onSampleProgress: ((processedMs: Long, totalMs: Long?) -> Unit)? = null,
     ): M4aSliceResult {
         val created = mutableListOf<File>()
         val started = System.nanoTime()
@@ -37,6 +39,10 @@ internal object M4aSliceMux {
             var muxerTrack = -1
             var chunkBytes = 0L
             var totalDurationMs = 0L
+            val throttle = DistillProgressThrottle(400)
+            val declaredTotalMs = format.getLong(MediaFormat.KEY_DURATION)
+                .takeIf { it > 0 }
+                ?.let { it / 1_000L }
 
             fun closeMuxer(endMs: Long) {
                 runCatching { muxer?.stop() }
@@ -93,6 +99,12 @@ internal object M4aSliceMux {
                 chunkBytes += sampleSize
                 sawSample = true
                 totalDurationMs = maxOf(totalDurationMs, sampleMs)
+                throttle.emit {
+                    onSampleProgress?.invoke(
+                        sampleMs,
+                        declaredTotalMs ?: totalDurationMs.takeIf { it > 0 },
+                    )
+                }
                 if (!extractor.advance()) break
             }
 

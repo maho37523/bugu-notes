@@ -70,7 +70,7 @@ internal class CloudAsrEngine(
     private val describe: (String) -> AsrAudioInput? = { null },
     private val client: CloudAsrClient = CloudAsrClient(),
     private val durationStore: AsrDurationEmaStore? = null,
-    private val sliceM4a: suspend (File, File) -> M4aSliceResult = { source, dir -> M4aAudioSlicer.slice(source, dir) },
+    private val sliceM4a: suspend (File, File, ((Long, Long?) -> Unit)?) -> M4aSliceResult = ::defaultM4aSlice,
 ) {
     private val decoding = Mutex()
 
@@ -158,7 +158,7 @@ internal class CloudAsrEngine(
                 if (container != null) {
                     DistillTrace.i("cloud_asr_strategy", mapOf("strategy" to "M4A", "ext" to container.extension))
                     val sliceStarted = System.nanoTime()
-                    val slice = sliceM4a(container.file, chunkDirectory)
+                    val slice = sliceM4aTracked(sliceM4a, container.file, chunkDirectory, onProgress, client.limiter.limit)
                     val sliceMs = (System.nanoTime() - sliceStarted) / 1_000_000
                     when (slice) {
                         is M4aSliceResult.Success -> {

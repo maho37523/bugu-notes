@@ -110,3 +110,4 @@ Android 的显示品牌更新为「素笺」，沿用应用包名和既有数据
 
 - **笔记｜黑洞**：目录顶栏分段控件的用户可见文案恢复为「笔记」与「黑洞」。`f57b81ead0b36`（Phase 04A）曾将「笔记」改成「案头」并同步改写 `tools/regression/chaos_v070.py` 契约，同时从 `tools/check.py` 的 `LEGACY_UI_TERMS` 移除「案头」，导致后续迭代缺少回流拦截。本轮已复原 UI、androidTest/runtime 工具契约，并把「案头」重新纳入退役用语门禁；`AGENTS.md` 要求未经产品决策不得再改功能名称。
 - **转写媒体获取**：抖音远程抽轨已证明不划算，生产**不**自动尝试；见 [探测记录](exec-plans/T-20261128-douyin-remote-audio-probe.md)。默认整段 MP4 下载（带进度的体积/速度/剩余时间）→ 本地无损 M4A → 现有 ASR；独立音轨候选与 B 站字幕策略不变。实验室代码与 `remote_audio_probe`  instrumentation 保留。
+- **黑洞进度**：活动卡片统一展示 2dp 线性进度条（可计量为百分比，不可计量为不确定动画并附已耗时）；`DistillProgress` / 前台通知共享同一进度源，阶段包括下载、抽帧、M4A 提取、分片转写、视觉锚点与 AI 分块整理。

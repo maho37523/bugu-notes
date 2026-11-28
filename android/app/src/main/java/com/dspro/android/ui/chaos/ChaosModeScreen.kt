@@ -70,7 +70,6 @@ import com.dspro.android.ui.rememberChaosCardTransitionSpec
 import com.dspro.android.ui.paperFastVerticalExpand
 import com.dspro.android.ui.paperFastVerticalShrink
 import com.dspro.android.ui.paperPressable
-import com.dspro.android.ui.rememberAnimatedProgress
 import com.dspro.android.ui.rememberPaperMotionTokens
 import com.dspro.android.ui.paperBackground
 import com.dspro.android.ui.LocalThumbnailLoader
@@ -402,54 +401,7 @@ private fun ChaosCard(
                 label = "chaosCardStatus",
             ) { key ->
                 when {
-                    key.active -> {
-                        val percent = progress?.takeIf { it.stage == note.stage }?.percent
-                        val animated = rememberAnimatedProgress(PaperMotionPolicy.progressFromPercent(percent))
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Row(
-                                    Modifier.weight(1f).heightIn(min = 28.dp).clip(PaperTokens.ShapeSm)
-                                        .background(colors.secondaryContainer).padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    CircularProgressIndicator(
-                                        Modifier.size(12.dp),
-                                        strokeWidth = 1.5.dp,
-                                        color = colors.paperAccentText,
-                                    )
-                                    val capsuleProgress = progress?.takeIf { it.stage == note.stage }
-                                    key(
-                                        capsuleProgress?.cloudPhase,
-                                        capsuleProgress?.completedChunks,
-                                        capsuleProgress?.totalChunks,
-                                        capsuleProgress?.downloadPercent,
-                                        capsuleProgress?.downloadBytesRead to capsuleProgress?.downloadBytesPerSecond,
-                                        capsuleProgress?.localPercent,
-                                        capsuleProgress?.label,
-                                    ) {
-                                        Text(
-                                            capsuleProgress?.label ?: note.stage.label,
-                                            fontSize = 12.sp, color = colors.onSecondaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                ChaosCompactAction("取消", emphasized = false, click = cancel)
-                            }
-                            if (percent != null) {
-                                LinearProgressIndicator(
-                                    progress = { animated },
-                                    modifier = Modifier.fillMaxWidth().height(2.dp).clip(PaperTokens.PillShape),
-                                    color = colors.paperAccentText,
-                                    trackColor = colors.outlineVariant.copy(alpha = 0.5f),
-                                )
-                            }
-                        }
-                    }
+                    key.active -> ChaosCardActiveProgress(note.stage, progress, cancel)
                     key.needsAction -> {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             val needsPage = note.stage == DistillStage.NEEDS_WEB_EXTRACT

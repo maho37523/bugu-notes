@@ -49,23 +49,22 @@ internal class ChaosDistiller(
         return requests.withLock {
             try {
                 if (note.mediaType in setOf("AUDIO", "VIDEO") || url != null) {
-                    return@withLock video.distill(note, url, direct, localVideoUri, onStage, { progress ->
-                        onStage(progress.stage)
-                        onProgress(progress)
-                    }, preferCached = force)
+                    return@withLock relayDistillStages(onStage, onProgress) { relayStage, relayProgress ->
+                        video.distill(note, url, direct, localVideoUri, relayStage, relayProgress, preferCached = force)
+                    }
                 }
                 val screenCapture = note.mediaType == "IMAGE" && note.id.startsWith(SCREEN_CAPTURE_ID_PREFIX)
-                if (note.mediaType == "IMAGE") onStage(DistillStage.EXTRACTING_MEDIA)
+                if (note.mediaType == "IMAGE") reportChaosStage(DistillStage.EXTRACTING_MEDIA, onStage, onProgress)
                 val image = if (note.mediaType == "IMAGE" && !screenCapture) prepareImage(768) else null
                 val config = mainDistillConfig(loadConfig())
                 if (screenCapture) {
                     val profile = budgetedCollage(config)
                     val collage = profile?.let { prepareImage(it.edge) }
-                    onStage(DistillStage.DISTILLING)
+                    reportChaosStage(DistillStage.DISTILLING, onStage, onProgress)
                     return@withLock dryGoods(note, config, collage, if (collage == null) 0 else requireNotNull(profile).tokens)
                 }
                 val data = note.content.firstCharacters(2500).ifBlank { "整理这份图片。" }
-                onStage(DistillStage.DISTILLING)
+                reportChaosStage(DistillStage.DISTILLING, onStage, onProgress)
                 val response = submit(note, config, DISTILL_SYSTEM, data, image, DISTILL_MAX_TOKENS, false)
                 ChaosDistillResult.Done(ChaosDerived.parse(response))
             } catch (error: CancellationException) {

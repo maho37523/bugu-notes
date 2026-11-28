@@ -35,7 +35,7 @@ class CloudAsrEngineM4aTest {
             chunkDirectory = wavs,
             describe = { null },
             client = client,
-            sliceM4a = { _, _ ->
+            sliceM4a = { _, _, _ ->
                 M4aSliceResult.Success(
                     listOf(
                         M4aSliceChunk(1, chunkFile, 0, 90_000, chunkFile.length()),
@@ -78,7 +78,7 @@ class CloudAsrEngineM4aTest {
             },
             chunkDirectory = wavs,
             client = client,
-            sliceM4a = { _, _ ->
+            sliceM4a = { _, _, _ ->
                 M4aSliceResult.Success(
                     listOf(M4aSliceChunk(1, chunkFile, 0, 1_000, chunkFile.length())),
                     1_000,

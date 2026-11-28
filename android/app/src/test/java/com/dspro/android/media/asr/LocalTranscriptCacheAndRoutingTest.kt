@@ -50,7 +50,7 @@ class LocalTranscriptCacheAndRoutingTest {
 
         val stages = mutableListOf<DistillStage>()
         val first = VideoDistiller({ config }, { error("unexpected page") }, localTranscripts = provider(firstBackend),
-            prepareVisuals = { _, _, _ -> error("ASR should skip visuals") }, complete = { _, _, input, images, _, _ ->
+            prepareVisuals = { _, _, _, _ -> error("ASR should skip visuals") }, complete = { _, _, input, images, _, _ ->
                 assertTrue("[00:00] 测试语音。通过合成音频验证离线模型识别结果能够跨主脑失败和重试保留。" in input && images.isEmpty())
                 throw SocketTimeoutException()
             })
@@ -66,7 +66,7 @@ class LocalTranscriptCacheAndRoutingTest {
         // Both a fresh provider and the original temporary share URI can be absent on retry.
         modelDir.resolve(model.name).delete()
         val retry = VideoDistiller({ config }, { error("unexpected page") }, localTranscripts = provider(secondBackend),
-            prepareVisuals = { _, _, _ -> error("cache should skip visuals") }, complete = { _, _, input, images, _, _ ->
+            prepareVisuals = { _, _, _, _ -> error("cache should skip visuals") }, complete = { _, _, input, images, _, _ ->
                 assertTrue("[00:00] 测试语音。通过合成音频验证离线模型识别结果能够跨主脑失败和重试保留。" in input && images.isEmpty())
                 draft
             })
@@ -85,7 +85,7 @@ class LocalTranscriptCacheAndRoutingTest {
             transcripts = TranscriptProvider { SoftTranscriptResult(transcript = "[00:00] YouTube 官网软字幕".repeat(12)) },
             resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "[00:00] B 站官网软字幕正文".repeat(12)) },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> error("soft captions have priority") },
-            prepareVisuals = { _, _, _ -> error("fallback was unused") },
+            prepareVisuals = { _, _, _, _ -> error("fallback was unused") },
             complete = { _, _, input, images, _, _ ->
                 assertTrue("官网软字幕" in input && images.isEmpty())
                 draft
@@ -106,7 +106,7 @@ class LocalTranscriptCacheAndRoutingTest {
         val video = media.copy(mediaType = "VIDEO", localMediaUri = "content://fixture/video")
         var frames = 0
         val distiller = VideoDistiller({ config }, { error("unexpected page") }, localTranscripts = provider,
-            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("visual-${frames++}.jpg"))) },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("visual-${frames++}.jpg"))) },
             encodeImage = { file, _ -> file.name },
             complete = { _, _, _, images, _, _ -> assertTrue(images.single().startsWith("visual-")); draft })
 
@@ -128,7 +128,7 @@ class LocalTranscriptCacheAndRoutingTest {
         val requests = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val distiller = VideoDistiller({ config }, { error("unexpected page") },
             localTranscripts = LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready(transcript) },
-            prepareVisuals = { _, _, _ -> error("audio has no visual route") },
+            prepareVisuals = { _, _, _, _ -> error("audio has no visual route") },
             complete = { _, system, input, images, _, _ ->
                 assertTrue(images.isEmpty())
                 requests.add(input)

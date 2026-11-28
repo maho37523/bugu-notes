@@ -20,6 +20,7 @@ import com.dspro.android.data.notes.NoteEntity
 import com.dspro.android.data.notes.TranscriptCapture
 import com.dspro.android.data.notes.DistillStage
 import com.dspro.android.data.notes.DistillProgress
+import com.dspro.android.data.notes.DistillProgressThrottle
 import com.dspro.android.domain.media.MediaSource
 import com.dspro.android.domain.media.SoftTranscriptResult
 import com.dspro.android.domain.media.TranscriptProvider
@@ -59,7 +60,8 @@ internal class VideoDistiller(
     private val extractLink: suspend (String) -> String,
     private val transcripts: TranscriptProvider = TranscriptProvider { SoftTranscriptResult() },
     private val resolve: suspend (String) -> ResolvedMedia? = PlatformMediaResolver()::resolve,
-    private val prepareVisuals: suspend (NoteEntity, ResolvedMedia, Boolean) -> DistillVisuals = { _, _, _ -> DistillVisuals() },
+    private val prepareVisuals: suspend (NoteEntity, ResolvedMedia, Boolean, (DistillProgress) -> Unit) -> DistillVisuals =
+        { _, _, _, _ -> DistillVisuals() },
     private val checkCurrent: suspend (NoteEntity) -> Unit = {},
     private val encodeImage: (File, Int?) -> String = { file, edge ->
         if (edge == null) encodeFile(file, 3_000_000) else previewBase64(file, edge)
@@ -73,7 +75,7 @@ internal class VideoDistiller(
     private val resolvePodcast: suspend (String, String?) -> PodcastLink = { _, _ -> PodcastLink.Other },
     private val downloadPodcast: suspend (PodcastLink.Audio, (Int?) -> Unit) -> File = { _, _ -> error("播客下载不可用") },
     private val downloadTrack: (suspend (MediaSource, SocialPlatform?, Boolean, (MediaDownloadProgress) -> Unit) -> Any)? = null,
-    private val anchors: suspend (String, Boolean) -> List<File> = { _, _ -> emptyList() },
+    private val anchors: suspend (String, Boolean, (DistillProgress) -> Unit) -> List<File> = { _, _, _ -> emptyList() },
     private val mediaDurationSeconds: suspend (String) -> Long = { 60L },
     private val loadPersistedTranscript: suspend (String) -> String? = { null },
     private val onTranscriptCaptured: suspend (TranscriptCapture) -> Unit = {},
@@ -108,7 +110,7 @@ internal class VideoDistiller(
                 onStage(DistillStage.DISTILLING)
                 return distillTranscript(
                     note, startingConfig, url, ResolvedMedia(ResolvedMediaType.UNKNOWN), share,
-                    text, soft = false, sourceType = "MEDIA_IMPORT",
+                    text, soft = false, sourceType = "MEDIA_IMPORT", onProgress = onProgress,
                 )
             }
         }
@@ -122,7 +124,10 @@ internal class VideoDistiller(
                     mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "remote", "chars" to text.length),
                 )
                 onStage(DistillStage.DISTILLING)
-                return distillTranscript(note, startingConfig, url, ResolvedMedia(ResolvedMediaType.UNKNOWN), share, text, soft = false, sourceType = asrSource)
+                return distillTranscript(
+                    note, startingConfig, url, ResolvedMedia(ResolvedMediaType.UNKNOWN), share, text,
+                    soft = false, sourceType = asrSource, onProgress = onProgress,
+                )
             }
         }
         if (address != null && podcastCandidate) {
@@ -167,6 +172,7 @@ internal class VideoDistiller(
                     return distillTranscript(
                         note, startingConfig, url, ResolvedMedia(ResolvedMediaType.UNKNOWN, podcast.title),
                         share, result.text, soft = false, sourceType = asrSource, durationMs = durationMs,
+                        onProgress = onProgress,
                     )
                 }
                 PodcastLink.Other -> if (direct != null) return ChaosDistillResult.Failed("页面音频地址无效，请重新提取")
@@ -218,8 +224,10 @@ internal class VideoDistiller(
         }
         val soft = resolved.softSubtitle?.takeIf(String::isNotBlank)
         if (soft != null && SoftSubtitleCoverage.usable(resolved.durationSeconds, soft)) {
-            return transcriptNote(note, startingConfig, url, resolved, share, soft, true,
-                resolved.video?.url.takeIf { note.mediaType == "VIDEO" || explicitImport }, onStage)
+            return transcriptNote(
+                note, startingConfig, url, resolved, share, soft, true,
+                resolved.video?.url.takeIf { note.mediaType == "VIDEO" || explicitImport }, onStage, onProgress,
+            )
         }
         if (address != null && !podcastCandidate && !preferCached) {
             transcriptRouter.cachedRemote(address, note.id)?.takeIf(::substantialSpeech)?.let { text ->
@@ -227,7 +235,7 @@ internal class VideoDistiller(
                     "distill_cache_hit",
                     mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "remote", "chars" to text.length),
                 )
-                return transcriptNote(note, startingConfig, url, resolved, share, text, false, null, onStage)
+                return transcriptNote(note, startingConfig, url, resolved, share, text, false, null, onStage, onProgress)
             }
         }
         if (resolved.mediaType == ResolvedMediaType.NEEDS_FOREGROUND_EXTRACT && !boundImport) {
@@ -252,7 +260,7 @@ internal class VideoDistiller(
                     if (SpeechFirstVideoPolicy.applies(platform, active)) {
                         if (substantialSpeech(result.text)) {
                             return transcriptNote(note, startingConfig, url, active, share, result.text, false,
-                                source.takeIf { localVideo }, onStage)
+                                source.takeIf { localVideo }, onStage, onProgress)
                         }
                         return speechFirstAsrFailure(platform, result, active.video != null, LocalTranscriptResult::toDistillFailure)
                     }
@@ -260,7 +268,7 @@ internal class VideoDistiller(
                     val route = DistillMediaRouting.route(durationSec, result.text)
                     if (localAudio || route == DistillMediaRoute.TranscriptPrimary && substantialSpeech(result.text)) {
                         return transcriptNote(note, startingConfig, url, active, share, result.text, false,
-                            source.takeIf { localVideo }, onStage)
+                            source.takeIf { localVideo }, onStage, onProgress)
                     }
                 }
                 if (localAudio) return result.toFailure()
@@ -282,7 +290,7 @@ internal class VideoDistiller(
                             "distill_cache_hit",
                             mapOf("noteId" to DistillTrace.shortNoteId(note.id), "kind" to "media", "chars" to cached.length),
                         )
-                        return transcriptNote(note, startingConfig, url, resolved, share, cached, false, null, onStage)
+                        return transcriptNote(note, startingConfig, url, resolved, share, cached, false, null, onStage, onProgress)
                     }
                     val downloadLabel = if (audioOnly) "正在下载独立音轨" else "正在下载视频"
                     onProgress(DistillProgress(DistillStage.DOWNLOADING_AUDIO, cloudDetail = downloadLabel))
@@ -348,7 +356,7 @@ internal class VideoDistiller(
                                 DistillMediaRoute.TranscriptPrimary
                             ) {
                                 return transcriptNote(note, startingConfig, url, active, share, result.text, false,
-                                    trackSource, onStage)
+                                    trackSource, onStage, onProgress)
                             }
                         }
                         transcriptError = result
@@ -385,12 +393,12 @@ internal class VideoDistiller(
                     note, startingConfig, url, address, platform, localVideo, fallback, share,
                     transcriptError, downloaded, onStage, ::substantialSpeech,
                     distillTranscriptPath = { text, track ->
-                        transcriptNote(note, startingConfig, url, fallback, share, text, false, track, onStage)
+                        transcriptNote(note, startingConfig, url, fallback, share, text, false, track, onStage, onProgress)
                     },
                     silentVisualPath = {
                         visualPipeline.distillVisuals(
                             note, startingConfig, url, address, platform, localVideo, fallback, share,
-                            transcriptError, visualPrimary = true, onStage,
+                            transcriptError, visualPrimary = true, onStage, onProgress,
                         )
                     },
                     errorFor = LocalTranscriptResult::toDistillFailure,
@@ -405,8 +413,10 @@ internal class VideoDistiller(
                 LocalTranscriptResult.NoAudioTrack -> true
                 else -> false
             }
-            return visualPipeline.distillVisuals(note, startingConfig, url, address, platform, localVideo, fallback, share,
-                transcriptError, visualPrimary, onStage)
+            return visualPipeline.distillVisuals(
+                note, startingConfig, url, address, platform, localVideo, fallback, share,
+                transcriptError, visualPrimary, onStage, onProgress,
+            )
         } finally {
             downloaded?.delete()
         }
@@ -415,13 +425,15 @@ internal class VideoDistiller(
     private suspend fun transcriptNote(
         note: NoteEntity, config: ApiConfig, url: String?, resolved: ResolvedMedia, share: String,
         text: String, soft: Boolean, videoSource: String?, onStage: (DistillStage) -> Unit,
+        onProgress: (DistillProgress) -> Unit,
         sourceType: String? = null,
         durationMs: Long = 0L,
     ): ChaosDistillResult {
         val initial = mainDistillConfig(config)
         val frames = if (videoSource != null && initial.deepMediaEnabled) {
             onStage(DistillStage.EXTRACTING_VISUAL_ANCHORS)
-            anchors(videoSource, HOURS_STAMP.containsMatchIn(text))
+            onProgress(DistillProgress(DistillStage.EXTRACTING_VISUAL_ANCHORS))
+            anchors(videoSource, HOURS_STAMP.containsMatchIn(text), onProgress)
         } else emptyList()
         val resolvedSource = sourceType ?: if (soft) {
             "SUBTITLE"
@@ -433,7 +445,10 @@ internal class VideoDistiller(
         val resolvedDuration = durationMs.takeIf { it > 0 } ?: videoSource?.let { transcriptDurationSeconds(it, null) * 1000L } ?: 0L
         try {
             onStage(DistillStage.DISTILLING)
-            return distillTranscript(note, config, url, resolved, share, text, soft, frames, resolvedSource, resolvedDuration)
+            return distillTranscript(
+                note, config, url, resolved, share, text, soft, frames, resolvedSource, resolvedDuration,
+                onProgress = onProgress,
+            )
         } finally {
             frames.forEach { it.delete() }
         }
@@ -443,6 +458,7 @@ internal class VideoDistiller(
         note: NoteEntity, config: ApiConfig, url: String?, resolved: ResolvedMedia, share: String,
         transcript: String, soft: Boolean, images: List<File> = emptyList(),
         sourceType: String, durationMs: Long = 0L,
+        onProgress: (DistillProgress) -> Unit = {},
     ): ChaosDistillResult {
         DistillContentContract.transcriptDistillFailure(transcript, soft)?.let {
             return ChaosDistillResult.Failed(it)
@@ -458,6 +474,7 @@ internal class VideoDistiller(
             )
         }
         val initial = mainDistillConfig(config)
+        onProgress(DistillProgress(DistillStage.DISTILLING))
         val chunks = TranscriptChunker.splitForDistill(transcript)
         val label = if (soft) "软字幕" else "转写稿"
         if (chunks.size == 1) {
@@ -472,13 +489,27 @@ internal class VideoDistiller(
                 ?.let { "<说话人名单>\n$it\n</说话人名单>\n" }.orEmpty()
         }
         val permits = Semaphore(2)
+        val throttle = DistillProgressThrottle()
+        val chunkTotal = chunks.size
+        val completedChunks = java.util.concurrent.atomic.AtomicInteger(0)
         val maps = coroutineScope {
             chunks.map { chunk ->
                 async {
                     permits.withPermit {
-                        LongContentDraft.cleanExtract(
+                        val extracted = LongContentDraft.cleanExtract(
                             request(note, initial, MAP_PROMPT, "$roster<$label>\n$chunk\n</$label>").text,
                         )
+                        val done = completedChunks.incrementAndGet()
+                        throttle.emit(done == chunkTotal) {
+                            onProgress(
+                                DistillProgress(
+                                    stage = DistillStage.DISTILLING,
+                                    unitCompleted = done,
+                                    unitTotal = chunkTotal,
+                                ),
+                            )
+                        }
+                        extracted
                     }
                 }
             }.awaitAll()

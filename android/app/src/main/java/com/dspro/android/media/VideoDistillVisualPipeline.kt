@@ -11,6 +11,7 @@ import com.dspro.android.data.ApiConfig
 import com.dspro.android.data.DistillCompletion
 import com.dspro.android.data.MAIN_DISTILL_MAX_OUTPUT_TOKENS
 import com.dspro.android.data.budgetedCollage
+import com.dspro.android.data.notes.DistillProgress
 import com.dspro.android.data.notes.DistillStage
 import com.dspro.android.data.notes.NoteEntity
 import com.dspro.android.media.asr.LocalTranscriptResult
@@ -22,7 +23,7 @@ import java.io.File
 internal class VideoDistillVisualPipeline(
     private val loadConfig: () -> ApiConfig,
     private val extractLink: suspend (String) -> String,
-    private val prepareVisuals: suspend (NoteEntity, ResolvedMedia, Boolean) -> DistillVisuals,
+    private val prepareVisuals: suspend (NoteEntity, ResolvedMedia, Boolean, (DistillProgress) -> Unit) -> DistillVisuals,
     private val checkCurrent: suspend (NoteEntity) -> Unit,
     private val encodeImage: (File, Int?) -> String,
     private val complete: suspend (ApiConfig, String, String, List<String>, Int, Boolean) -> DistillCompletion,
@@ -31,7 +32,9 @@ internal class VideoDistillVisualPipeline(
     suspend fun distillVisuals(
         note: NoteEntity, startingConfig: ApiConfig, url: String?, address: String?, platform: SocialPlatform?,
         localVideo: Boolean, resolved: ResolvedMedia, share: String, transcriptError: LocalTranscriptResult?,
-        visualPrimary: Boolean, onStage: (DistillStage) -> Unit,
+        visualPrimary: Boolean,
+        onStage: (DistillStage) -> Unit,
+        onProgress: (DistillProgress) -> Unit = {},
     ): ChaosDistillResult {
         val video = resolved.mediaType == ResolvedMediaType.VIDEO
         if (resolved.failure != null && resolved.video == null) {
@@ -42,8 +45,9 @@ internal class VideoDistillVisualPipeline(
             return ChaosDistillResult.Failed(reason)
         }
         onStage(DistillStage.EXTRACTING_MEDIA)
+        onProgress(DistillProgress(DistillStage.EXTRACTING_MEDIA))
         val visuals = if (video || resolved.mediaType == ResolvedMediaType.IMAGE_POST) {
-            prepareVisuals(note, resolved, visualPrimary)
+            prepareVisuals(note, resolved, visualPrimary, onProgress)
         } else DistillVisuals()
         try {
             val frames = visuals.subtitleWalls + visuals.panoramas
@@ -73,6 +77,7 @@ internal class VideoDistillVisualPipeline(
                 }.joinToString("\n")
             }
             onStage(DistillStage.DISTILLING)
+            onProgress(DistillProgress(DistillStage.DISTILLING))
             val context = joinReferences(resolved.title, resolved.pageText, extracted, share)
             val highDetail = initial.deepMediaEnabled
             val profile = if (highDetail) null else budgetedCollage(initial)

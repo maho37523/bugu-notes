@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.dspro.android.DsApplication
 import com.dspro.android.R
 import com.dspro.android.data.notes.DistillProgress
+import com.dspro.android.data.notes.DistillProgressSupport
 import com.dspro.android.data.notes.DistillStage
 import com.dspro.android.media.asr.AsrModelState
 import kotlinx.coroutines.CancellationException
@@ -258,8 +259,7 @@ internal class DistillForegroundService : Service() {
                 }
                 current != null -> {
                     val percent = current.percent?.coerceIn(0, 100)
-                    builder.setContentTitle(current.label)
-                        .setProgress(100, percent ?: 0, percent == null)
+                    builder.setContentTitle(DistillProgressSupport.notificationTitle(current)).setProgress(100, percent ?: 0, percent == null)
                         .addAction(0, "取消", cancelIntent(CANCEL_TRANSCRIPT, NOTE_CANCEL_ID, id))
                 }
                 else -> {

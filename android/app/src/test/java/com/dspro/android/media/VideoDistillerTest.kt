@@ -45,7 +45,7 @@ class VideoDistillerTest {
         val savedCover = files.newFile("cover_fixture.jpg")
         val localNote = note.copy(mediaType = "VIDEO", title = "视频", content = "")
         val distiller = VideoDistiller({ config }, { error("unexpected page request") },
-            prepareVisuals = { _, _, _ -> DistillVisuals(listOf(wall), listOf(grid), coverFrame = temporaryCover) },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(listOf(wall), listOf(grid), coverFrame = temporaryCover) },
             encodeImage = { image, _ -> image.name },
             complete = { _, _, _, images, _, _ ->
                 assertEquals(listOf(wall.name, grid.name), images)
@@ -96,7 +96,7 @@ class VideoDistillerTest {
                     softSubtitle = "《示例书》作者张三在分享中详细说明了 42 个案例及其对照证据，并逐条核对了参考书目与数据来源。",
                 )
             },
-            prepareVisuals = { _, _, _ -> error("unexpected slice") },
+            prepareVisuals = { _, _, _, _ -> error("unexpected slice") },
             complete = { target, prompt, input, images, maxTokens, _ ->
                 assertEquals(4096, maxTokens)
                 assertEquals(config.model, target.model)
@@ -127,7 +127,7 @@ class VideoDistillerTest {
             mapOf("Referer" to "https://www.bilibili.com/"))
         val distiller = VideoDistiller({ config }, { error("unexpected page request") },
             resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, "标题", "页面原文", video = request) },
-            prepareVisuals = { _, media, _ ->
+            prepareVisuals = { _, media, _, _ ->
                 assertEquals(request, media.video)
                 DistillVisuals(listOf(wall), listOf(scene))
             },
@@ -160,7 +160,7 @@ class VideoDistillerTest {
             val entry = note.copy(content = address, distilledCollagePath = cover.absolutePath)
             val video = VideoDistiller({ config }, { error("unexpected page fallback") },
                 resolve = { source },
-                prepareVisuals = { _, _, _ -> DistillVisuals(error = "MP4 无法解码") },
+                prepareVisuals = { _, _, _, _ -> DistillVisuals(error = "MP4 无法解码") },
                 encodeImage = { _, _ -> error("封面预览不能用于推理") },
                 complete = { target, _, _, _, _, _ -> requests.add(target.model); DistillCompletion(draft) })
             val result = ChaosDistiller({ config }, video).distill(entry) { null } as ChaosDistillResult.Failed
@@ -185,7 +185,7 @@ class VideoDistillerTest {
                 if (address == socialImage) ResolvedMedia(ResolvedMediaType.IMAGE_POST, pageText = "图文正文")
                 else ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = "作者：张三")
             },
-            prepareVisuals = { _, source, _ ->
+            prepareVisuals = { _, source, _, _ ->
                 if (source.mediaType == ResolvedMediaType.IMAGE_POST) DistillVisuals(imageCollage = files.newFile("post.jpg"))
                 else DistillVisuals(listOf(files.newFile("local-wall.jpg")), listOf(files.newFile("local-scene.jpg")))
             }, encodeImage = { file, _ -> file.name },
@@ -235,7 +235,7 @@ class VideoDistillerTest {
         var sent = 0
         val distiller = VideoDistiller({ current }, { "标题\n原文" },
             resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, video = MediaSource("https://fixture.bilivideo.com/fixture.mp4")) },
-            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(panorama)) },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(panoramas = listOf(panorama)) },
             encodeImage = { _, edge -> assertEquals(336, edge); "fixture" },
             complete = { target, prompt, input, images, maxTokens, low ->
                 sent++
@@ -267,7 +267,7 @@ class VideoDistillerTest {
         var reduces = 0
         val distiller = VideoDistiller({ config }, { error("unexpected page fallback") },
             resolve = { ResolvedMedia(ResolvedMediaType.VIDEO, softSubtitle = text) },
-            prepareVisuals = { _, _, _ -> error("soft subtitles need no slicing") },
+            prepareVisuals = { _, _, _, _ -> error("soft subtitles need no slicing") },
             complete = { target, prompt, input, images, maxTokens, lowDetail ->
                 assertEquals(config.model, target.model)
                 assertEquals("", target.fastModel)
@@ -312,7 +312,7 @@ class VideoDistillerTest {
         }"""
         val distiller = VideoDistiller({ config }, { error("unexpected metadata fallback") },
             resolve = { error("page resolve must not run") },
-            prepareVisuals = { _, _, _ ->
+            prepareVisuals = { _, _, _, _ ->
                 calls++
                 DistillVisuals(imageCollage = files.newFile("should-not-run.jpg"))
             },
@@ -335,7 +335,7 @@ class VideoDistillerTest {
                 assertEquals(mediaUrl, source.url)
                 files.newFile("foreground.mp4")
             },
-            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("foreground.jpg"))) },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("foreground.jpg"))) },
             encodeImage = { _, _ -> "evidence" },
             transcriptRouter = UnifiedTranscriptRouter(
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
@@ -355,7 +355,7 @@ class VideoDistillerTest {
                     video = MediaSource("https://v.douyinvod.com/fixture.mp4"),
                 )
             },
-            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
             encodeImage = { _, _ -> "evidence" },
             complete = { _, _, _, _, _, _ -> calls++; DistillCompletion(draft) })
         val result = distiller.distill(note.copy(content = page), page)
@@ -383,7 +383,7 @@ class VideoDistillerTest {
                 if (source.url == primary) error("HTTP 403")
                 files.newFile("douyin-backup.mp4")
             },
-            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
             encodeImage = { _, _ -> "evidence" },
             transcriptRouter = UnifiedTranscriptRouter(
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
@@ -411,7 +411,7 @@ class VideoDistillerTest {
                 if (source.url == primary) error("HTTP 403")
                 files.newFile("backup.mp4")
             },
-            prepareVisuals = { _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals(panoramas = listOf(files.newFile("frame.jpg"))) },
             encodeImage = { _, _ -> "evidence" },
             transcriptRouter = UnifiedTranscriptRouter(
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
@@ -430,7 +430,7 @@ class VideoDistillerTest {
                 ResolvedMedia(ResolvedMediaType.IMAGE_POST, "纯文字标题", "这是一段足够长的纯文字正文", imageUrls = emptyList())
             },
             downloadTrack = { _, _, _, _ -> downloads++; error("should not download") },
-            prepareVisuals = { _, _, _ -> DistillVisuals() },
+            prepareVisuals = { _, _, _, _ -> DistillVisuals() },
             complete = { _, _, input, images, _, _ ->
                 distilled = true
                 assertTrue("这是一段足够长的纯文字正文" in input)
@@ -460,7 +460,7 @@ class VideoDistillerTest {
             transcriptRouter = UnifiedTranscriptRouter(
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("口播".repeat(90)) },
             ),
-            prepareVisuals = { _, source, _ ->
+            prepareVisuals = { _, source, _, _ ->
                 assertEquals(mediaUrl, source.video?.url)
                 assertEquals(PlatformMediaResolver.DESKTOP_CHROME_UA, source.video?.headers?.get("User-Agent"))
                 assertEquals("cdn_cookie=fixture", source.video?.headers?.get("Cookie"))

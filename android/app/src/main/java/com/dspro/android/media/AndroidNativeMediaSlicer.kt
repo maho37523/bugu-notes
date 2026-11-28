@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import com.dspro.android.data.notes.DistillProgressThrottle
 import com.dspro.android.domain.media.MediaSource
 import com.dspro.android.domain.media.SlicedMediaPayload
 import com.dspro.android.domain.media.VisualGridPlanner
@@ -49,8 +50,13 @@ internal class AndroidNativeMediaSlicer(
             reader.release()
         }
     }
-    suspend fun sliceLocalUri(context: Context, uri: Uri, visualPrimary: Boolean = false): Result<SlicedMediaPayload> =
-        slice(visualPrimary) { reader ->
+    suspend fun sliceLocalUri(
+        context: Context,
+        uri: Uri,
+        visualPrimary: Boolean = false,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+    ): Result<SlicedMediaPayload> =
+        slice(visualPrimary, onProgress) { reader ->
         require(uri.scheme == "file" || uri.scheme == "content")
         try {
             reader.setDataSource(context, uri)
@@ -85,8 +91,13 @@ internal class AndroidNativeMediaSlicer(
         }
     }
 
-    suspend fun slice(video: MediaSource, platform: SocialPlatform? = null, visualPrimary: Boolean = false): Result<SlicedMediaPayload> =
-        slice(visualPrimary) { reader ->
+    suspend fun slice(
+        video: MediaSource,
+        platform: SocialPlatform? = null,
+        visualPrimary: Boolean = false,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+    ): Result<SlicedMediaPayload> =
+        slice(visualPrimary, onProgress) { reader ->
         val cache = File.createTempFile("distill-video-", ".mp4", context.cacheDir)
         try {
             try { download(video, cache, platform) } catch (error: CancellationException) {
@@ -109,7 +120,11 @@ internal class AndroidNativeMediaSlicer(
         }
     }
 
-    private suspend fun slice(visualPrimary: Boolean, setSource: suspend (MediaMetadataRetriever) -> File?): Result<SlicedMediaPayload> {
+    private suspend fun slice(
+        visualPrimary: Boolean,
+        onProgress: (completed: Int, total: Int) -> Unit,
+        setSource: suspend (MediaMetadataRetriever) -> File?,
+    ): Result<SlicedMediaPayload> {
         val files = mutableListOf<File>()
         var completed = false
         try {
@@ -120,7 +135,7 @@ internal class AndroidNativeMediaSlicer(
                     cache = setSource(reader)
                     val duration = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
                     require(duration > 0) { "无法读取视频时长" }
-                    render(reader, duration, files, visualPrimary)
+                    render(reader, duration, files, visualPrimary, onProgress)
                 } finally {
                     try {
                         runCatching { reader.release() }
@@ -172,7 +187,11 @@ internal class AndroidNativeMediaSlicer(
     }
 
     private suspend fun render(
-        reader: MediaMetadataRetriever, duration: Long, files: MutableList<File>, visualPrimary: Boolean,
+        reader: MediaMetadataRetriever,
+        duration: Long,
+        files: MutableList<File>,
+        visualPrimary: Boolean,
+        onProgress: (completed: Int, total: Int) -> Unit,
     ): SlicedMediaPayload {
         val width = reader.number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
         val height = reader.number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
@@ -193,11 +212,13 @@ internal class AndroidNativeMediaSlicer(
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         val sampleTimes = if (visualPrimary) VisualGridPlanner.visualPrimaryTimesMs(duration)
             else VisualGridPlanner.sampleTimesMs(duration)
+        val throttle = DistillProgressThrottle(); val sampleTotal = sampleTimes.size.coerceAtLeast(1)
         fun panoramaPick(changes: List<VisualGridPlanner.Change>) =
             if (visualPrimary) VisualGridPlanner.visualPrimaryPanoramaIndices(changes)
             else VisualGridPlanner.panoramaIndices(changes)
         for ((index, time) in sampleTimes.withIndex()) {
             currentCoroutineContext().ensureActive()
+            throttle.emit(index == sampleTimes.lastIndex) { onProgress(index + 1, sampleTotal) }
             val frame = if (Build.VERSION.SDK_INT >= 27) {
                 val rotated = rotation in setOf(90, 270)
                 reader.getScaledFrameAtTime(time * 1000, MediaMetadataRetriever.OPTION_CLOSEST,

@@ -59,7 +59,7 @@ class SpeechFirstVideoPolicyTest {
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready("嗯嗯") },
                 loadConfig = { CloudAsrConfig(useCloud = false) },
             ),
-            prepareVisuals = { _, _, _ -> visuals++; DistillVisuals(panoramas = listOf(files.newFile("f.jpg"))) },
+            prepareVisuals = { _, _, _, _ -> visuals++; DistillVisuals(panoramas = listOf(files.newFile("f.jpg"))) },
             complete = { _, _, _, _, _, _ -> calls++; draft },
         )
         val result = distiller.distill(note, page, onStage = { stages += it }, onProgress = { progress += it.stage })
@@ -86,7 +86,7 @@ class SpeechFirstVideoPolicyTest {
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Ready(text) },
                 loadConfig = { CloudAsrConfig(useCloud = false) },
             ),
-            prepareVisuals = { _, _, _ -> error("must not slice before transcript distillation") },
+            prepareVisuals = { _, _, _, _ -> error("must not slice before transcript distillation") },
             complete = { _, system, input, _, _, _ ->
                 distills++
                 assertTrue("转录稿是第一事实源" in system)
@@ -111,7 +111,7 @@ class SpeechFirstVideoPolicyTest {
                 LocalMediaTranscriptProvider { _, _, _ -> LocalTranscriptResult.Empty },
                 loadConfig = { CloudAsrConfig(useCloud = false) },
             ),
-            prepareVisuals = { _, _, _ -> error("empty transcript must not open visual distill") },
+            prepareVisuals = { _, _, _, _ -> error("empty transcript must not open visual distill") },
             complete = { _, _, _, _, _, _ -> draft },
         )
         val result = distiller.distill(note.copy(content = xhs), xhs)
